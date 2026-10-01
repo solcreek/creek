@@ -656,6 +656,7 @@ async function dryRunPlan(
     buildOutputFallback,
     bindings,
     ...(vinext ? { vinext: vinext.summary } : {}),
+    unsupportedBindings: resolved?.unsupportedBindings ?? [],
     findings: doctorReport.findings,
     wouldDeploy,
     sideEffects: {
