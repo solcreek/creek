@@ -55,6 +55,22 @@ function effectivePlan(plan: string): Plan {
   return isPlan(plan) ? plan : "free";
 }
 
+/**
+ * The Workers for Platforms script that serves a project's production: the
+ * immutable `{project}-{shortId}-{team}` script every deploy uploads
+ * (control-plane `deployWithAssets`, whose `shortDeployId` this mirrors).
+ * Production traffic and production cron both go to it.
+ *
+ * Production used to be served from the mutable `{project}-{team}` script,
+ * which only a deploy writes: promote and rollback moved the pointer and
+ * changed nothing a visitor saw, and a deploy that failed after uploading it
+ * stayed live. Routing by the pointer makes the URL serve whatever Creek says
+ * production is (formal/production-serving).
+ */
+export function productionScriptName(project: string, team: string, deploymentId: string): string {
+  return `${project}-${deploymentId.slice(0, 8)}-${team}`;
+}
+
 /** Limits for a team's plan; an unknown plan gets free's. */
 export function getLimitsForPlan(plan: string): WorkerLimits {
   return PLAN_LIMITS[effectivePlan(plan)];

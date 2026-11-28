@@ -31,6 +31,12 @@ database_id = "b9fe9847-fbed-48a9-8c4d-a895289be631"
 [vars]
 CREEK_DOMAIN = "bycreek.com"
 
+# Projects' cron schedules. Cloudflare never fires cron triggers for scripts in
+# a dispatch namespace, so this worker fires them each minute, at the
+# production deployment's script (src/cron.ts).
+[triggers]
+crons = ["* * * * *"]
+
 # Tail Worker for the entire dispatch namespace.
 #
 # Per CF docs (cloudflare-for-platforms/.../observability), attaching

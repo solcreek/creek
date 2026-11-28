@@ -6,7 +6,7 @@
     "types": ["@cloudflare/workers-types"]
   },
   "include": ["src"],
-  // Reads apps/www's pricing page with node:fs, which the Workers types don't
-  // declare; vitest still runs it.
-  "exclude": ["src/pricing-page.test.ts"]
+  // Read apps/www's pricing page with node:fs, and run SQL with node:sqlite,
+  // which the Workers types don't declare; vitest still runs them.
+  "exclude": ["src/pricing-page.test.ts", "src/cron.test.ts"]
 }

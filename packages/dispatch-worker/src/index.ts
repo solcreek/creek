@@ -4,7 +4,9 @@ import {
   getLimitsForPlan,
   limitExceededBody,
   parseHostnameWithTeams,
+  productionScriptName,
 } from "./parse.js";
+import { runCronTick } from "./cron.js";
 import { inferContentType } from "@solcreek/deploy-core/content-type";
 import {
   ACCESS_JWT_HEADER,
@@ -21,7 +23,9 @@ interface Env {
   DISPATCHER: {
     get(
       name: string,
-      metadata?: Record<string, unknown>,
+      // `props` reach the user script as ctx.props. Visitor traffic passes
+      // none; cron.ts passes the schedule that fired.
+      args?: { props?: Record<string, unknown> },
       options?: { limits?: { cpuMs?: number; subRequests?: number } },
     ): { fetch(request: Request): Promise<Response> };
   };
@@ -312,21 +316,6 @@ async function previewAccess(
     return row ? parseAccessConfig(row) : null;
   };
   return configOf(name) ?? configOf(owner);
-}
-
-/**
- * The Workers for Platforms script that serves a project's production: the
- * immutable `{project}-{shortId}-{team}` script every deploy uploads
- * (control-plane `deployWithAssets`, whose `shortDeployId` this mirrors).
- *
- * Production used to be served from the mutable `{project}-{team}` script,
- * which only a deploy writes: promote and rollback moved the pointer and
- * changed nothing a visitor saw, and a deploy that failed after uploading it
- * stayed live. Routing by the pointer makes the URL serve whatever Creek says
- * production is (formal/production-serving).
- */
-function productionScriptName(project: string, team: string, deploymentId: string): string {
-  return `${project}-${deploymentId.slice(0, 8)}-${team}`;
 }
 
 /** The production route of project `project` in `team`, or null when it has none. */
@@ -767,5 +756,10 @@ export default {
 
       return new Response(`Error: ${message}`, { status: 500 });
     }
+  },
+
+  /** Every minute (wrangler.toml): fire the projects' cron schedules due now. */
+  async scheduled(controller: ScheduledController, env: Env): Promise<void> {
+    await runCronTick(env, controller.scheduledTime);
   },
 };
