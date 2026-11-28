@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Env, AuthUser } from "../../types.js";
 import type { AuditRequestContext } from "../audit/types.js";
 import { mainModuleProblem } from "@solcreek/deploy-core";
+import { unsupportedCrons } from "@solcreek/deploy-core/cron";
 import { shortDeployId } from "./deploy.js";
 import {
   runDeployJob,
@@ -1295,11 +1296,32 @@ deployments.get("/:projectId/analytics", requireScopes("logs:read"), async (c) =
 });
 
 /**
+ * Whether dispatch-worker can fire cron at this deployment (migration 0018).
+ * No deployment, or a database without the column, means it cannot.
+ */
+async function hasScheduledEntry(db: D1Database, deploymentId: string | null): Promise<boolean> {
+  if (!deploymentId) return false;
+  try {
+    const row = await db
+      .prepare("SELECT scheduledEntry FROM deployment WHERE id = ?")
+      .bind(deploymentId)
+      .first<{ scheduledEntry: number }>();
+    return row?.scheduledEntry === 1;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * PATCH /projects/:id/triggers
  *
  * Update project triggers (cron schedules, queue toggle).
  *
- * - cron: applied immediately via CF schedules API. Takes effect within seconds.
+ * - cron: stored in project.triggers, which dispatch-worker reads every minute
+ *   to fire due schedules at the production deployment (dispatch-worker
+ *   cron.ts), so a change applies from the next minute. That deployment must
+ *   carry the scheduled entry, which a deploy adds when its bundle declares
+ *   cron: `cronRequiresRedeploy` says when it does not yet.
  * - queue: stored in project.triggers, but the actual binding lives in the
  *   worker bundle metadata. Toggling queue here only updates the recorded
  *   intent — the change takes effect on next `creek deploy`.
@@ -1312,16 +1334,20 @@ deployments.patch(
   requirePermission("deploy:create"),
   async (c) => {
     const teamId = c.get("teamId");
-    const teamSlug = c.get("teamSlug");
     const projectId = c.req.param("projectId");
 
     // Not resolveProject(): this is the one route that reads `triggers`, and that
     // column is not in the checked-in migrations, so keep the dependency local.
     const project = await c.env.DB.prepare(
-      "SELECT id, slug, triggers FROM project WHERE (id = ? OR slug = ?) AND organizationId = ?",
+      "SELECT id, slug, triggers, productionDeploymentId FROM project WHERE (id = ? OR slug = ?) AND organizationId = ?",
     )
       .bind(projectId, projectId, teamId)
-      .first<{ id: string; slug: string; triggers: string | null }>();
+      .first<{
+        id: string;
+        slug: string;
+        triggers: string | null;
+        productionDeploymentId: string | null;
+      }>();
 
     if (!project) {
       return c.json({ error: "not_found", message: "Project not found" }, 404);
@@ -1347,6 +1373,19 @@ deployments.patch(
       return c.json({ error: "validation", message: "Field 'cron' must be a string array" }, 400);
     }
 
+    if (updateCron) {
+      const unsupported = unsupportedCrons(cronInput as string[]);
+      if (unsupported.length > 0) {
+        return c.json(
+          {
+            error: "validation",
+            message: `Unsupported cron schedule(s): ${unsupported.join(", ")}. Use five standard fields (minute hour day month weekday, Sunday = 0), without L, W, # or ?`,
+          },
+          400,
+        );
+      }
+    }
+
     if (updateQueue && typeof queueInput !== "boolean") {
       return c.json({ error: "validation", message: "Field 'queue' must be a boolean" }, 400);
     }
@@ -1359,25 +1398,8 @@ deployments.patch(
 
     const newCron = updateCron ? (cronInput as string[]) : existing.cron;
     const newQueue = updateQueue ? (queueInput as boolean) : existing.queue;
-    const scriptName = `${project.slug}-${teamSlug}`;
 
-    // Cron applies immediately via CF schedules API
-    if (updateCron) {
-      try {
-        const { updateScriptSchedules } = await import("../resources/cloudflare.js");
-        await updateScriptSchedules(c.env, scriptName, newCron);
-      } catch (err) {
-        return c.json(
-          {
-            error: "update_failed",
-            message: err instanceof Error ? err.message : String(err),
-          },
-          500,
-        );
-      }
-    }
-
-    // Persist to DB
+    // Persist to DB: dispatch-worker reads it every minute.
     const newTriggers = JSON.stringify({ cron: newCron, queue: newQueue });
     await c.env.DB.prepare("UPDATE project SET triggers = ?, updatedAt = ? WHERE id = ?")
       .bind(newTriggers, Date.now(), project.id)
@@ -1417,6 +1439,8 @@ deployments.patch(
       ok: true,
       cron: newCron,
       queue: newQueue,
+      cronRequiresRedeploy:
+        newCron.length > 0 && !(await hasScheduledEntry(c.env.DB, project.productionDeploymentId)),
       queueRequiresRedeploy: updateQueue && existing.queue !== newQueue,
     });
   },

@@ -239,14 +239,14 @@ export class CreekClient {
   async updateCronTriggers(
     projectId: string,
     cron: string[],
-  ): Promise<{ ok: boolean; cron: string[]; queue: boolean; queueRequiresRedeploy: boolean }> {
+  ): Promise<TriggersUpdate> {
     return this.request("PATCH", `/projects/${projectId}/triggers`, { cron });
   }
 
   async updateTriggers(
     projectId: string,
     patch: { cron?: string[]; queue?: boolean },
-  ): Promise<{ ok: boolean; cron: string[]; queue: boolean; queueRequiresRedeploy: boolean }> {
+  ): Promise<TriggersUpdate> {
     return this.request("PATCH", `/projects/${projectId}/triggers`, patch);
   }
 
@@ -720,6 +720,19 @@ export class CreekClient {
   ): Promise<DomainRedirectResult> {
     return this.request("PATCH", `/projects/${projectId}/domains`, { redirectToPrimary });
   }
+}
+
+/** PATCH /projects/:id/triggers. */
+export interface TriggersUpdate {
+  ok: boolean;
+  cron: string[];
+  queue: boolean;
+  /**
+   * The schedules are saved but will not run until the project is redeployed:
+   * its production deployment predates Creek's scheduled entry, or there is none.
+   */
+  cronRequiresRedeploy: boolean;
+  queueRequiresRedeploy: boolean;
 }
 
 /** The team a scoped key is pinned to. */
