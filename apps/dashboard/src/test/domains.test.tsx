@@ -5,6 +5,7 @@ import { http, HttpResponse } from "msw";
 import { renderDashboardApp, renderWithProviders } from "./render.js";
 import { server } from "./mocks/server.js";
 import { ApiProvider } from "@/lib/api-context";
+import { authClient } from "../lib/auth.js";
 import {
   DomainsPanel,
   type CustomDomain,
@@ -100,12 +101,21 @@ beforeEach(() => {
   calls = [];
 });
 
+const TEAM = { id: "org-1", slug: "test-team" };
+
 function renderPanel() {
   return renderWithProviders(
     <ApiProvider>
-      <DomainsPanel projectId="my-site" />
+      <DomainsPanel projectId="my-site" team={TEAM} />
     </ApiProvider>,
   );
+}
+
+/** better-auth keeps session and organization state in module-level stores: refetch them for this test's mocks. */
+function reloadAuthStores() {
+  for (const signal of ["$sessionSignal", "$activeOrgSignal", "$listOrg"] as const) {
+    authClient.$store.notify(signal);
+  }
 }
 
 /** The list item of one domain. */
@@ -343,6 +353,77 @@ describe("domains page", () => {
 
     expect(await screen.findByText(/Database unavailable/)).toBeInTheDocument();
     expect(screen.queryByRole("switch")).toBeNull();
+  });
+});
+
+describe("domains page: which team", () => {
+  test("every request names the panel's team", async () => {
+    rows = [row("app.example.com", "pending", 1, 1)];
+    controlPlane();
+    const seen: string[] = [];
+    // Records, then falls through to the control-plane stand-in.
+    server.use(
+      http.all(`${API_URL}/projects/*`, ({ request }) => {
+        seen.push(`${request.method} ${request.headers.get("x-creek-team")}`);
+      }),
+    );
+    renderPanel();
+    const user = userEvent.setup();
+
+    const app = await domainRow("app.example.com");
+    await user.click(within(app).getByRole("button", { name: "DNS records" }));
+    await user.click(within(app).getByRole("button", { name: "Activate" }));
+    await user.click(await screen.findByRole("switch"));
+    await user.type(screen.getByPlaceholderText("app.example.com"), "www.example.com");
+    await user.click(screen.getByRole("button", { name: "Add domain" }));
+    await within(await domainRow("www.example.com")).findByText("Pending");
+
+    expect(new Set(seen)).toEqual(new Set(["GET test-team", "POST test-team", "PATCH test-team"]));
+  });
+
+  test("switching teams shows the new team's project of the same slug, and acts on it", async () => {
+    // Two teams, each with a project called my-site.
+    const byTeam: Record<string, CustomDomain[]> = {
+      "test-team": [row("first.example.com", "active", 1, 1)],
+      "second-team": [row("second.example.com", "active", 1, 1)],
+    };
+    const posted: (string | null)[] = [];
+    let active = { id: "org-1", name: "Test Team", slug: "test-team" };
+    server.use(
+      http.get(BASE, ({ request }) =>
+        HttpResponse.json(byTeam[request.headers.get("x-creek-team") ?? ""] ?? []),
+      ),
+      http.post(BASE, async ({ request }) => {
+        posted.push(request.headers.get("x-creek-team"));
+        const { hostname } = (await request.json()) as { hostname: string };
+        const domain = row(hostname, "pending", 0, 5);
+        return HttpResponse.json({ domain, verification: dns(hostname) }, { status: 201 });
+      }),
+      http.get(`${API_URL}/projects/my-site`, () =>
+        HttpResponse.json({ id: "p1", slug: "my-site", redirectToPrimaryDomain: 1 }),
+      ),
+      http.get(`${API_URL}/api/auth/organization/get-full-organization`, () =>
+        HttpResponse.json(active),
+      ),
+      http.post(`${API_URL}/api/auth/organization/set-active`, () => {
+        active = { id: "org-2", name: "Second Team", slug: "second-team" };
+        return HttpResponse.json(active);
+      }),
+    );
+    reloadAuthStores();
+    renderDashboardApp("/projects/my-site/domains");
+    const user = userEvent.setup();
+
+    expect(await screen.findByText("first.example.com")).toBeInTheDocument();
+
+    await authClient.organization.setActive({ organizationId: "org-2" });
+
+    expect(await screen.findByText("second.example.com")).toBeInTheDocument();
+    expect(screen.queryByText("first.example.com")).toBeNull();
+
+    await user.type(screen.getByPlaceholderText("app.example.com"), "new.example.com");
+    await user.click(screen.getByRole("button", { name: "Add domain" }));
+    await waitFor(() => expect(posted).toEqual(["second-team"]));
   });
 });
 

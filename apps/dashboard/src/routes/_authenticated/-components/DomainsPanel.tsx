@@ -92,6 +92,22 @@ interface ProjectRedirectSetting {
   redirectToPrimaryDomain?: number | boolean | null;
 }
 
+/**
+ * The team whose project this panel shows and changes. Project slugs are
+ * unique per team only, and the sidebar can switch teams while this page stays
+ * open, so every request names the team (x-creek-team) and every cache key
+ * carries its ID. Render the panel with key={team.id}.
+ */
+export interface DomainsTeam {
+  id: string;
+  slug: string;
+}
+
+/** Cache key of the project's domain list; a domain's detail key extends it. */
+function domainsKey(team: DomainsTeam, projectId: string) {
+  return ["domains", team.id, projectId];
+}
+
 const isPrimary = (d: CustomDomain) => Boolean(d.isPrimary);
 
 function errorMessage(err: unknown): string {
@@ -135,22 +151,23 @@ function successorOf(domains: CustomDomain[], removing: CustomDomain): CustomDom
  * A project's custom domains: add, DNS records, activate, primary, redirect
  * and remove — what `creek domains` does from the CLI.
  */
-export function DomainsPanel({ projectId }: { projectId: string }) {
+export function DomainsPanel({ projectId, team }: { projectId: string; team: DomainsTeam }) {
   const queryClient = useQueryClient();
-  const listKey = ["domains", projectId];
+  const listKey = domainsKey(team, projectId);
   const [hostname, setHostname] = useState("");
   // Domains whose DNS records are shown; a domain just added opens its own.
   const [openDns, setOpenDns] = useState<Record<string, boolean>>({});
 
   const domains = useQuery({
     queryKey: listKey,
-    queryFn: () => api<CustomDomain[]>(`/projects/${projectId}/domains`),
+    queryFn: () => api<CustomDomain[]>(`/projects/${projectId}/domains`, { team: team.slug }),
   });
 
   const add = useMutation({
     mutationFn: (name: string) =>
       api<AddDomainResult>(`/projects/${projectId}/domains`, {
         method: "POST",
+        team: team.slug,
         body: JSON.stringify({ hostname: name }),
       }),
     onSuccess: (result) => {
@@ -250,6 +267,7 @@ export function DomainsPanel({ projectId }: { projectId: string }) {
                 <DomainRow
                   key={domain.id}
                   projectId={projectId}
+                  team={team}
                   domain={domain}
                   domains={list}
                   dnsOpen={Boolean(openDns[domain.id])}
@@ -263,7 +281,7 @@ export function DomainsPanel({ projectId }: { projectId: string }) {
         </div>
       </Card>
 
-      <RedirectSetting projectId={projectId} domains={domains.data} />
+      <RedirectSetting projectId={projectId} team={team} domains={domains.data} />
     </div>
   );
 }
@@ -298,19 +316,21 @@ function statusHint(domain: CustomDomain): string | null {
 
 function DomainRow({
   projectId,
+  team,
   domain,
   domains,
   dnsOpen,
   onToggleDns,
 }: {
   projectId: string;
+  team: DomainsTeam;
   domain: CustomDomain;
   domains: CustomDomain[];
   dnsOpen: boolean;
   onToggleDns: () => void;
 }) {
   const queryClient = useQueryClient();
-  const listKey = ["domains", projectId];
+  const listKey = domainsKey(team, projectId);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const active = domain.status === "active";
   const primary = isPrimary(domain);
@@ -320,6 +340,7 @@ function DomainRow({
     mutationFn: () =>
       api<ActivateResult>(`/projects/${projectId}/domains/${domain.id}/activate`, {
         method: "POST",
+        team: team.slug,
       }),
     // The list, and this domain's own records (the edge may have answered);
     // not every open domain's, each of which asks the edge again.
@@ -331,12 +352,16 @@ function DomainRow({
 
   const makePrimary = useMutation({
     mutationFn: () =>
-      api(`/projects/${projectId}/domains/${domain.id}/primary`, { method: "POST" }),
+      api(`/projects/${projectId}/domains/${domain.id}/primary`, {
+        method: "POST",
+        team: team.slug,
+      }),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: listKey, exact: true }),
   });
 
   const remove = useMutation({
-    mutationFn: () => api(`/projects/${projectId}/domains/${domain.id}`, { method: "DELETE" }),
+    mutationFn: () =>
+      api(`/projects/${projectId}/domains/${domain.id}`, { method: "DELETE", team: team.slug }),
     onSuccess: () => setConfirmingRemove(false),
     // Also on failure: a domain removed elsewhere meanwhile drops out of the list.
     // Only the list: refetching this row's open DNS records would ask for a
@@ -461,7 +486,7 @@ function DomainRow({
         </Alert>
       )}
 
-      {dnsOpen && <DnsRecords projectId={projectId} domain={domain} />}
+      {dnsOpen && <DnsRecords projectId={projectId} team={team} domain={domain} />}
     </li>
   );
 }
@@ -490,21 +515,35 @@ function ActivateNotice({ result }: { result: ActivateResult }) {
   );
 }
 
-function DnsRecords({ projectId, domain }: { projectId: string; domain: CustomDomain }) {
+function DnsRecords({
+  projectId,
+  team,
+  domain,
+}: {
+  projectId: string;
+  team: DomainsTeam;
+  domain: CustomDomain;
+}) {
   const queryClient = useQueryClient();
+  const listKey = domainsKey(team, projectId);
   const detail = useQuery({
-    queryKey: ["domains", projectId, domain.id],
-    queryFn: () => api<DomainDetail>(`/projects/${projectId}/domains/${domain.id}`),
+    queryKey: [...listKey, domain.id],
+    queryFn: () =>
+      api<DomainDetail>(`/projects/${projectId}/domains/${domain.id}`, { team: team.slug }),
   });
 
   // Reading one domain asks the edge for its status: when that moved on,
   // the list behind this row is stale.
   const fresh = detail.data?.status;
+  const teamId = team.id;
   useEffect(() => {
     if (fresh && fresh !== domain.status) {
-      void queryClient.invalidateQueries({ queryKey: ["domains", projectId], exact: true });
+      void queryClient.invalidateQueries({
+        queryKey: ["domains", teamId, projectId],
+        exact: true,
+      });
     }
-  }, [fresh, domain.status, projectId, queryClient]);
+  }, [fresh, domain.status, projectId, teamId, queryClient]);
 
   if (detail.isLoading) {
     return (
@@ -603,24 +642,29 @@ function CopyButton({ value, label }: { value: string; label: string }) {
  */
 function RedirectSetting({
   projectId,
+  team,
   domains,
 }: {
   projectId: string;
+  team: DomainsTeam;
   domains: CustomDomain[] | undefined;
 }) {
   const queryClient = useQueryClient();
   const labelId = useId();
-  const projectKey = ["project", projectId];
+  // Under ["project", projectId] so a project refresh elsewhere reaches it,
+  // with the team so another team's same-slug project never answers for it.
+  const projectKey = ["project", projectId, team.id];
 
   const project = useQuery({
     queryKey: projectKey,
-    queryFn: () => api<ProjectRedirectSetting>(`/projects/${projectId}`),
+    queryFn: () => api<ProjectRedirectSetting>(`/projects/${projectId}`, { team: team.slug }),
   });
 
   const update = useMutation({
     mutationFn: (redirectToPrimary: boolean) =>
       api<{ ok: boolean; redirectToPrimary: boolean }>(`/projects/${projectId}/domains`, {
         method: "PATCH",
+        team: team.slug,
         body: JSON.stringify({ redirectToPrimary }),
       }),
     onSuccess: (result) => {
