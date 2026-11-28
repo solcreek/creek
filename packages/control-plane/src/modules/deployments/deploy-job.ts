@@ -7,6 +7,8 @@ import {
 } from "../resources/service.js";
 import { setQueueConsumer } from "../resources/cloudflare.js";
 import { resolveDeployTarget } from "./target.js";
+import { wrapsScheduledEntry } from "./deploy.js";
+import { unsupportedCrons } from "@solcreek/deploy-core/cron";
 import {
   applyReleaseMigrations,
   pickMigrationDatabase,
@@ -380,6 +382,31 @@ export async function runDeployJob(env: Env, input: DeployJobInput): Promise<voi
     await setDeploymentStatus(env, deploymentId, "deploying");
     log("activate", "info", "Deploying to the edge (Workers for Platforms)");
 
+    // Cron runs only where Creek can fire it: dispatch-worker calls the
+    // production deployment's script, and the scheduled entry turns that call
+    // into scheduled(). Decided before the deploy, which empties serverFiles.
+    const scheduledEntry = wrapsScheduledEntry(
+      { renderMode, serverFiles: decodedServerFiles, mainModule: bundle.manifest.mainModule },
+      bundle.cron,
+    );
+    if (bundle.cron?.length) {
+      const unsupported = unsupportedCrons(bundle.cron);
+      if (unsupported.length > 0) {
+        log(
+          "activate",
+          "warn",
+          `Cron schedule(s) ${unsupported.join(", ")} will not run: use five standard fields (minute hour day month weekday, Sunday = 0), without L, W, # or ?`,
+        );
+      }
+      if (!scheduledEntry) {
+        log(
+          "activate",
+          "warn",
+          "Cron schedules will not run: they need server code with an ES module entry (render mode ssr or worker)",
+        );
+      }
+    }
+
     try {
       // Uploading an asset-heavy app's files to the edge can legitimately run
       // for several minutes. The stale-deploy reaper fails any deployment whose
@@ -409,7 +436,7 @@ export async function runDeployJob(env: Env, input: DeployJobInput): Promise<voi
             compatibilityDate: bundle.compatibilityDate,
             compatibilityFlags: bundle.compatibilityFlags,
             framework: input.framework ?? null,
-            cronSchedules: bundle.cron,
+            scheduledEntry,
           },
           branch,
           productionBranch,
@@ -433,11 +460,17 @@ export async function runDeployJob(env: Env, input: DeployJobInput): Promise<voi
     // --- Step 4: Mark active + promote if production ---
     const isProduction = !branch || branch === productionBranch;
 
+    // scheduledEntry is written only when set, so a deploy without cron never
+    // depends on migration 0018.
     const batchOps = [
-      env.DB.prepare("UPDATE deployment SET status = 'active', updatedAt = ? WHERE id = ?").bind(
-        Date.now(),
-        deploymentId,
-      ),
+      scheduledEntry
+        ? env.DB.prepare(
+            "UPDATE deployment SET status = 'active', scheduledEntry = 1, updatedAt = ? WHERE id = ?",
+          ).bind(Date.now(), deploymentId)
+        : env.DB.prepare("UPDATE deployment SET status = 'active', updatedAt = ? WHERE id = ?").bind(
+            Date.now(),
+            deploymentId,
+          ),
     ];
 
     if (isProduction) {

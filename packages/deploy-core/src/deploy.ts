@@ -67,7 +67,6 @@ export async function deployScriptWithAssets(
   tags: string[],
   bindings: WfPBinding[],
   assetsConfig?: Record<string, unknown>,
-  cronSchedules?: string[],
   compatibilityDate?: string,
   compatibilityFlags?: string[],
   framework?: string | null,
@@ -127,9 +126,10 @@ export async function deployScriptWithAssets(
     };
   }
 
-  if (cronSchedules && cronSchedules.length > 0) {
-    metadata.triggers = { crons: cronSchedules };
-  }
+  // NOTE: no cron triggers here either. The upload metadata has no triggers
+  // field and Cloudflare never fires cron for a namespaced script (verified
+  // 2026-11-28); dispatch-worker fires a project's cron itself
+  // (scheduled-entry.ts).
 
   async function attemptDeploy(meta: Record<string, unknown>): Promise<void> {
     const form = new FormData();
@@ -213,7 +213,6 @@ export async function deployWithAssets(
   input: DeployAssetsInput,
   branch?: string | null,
   productionBranch?: string,
-  cronSchedules?: string[],
 ): Promise<void> {
   if (!env.CLOUDFLARE_API_TOKEN) {
     return; // Local dev mode
@@ -319,8 +318,6 @@ export async function deployWithAssets(
       );
     }
 
-    // Only attach cron triggers to the production script (not preview/branch)
-    const isProduction = script.name === `${projectSlug}-${teamSlug}`;
     await deployScriptWithAssets(
       env,
       script.name,
@@ -330,7 +327,6 @@ export async function deployWithAssets(
       tags,
       workerAssets.bindings,
       workerAssets.assetsConfig,
-      isProduction ? cronSchedules : undefined,
       input.compatibilityDate,
       input.compatibilityFlags,
       input.framework,

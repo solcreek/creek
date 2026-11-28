@@ -1,3 +1,8 @@
+// @ts-nocheck — Node.js test: it writes the generated entry to disk and
+// imports it, under vitest (Node), not workerd. deploy-core's tsconfig carries
+// only Workers types, so type checking is off for this one file, as in
+// control-plane's schema-audit.test.ts.
+import { describe, expect, it } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
