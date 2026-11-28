@@ -359,7 +359,8 @@ function ManagedSummary({
         <Notice tone="warn">
           <p>
             The project's {changed.join(" and ")} changed since Cloudflare was last updated, so
-            Access still uses the old list.
+            Access still uses the old list. Creek updates it within a few minutes; if this stays,
+            update it now to see what is in the way.
           </p>
           <Button size="sm" variant="outline" className="mt-2" onClick={onSync} disabled={syncing}>
             {syncing ? "Updating…" : "Update Cloudflare"}
@@ -449,13 +450,13 @@ function MemberDrift({ today, applied }: { today: string[]; applied: string[] | 
     <>
       {notYet.length > 0 && (
         <span className="block text-xs text-warning-foreground">
-          Can't sign in until you update Cloudflare:{" "}
+          Can't sign in until Cloudflare is updated:{" "}
           <span className="font-mono">{notYet.join(", ")}</span>
         </span>
       )}
       {stillIn.length > 0 && (
         <span className="block text-xs text-warning-foreground">
-          No longer on the team, but can still sign in until you update Cloudflare:{" "}
+          No longer on the team, but can still sign in until Cloudflare is updated:{" "}
           <span className="font-mono">{stillIn.join(", ")}</span>
         </span>
       )}
