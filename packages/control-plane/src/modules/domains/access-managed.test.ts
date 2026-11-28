@@ -1029,7 +1029,11 @@ describe("keeping Cloudflare in sync", () => {
 
     expect(await sweepManagedAccess(testEnv.env)).toBe(SWEEP_LIMIT);
     expect(await sweepManagedAccess(testEnv.env)).toBe(6);
+
+    // A quiet tick costs the same few queries however many projects there are.
+    const prepare = vi.spyOn(testEnv.env.DB, "prepare");
     expect(await sweepManagedAccess(testEnv.env)).toBe(0);
+    expect(prepare).toHaveBeenCalledTimes(3);
   });
 });
 

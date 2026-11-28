@@ -22,6 +22,7 @@ import {
   acquireAccessLease,
   deleteCreated,
   memberEmails,
+  normalizeMemberEmails,
   projectHostnames,
   provisionManagedAccess,
   readManaged,
@@ -125,17 +126,22 @@ async function readState(env: Env, projectId: string) {
 
   const hostnames = await projectHostnames(env, projectId);
   const members = managed.teamMembers ? await memberEmails(env, row.organizationId) : [];
+  return { row, managed, stale: isStale(managed, hostnames, members) };
+}
+
+/** Whether a managed project needs a sync, given its domains and members now. */
+function isStale(managed: ManagedAccess, hostnames: string[], members: string[]): boolean {
+  // With no custom domain left there is nothing to put Access on: the old
+  // applications stay (they guard domains Creek no longer serves) and the
+  // dispatch worker keeps refusing the project's other hostnames without a
+  // token. Retrying every tick would only fail the same way.
+  if (!hostnames.length) return false;
   const drift = driftOf(managed, hostnames, members);
   // Rows saved before Creek recorded what it applied are synced once, to record it.
   const unknown =
     managed.appliedHostnames === null ||
     (managed.teamMembers && managed.appliedMemberEmails === null);
-  // With no custom domain left there is nothing to put Access on: the old
-  // applications stay (they guard domains Creek no longer serves) and the
-  // dispatch worker keeps refusing the project's other hostnames without a
-  // token. Retrying every tick would only fail the same way.
-  const stale = hostnames.length > 0 && (drift.hostnames || drift.members || unknown);
-  return { row, managed, stale };
+  return drift.hostnames || drift.members || unknown;
 }
 
 async function syncHoldingLease(env: Env, projectId: string): Promise<SyncOutcome> {
@@ -273,28 +279,64 @@ export async function syncTeamManagedAccess(env: Env, teamId: string): Promise<v
 /** How many projects one cron tick brings up to date at most. */
 export const SWEEP_LIMIT = 20;
 
+/** Managed projects that need a sync, found with three queries however many there are. */
+async function staleProjects(env: Env): Promise<string[]> {
+  const managedOnly = "SELECT id FROM project WHERE accessManaged IS NOT NULL";
+  type Row = Record<string, string>;
+  const [projects, domains, members] = await Promise.all([
+    env.DB.prepare(
+      "SELECT id, organizationId, accessManaged FROM project WHERE accessManaged IS NOT NULL",
+    ).all<Row>(),
+    env.DB.prepare(
+      `SELECT projectId, hostname FROM custom_domain WHERE projectId IN (${managedOnly})`,
+    ).all<Row>(),
+    env.DB.prepare(
+      `SELECT m.organizationId AS organizationId, u.email AS email
+       FROM member m JOIN user u ON u.id = m.userId
+       WHERE m.organizationId IN (
+         SELECT organizationId FROM project WHERE accessManaged IS NOT NULL)`,
+    ).all<Row>(),
+  ]);
+  const group = (rows: Record<string, string>[], key: string, value: string) => {
+    const map = new Map<string, string[]>();
+    for (const r of rows) map.set(r[key]!, [...(map.get(r[key]!) ?? []), r[value]!]);
+    return map;
+  };
+  const hostnamesOf = group(domains!.results, "projectId", "hostname");
+  const emailsOf = group(members!.results, "organizationId", "email");
+
+  const stale: string[] = [];
+  for (const p of projects!.results) {
+    const managed = readManaged(p.accessManaged);
+    if (!managed) continue;
+    const members = managed.teamMembers
+      ? normalizeMemberEmails(emailsOf.get(p.organizationId!) ?? [])
+      : [];
+    if (isStale(managed, hostnamesOf.get(p.id!) ?? [], members)) stale.push(p.id!);
+  }
+  return stale;
+}
+
 /**
- * Cron: sync managed projects that drifted. Checking is D1 only; Cloudflare is
- * called just for those that changed. Projects are taken in random order so a
- * few that keep failing cannot hold the rest back.
+ * Cron: sync managed projects that drifted. Finding them costs a fixed three
+ * D1 queries; only those are synced, at most SWEEP_LIMIT a tick, in random
+ * order so a few that keep failing cannot hold the rest back.
  */
 export async function sweepManagedAccess(env: Env): Promise<number> {
-  let rows: { id: string }[];
+  let stale: string[];
   try {
-    ({ results: rows } = await env.DB.prepare(
-      "SELECT id FROM project WHERE accessManaged IS NOT NULL ORDER BY RANDOM()",
-    ).all<{ id: string }>());
+    stale = await staleProjects(env);
   } catch (err) {
     if (/no such column/i.test(String(err))) return 0;
     throw err;
   }
-  let attempted = 0;
+  for (let i = stale.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [stale[i], stale[j]] = [stale[j]!, stale[i]!];
+  }
   let synced = 0;
-  for (const { id } of rows) {
-    if (attempted >= SWEEP_LIMIT) break;
-    const outcome = await syncManagedAccess(env, id);
-    if (outcome.status === "synced" || outcome.status === "failed") attempted++;
-    if (outcome.status === "synced") synced++;
+  for (const id of stale.slice(0, SWEEP_LIMIT)) {
+    if ((await syncManagedAccess(env, id)).status === "synced") synced++;
   }
   return synced;
 }
