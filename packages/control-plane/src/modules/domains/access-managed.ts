@@ -54,6 +54,8 @@ export const MAX_EMAIL_DOMAINS = 50;
 const EMAIL = /^[^\s@]{1,64}@[a-z0-9.-]{1,253}\.[a-z]{2,63}$/;
 const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const ACCOUNT_ID = /^[0-9a-f]{32}$/;
+/** A Zero Trust team domain the dispatch worker accepts tokens from. */
+export const TEAM_DOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/;
 
 /** The scope that lets Creek set up Zero Trust and its login method. */
 export const ORG_WRITE_SCOPE = "access-acct.write";

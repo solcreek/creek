@@ -65,9 +65,14 @@ export async function recordAuditOrThrow(
         reqCtx.cfRay,
         now,
       ),
-    db
-      .prepare("INSERT INTO audit_ip_log (auditLogId, rawIp, createdAt) VALUES (?, ?, ?)")
-      .bind(id, reqCtx.ip, now),
+    // A change Creek made by itself (cron, background sync) has no client IP.
+    ...(reqCtx.ip
+      ? [
+          db
+            .prepare("INSERT INTO audit_ip_log (auditLogId, rawIp, createdAt) VALUES (?, ?, ?)")
+            .bind(id, reqCtx.ip, now),
+        ]
+      : []),
   ]);
 }
 

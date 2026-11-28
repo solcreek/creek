@@ -18,6 +18,7 @@ import { deleteStagedBundle, consumeDeployJobBatch } from "./modules/deployments
 import { sweepAbandonedQueuedDeployments } from "./modules/deployments/sweep-queued.js";
 import { domains } from "./modules/domains/routes.js";
 import { projectAccess } from "./modules/domains/access.js";
+import { sweepManagedAccess } from "./modules/domains/access-sync.js";
 import { linkUnregisteredDomains } from "./modules/domains/edge.js";
 import { logs } from "./modules/logs/routes.js";
 import { metrics } from "./modules/metrics/routes.js";
@@ -106,7 +107,7 @@ app.on(["POST", "GET"], "/api/auth/*", apiKeyAuthRouteGuard, async (c) => {
   const turnstileDenied = await verifyAuthTurnstile(c);
   if (turnstileDenied) return turnstileDenied;
   try {
-    const auth = createAuth(c.env);
+    const auth = createAuth(c.env, (work) => c.executionCtx.waitUntil(work));
     // Better Auth's own key create obeys the per-user key cap too.
     return await enforceKeyCapOnAuthCreate(
       c,
@@ -351,6 +352,7 @@ export default {
       sweepAbandonedQueuedDeployments: sweepAbandonedQueuedDeployments(env),
       processResourceCleanupQueue: processResourceCleanupQueue(env),
       syncPendingDomains: syncPendingDomains(env),
+      sweepManagedAccess: sweepManagedAccess(env),
       purgeAuditIpLogs: purgeAuditIpLogs(env.DB),
       purgeExpiredBuildLogs: purgeExpiredBuildLogs(env),
       aggregateUsage: aggregateUsageSafe(env),

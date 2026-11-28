@@ -7,6 +7,7 @@ import { resolveProject } from "../tenant/resolve-project.js";
 import { requireScopes } from "../tenant/scope-guard.js";
 import {
   ProvisionError,
+  TEAM_DOMAIN,
   acquireAccessLease,
   deleteCreated,
   memberEmails,
@@ -18,6 +19,7 @@ import {
   removeManagedApps,
   type ManagedAccess,
 } from "./access-managed.js";
+import { driftOf } from "./access-sync.js";
 import { checkMailDomains } from "./mail-domains.js";
 
 /**
@@ -51,7 +53,6 @@ type AccessEnv = {
 
 export const projectAccess = new Hono<AccessEnv>();
 
-const TEAM_DOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/;
 const AUD = /^[0-9a-f]{64}$/;
 export const MAX_BYPASS_PATHS = 20;
 const CERTS_TIMEOUT_MS = 5 * 1000;
@@ -245,10 +246,6 @@ function toStatus(row: AccessRow | null) {
   };
 }
 
-function sameList(a: string[], b: string[]): boolean {
-  return a.length === b.length && a.every((v, i) => v === b[i]);
-}
-
 const domainOf = (email: string) => email.slice(email.lastIndexOf("@") + 1);
 
 /**
@@ -278,14 +275,9 @@ projectAccess.get(
     if (!status.protected || !managed) return c.json({ ...status, hostnames });
 
     const members = managed.teamMembers ? await memberEmails(c.env, c.get("teamId")) : [];
-    const outOfSync = {
-      hostnames:
-        managed.appliedHostnames !== null && !sameList(managed.appliedHostnames, hostnames),
-      members:
-        managed.teamMembers &&
-        managed.appliedMemberEmails !== null &&
-        !sameList(managed.appliedMemberEmails, members),
-    };
+    // Creek syncs these by itself (access-sync.ts); until it has, Cloudflare
+    // still enforces the lists it was last given.
+    const outOfSync = driftOf(managed, hostnames, members);
     const mail = await checkMailDomains([
       ...[...managed.emails, ...members].map(domainOf),
       ...managed.emailDomains,
