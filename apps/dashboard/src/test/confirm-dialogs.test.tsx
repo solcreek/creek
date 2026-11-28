@@ -126,6 +126,14 @@ describe("BindingsPanel: detach a binding", () => {
 
     const dialog = await openDialog(user, await screen.findByRole("button", { name: "Detach" }));
     expect(within(dialog).getByText("Detach env.DB?")).toBeInTheDocument();
+    // A resource name is one word of up to 63 characters: both the title and
+    // the description that names it wrap anywhere, or a narrow sheet overflows.
+    expect(within(dialog).getByText("Detach env.DB?").className).toContain(
+      "[overflow-wrap:anywhere]",
+    );
+    const description = document.getElementById(dialog.getAttribute("aria-describedby") ?? "");
+    expect(description?.textContent).toContain("main-db");
+    expect(description?.className).toContain("[overflow-wrap:anywhere]");
 
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());

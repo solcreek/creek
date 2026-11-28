@@ -44,8 +44,13 @@ export function ConfirmAction({
       </AlertDialogTrigger>
       <AlertDialogPopup initialFocus={cancelRef}>
         <AlertDialogHeader>
-          <AlertDialogTitle className="break-words">{title}</AlertDialogTitle>
-          <AlertDialogDescription>{description}</AlertDialogDescription>
+          {/* Titles and descriptions name resources, which can be one long
+              unbroken word (up to 63 characters): wrap anywhere so a narrow
+              screen keeps them inside the dialog. */}
+          <AlertDialogTitle className="[overflow-wrap:anywhere]">{title}</AlertDialogTitle>
+          <AlertDialogDescription className="[overflow-wrap:anywhere]">
+            {description}
+          </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogClose ref={cancelRef} render={<Button variant="ghost" />}>
