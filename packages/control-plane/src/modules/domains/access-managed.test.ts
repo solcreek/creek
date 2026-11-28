@@ -5,6 +5,7 @@ import { grantClient } from "../cloudflare-connection/grant-object.js";
 import { parseManagedInput, readManaged } from "./access-managed.js";
 import {
   SWEEP_LIMIT,
+  sameSet,
   sweepManagedAccess,
   syncManagedAccess,
   syncTeamManagedAccess,
@@ -877,6 +878,21 @@ describe("keeping Cloudflare in sync", () => {
     expect(allowed()).toEqual(["guest@partner.io", TEST_USER.email].sort());
     const audits = syncAudits().map((a) => JSON.parse(a.metadata).memberEmails);
     expect(audits).toEqual([["new@acme.com", TEST_USER.email], [TEST_USER.email]]);
+  });
+
+  test("repeated emails neither hide a departure nor count as a change", async () => {
+    expect(sameSet(["a@x.io", "b@x.io"], ["a@x.io", "a@x.io"])).toBe(false);
+    expect(sameSet(["a@x.io", "a@x.io", "b@x.io"], ["b@x.io", "a@x.io"])).toBe(true);
+
+    // Two accounts whose emails differ only in case are one address.
+    await connect();
+    addMember("Twin@acme.com");
+    addMember("twin@acme.com");
+    await put({ teamMembers: true });
+    expect(readManaged(stored().accessManaged)!.appliedMemberEmails).toEqual(
+      ["twin@acme.com", TEST_USER.email].sort(),
+    );
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toEqual({ status: "in_sync" });
   });
 
   test("a team-only allow-list with nobody left turns everyone away", async () => {

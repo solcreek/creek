@@ -378,15 +378,21 @@ async function ensureZeroTrust(
   return teamDomain;
 }
 
-/** The team's members' emails, lowercased and sorted. */
+/** The team's members' emails, lowercased, de-duplicated and sorted. */
 export async function memberEmails(env: Env, teamId: string): Promise<string[]> {
   const { results } = await env.DB.prepare(
     `SELECT u.email AS email FROM member m JOIN user u ON u.id = m.userId
-     WHERE m.organizationId = ? ORDER BY u.email`,
+     WHERE m.organizationId = ?`,
   )
     .bind(teamId)
     .all<{ email: string }>();
-  return results.map((r) => r.email.trim().toLowerCase()).filter((e) => EMAIL.test(e));
+  return normalizeMemberEmails(results.map((r) => r.email));
+}
+
+/** Emails an allow-list can name, lowercased, de-duplicated and sorted. */
+export function normalizeMemberEmails(emails: string[]): string[] {
+  const set = new Set(emails.map((e) => e.trim().toLowerCase()).filter((e) => EMAIL.test(e)));
+  return [...set].sort();
 }
 
 /** The project's custom domains, primary first. */

@@ -29,11 +29,11 @@ import {
   type ManagedAccess,
 } from "./access-managed.js";
 
-/** Same members or domains, in any order. */
-function sameSet(a: string[], b: string[]): boolean {
-  if (a.length !== b.length) return false;
-  const set = new Set(a);
-  return b.every((v) => set.has(v));
+/** Same members or domains, in any order, repeats ignored. */
+export function sameSet(a: string[], b: string[]): boolean {
+  const sa = new Set(a);
+  const sb = new Set(b);
+  return sa.size === sb.size && [...sa].every((v) => sb.has(v));
 }
 
 /**
