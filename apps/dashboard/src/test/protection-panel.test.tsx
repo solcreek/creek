@@ -228,6 +228,23 @@ describe("ProtectionPanel", () => {
     expect(stillIn).toHaveTextContent("left@acme.com");
   });
 
+  test("a grant that may not end sessions says who stays signed in, and how to fix it", async () => {
+    mock(MANAGED);
+    const panel = await openPanel();
+    const notice = await panel.findByText(/stays signed in until their session ends/);
+    expect(within(notice).getByRole("link", { name: "Reconnect Cloudflare" })).toHaveAttribute(
+      "href",
+      "/settings",
+    );
+  });
+
+  test("a grant that may end sessions shows no such notice", async () => {
+    mock(MANAGED, { ...CONNECTED, grantedScopes: ["access.write", "access-acct.revoke"] });
+    const panel = await openPanel();
+    expect(await panel.findByText("guest@partner.io")).toBeInTheDocument();
+    expect(panel.queryByText(/stays signed in until their session ends/)).toBeNull();
+  });
+
   test("members in sync: no drift lines", async () => {
     mock(MANAGED);
     const panel = await openPanel();

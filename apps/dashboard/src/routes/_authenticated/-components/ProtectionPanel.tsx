@@ -7,6 +7,9 @@ import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, ShieldCheck } from 
 import { api, ApiError } from "@/lib/api";
 import type { CloudflareStatus, CloudflareTeam } from "./CloudflarePanel";
 
+/** The Cloudflare OAuth scope that lets Creek end Access sessions. */
+const REVOKE_SCOPE = "access-acct.revoke";
+
 /** Who a Creek-managed setup lets in, as GET /projects/:id/access reports it. */
 export interface ManagedAccessView {
   accountId: string;
@@ -193,6 +196,7 @@ export function ProtectionPanel({
             status={status}
             syncing={save.isPending}
             syncError={save.error}
+            canEndSessions={connected ? cf.grantedScopes.includes(REVOKE_SCOPE) : null}
             onSync={() =>
               save.mutate({
                 accountId: status.managed.accountId,
@@ -341,11 +345,14 @@ function ManagedSummary({
   syncing,
   syncError,
   onSync,
+  canEndSessions,
 }: {
   status: Extract<AccessStatus, { managed: ManagedAccessView }>;
   syncing: boolean;
   syncError: unknown;
   onSync: () => void;
+  /** Whether the Cloudflare grant lets Creek end sessions; null when unknown. */
+  canEndSessions: boolean | null;
 }) {
   const m = status.managed;
   const changed = [
@@ -368,6 +375,17 @@ function ManagedSummary({
         </Notice>
       )}
       {!!syncError && <SaveError error={syncError} prefix="Update failed: " />}
+
+      {canEndSessions === false && (
+        <Notice tone="warn">
+          Someone taken off this list stays signed in until their session ends (up to 24 hours):
+          Creek may not sign people out of Cloudflare Access.{" "}
+          <Link to="/settings" className="underline">
+            Reconnect Cloudflare
+          </Link>{" "}
+          and allow ending Access sessions.
+        </Notice>
+      )}
 
       {status.noMailDomains.length > 0 && (
         <Notice tone="warn">
