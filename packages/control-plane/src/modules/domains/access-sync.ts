@@ -167,6 +167,7 @@ async function syncHoldingLease(env: Env, projectId: string): Promise<SyncOutcom
         teamMembers: managed.teamMembers,
       },
       bypassPaths,
+      allowNobody: true,
     });
   } catch (err) {
     if (err instanceof ProvisionError) {

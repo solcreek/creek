@@ -262,6 +262,12 @@ export interface ProvisionContext {
   previous: ManagedAccess | null;
   input: ManagedInput;
   bypassPaths: string[];
+  /**
+   * A sync, not a person's request: when the team-member rule has nobody left
+   * on it, turn everyone away instead of refusing (refusing would keep the
+   * old allow-list, and its former members, in force).
+   */
+  allowNobody?: boolean;
 }
 
 export interface Provisioned {
@@ -443,7 +449,7 @@ export async function provisionManagedAccess(
   for (const e of members) emails.add(e);
   for (const email of emails) include.push({ email: { email } });
   for (const domain of ctx.input.emailDomains) include.push({ email_domain: { domain } });
-  if (!include.length) {
+  if (!include.length && !ctx.allowNobody) {
     throw new ProvisionError(
       400,
       "validation",
@@ -485,7 +491,12 @@ export async function provisionManagedAccess(
       token,
       accountId,
       ctx.previous?.appId ?? null,
-      { name: label, destinations: hostnames, decision: "allow", include },
+      {
+        name: label,
+        destinations: hostnames,
+        decision: include.length ? "allow" : "deny",
+        include,
+      },
       created,
     );
 

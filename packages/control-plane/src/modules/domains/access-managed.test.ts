@@ -879,6 +879,34 @@ describe("keeping Cloudflare in sync", () => {
     expect(audits).toEqual([["new@acme.com", TEST_USER.email], [TEST_USER.email]]);
   });
 
+  test("a team-only allow-list with nobody left turns everyone away", async () => {
+    await connect();
+    await put({ teamMembers: true });
+    testEnv.db.db.exec(`DELETE FROM member WHERE organizationId = '${TEST_TEAM.id}'`);
+
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({ status: "synced" });
+    expect(mainApp().policies).toEqual([
+      expect.objectContaining({ decision: "deny", include: [{ everyone: {} }] }),
+    ]);
+    expect(readManaged(stored().accessManaged)!.appliedMemberEmails).toEqual([]);
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toEqual({ status: "in_sync" });
+
+    // Someone joins: back to an allow-list.
+    addMember("new@acme.com");
+    await syncManagedAccess(testEnv.env, PROJECT_ID);
+    expect(mainApp().policies[0].decision).toBe("allow");
+    expect(allowed()).toEqual(["new@acme.com"]);
+  });
+
+  test("a person still cannot save an allow-list with nobody on it", async () => {
+    await connect();
+    // The only member has no address an allow-list can name.
+    testEnv.db.db.exec(`UPDATE user SET email = 'not-an-email' WHERE id = '${TEST_USER.id}'`);
+    const res = await put({ teamMembers: true });
+    expect(res.status).toBe(400);
+    expect(cf.apps.size).toBe(0);
+  });
+
   test("the cron syncs what changed, and leaves an in-sync project untouched", async () => {
     await connect();
     await put({ teamMembers: true });
