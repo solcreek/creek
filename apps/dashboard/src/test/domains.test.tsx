@@ -99,6 +99,9 @@ beforeEach(() => {
   rows = [];
   redirect = 1;
   calls = [];
+  // The team-switch test leaves better-auth's stores on another team: every
+  // test starts again from the default handlers' active team.
+  reloadAuthStores();
 });
 
 const TEAM = { id: "org-1", slug: "test-team" };
