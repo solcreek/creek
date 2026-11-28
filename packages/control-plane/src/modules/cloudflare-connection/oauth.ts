@@ -27,6 +27,8 @@ export const CLOUDFLARE_API_ORIGIN = "https://api.cloudflare.com";
  *   zone.read         — list the customer's zones to pick a hostname from
  *   dns.write         — create the proxied CNAME that points at Creek
  *   account-settings.read — name the accounts the user granted
+ *   access-acct.revoke — end the Access sessions of someone Creek took off
+ *                       an allow-list (optional on the client: may be declined)
  * Override with CLOUDFLARE_OAUTH_SCOPES (space-separated) to match the scopes
  * registered on the OAuth client.
  */
@@ -37,6 +39,7 @@ export const DEFAULT_SCOPES = [
   "dns.write",
   "access.write",
   "access-acct.read",
+  "access-acct.revoke",
 ] as const;
 
 export interface OAuthClientConfig {
