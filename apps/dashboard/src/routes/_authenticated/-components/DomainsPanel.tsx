@@ -468,7 +468,11 @@ function DomainRow({
         </div>
       </div>
 
-      {activate.isSuccess && <ActivateNotice result={activate.data} />}
+      {/* A "not verified yet" answer goes stale once a later read finds the
+          domain active (its DNS records refresh status from the edge). */}
+      {activate.isSuccess && (activate.data.ok || !active) && (
+        <ActivateNotice result={activate.data} />
+      )}
       {activate.isError && (
         <Alert variant="error">
           <AlertTriangle />

@@ -329,6 +329,25 @@ describe("domains page", () => {
     expect(within(app).getByText("Pending")).toBeInTheDocument();
   });
 
+  test("the pending notice goes once a DNS-record read finds the domain active", async () => {
+    rows = [row("app.example.com", "pending", 1, 1)];
+    controlPlane();
+    renderPanel();
+    const user = userEvent.setup();
+
+    const app = await domainRow("app.example.com");
+    await user.click(within(app).getByRole("button", { name: "Activate" }));
+    expect(await within(app).findByText(/Domain not verified yet/)).toBeInTheDocument();
+
+    // DNS resolves; reading the domain's records refreshes its status from the edge.
+    rows = rows.map((r) => ({ ...r, status: "active" }));
+    await user.click(within(app).getByRole("button", { name: "DNS records" }));
+
+    expect(await within(app).findByText("Active")).toBeInTheDocument();
+    expect(within(app).queryByText(/Domain not verified yet/)).toBeNull();
+    expect(within(app).queryByRole("button", { name: "Activate" })).toBeNull();
+  });
+
   test("a failed list shows the API error, not the empty state", async () => {
     controlPlane();
     server.use(
