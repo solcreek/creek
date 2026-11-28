@@ -48,21 +48,35 @@ export default {
 describe("scheduled entry: handler object", () => {
   it("passes a visitor's request to the project's fetch unchanged", async () => {
     const mod = await loadEntry("index.js", OBJECT_MAIN);
-    const res = await mod.default.fetch(new Request("https://app.example/x"), { KEY: "k" }, { props: {} });
+    const res = await mod.default.fetch(
+      new Request("https://app.example/x"),
+      { KEY: "k" },
+      { props: {} },
+    );
     expect(await res.text()).toBe("page");
     expect(mod.calls).toEqual([["fetch", "app", "https://app.example/x", "k", {}]]);
   });
 
   it("runs scheduled() for a cron call and answers 204", async () => {
     const mod = await loadEntry("index.js", OBJECT_MAIN);
-    const res = await mod.default.fetch(new Request("https://app.example/"), { KEY: "k" }, { props: CRON });
+    const res = await mod.default.fetch(
+      new Request("https://app.example/"),
+      { KEY: "k" },
+      { props: CRON },
+    );
     expect(res.status).toBe(204);
-    expect(mod.calls).toEqual([["scheduled", "app", "*/5 * * * *", Date.UTC(2026, 10, 30, 12, 5), "k"]]);
+    expect(mod.calls).toEqual([
+      ["scheduled", "app", "*/5 * * * *", Date.UTC(2026, 10, 30, 12, 5), "k"],
+    ]);
   });
 
   it("answers 500 with the error when scheduled() throws", async () => {
     const mod = await loadEntry("index.js", OBJECT_MAIN);
-    const res = await mod.default.fetch(new Request("https://app.example/"), { FAIL: true }, { props: CRON });
+    const res = await mod.default.fetch(
+      new Request("https://app.example/"),
+      { FAIL: true },
+      { props: CRON },
+    );
     expect(res.status).toBe(500);
     expect(await res.text()).toContain("job failed");
   });

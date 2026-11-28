@@ -467,10 +467,9 @@ export async function runDeployJob(env: Env, input: DeployJobInput): Promise<voi
         ? env.DB.prepare(
             "UPDATE deployment SET status = 'active', scheduledEntry = 1, updatedAt = ? WHERE id = ?",
           ).bind(Date.now(), deploymentId)
-        : env.DB.prepare("UPDATE deployment SET status = 'active', updatedAt = ? WHERE id = ?").bind(
-            Date.now(),
-            deploymentId,
-          ),
+        : env.DB.prepare(
+            "UPDATE deployment SET status = 'active', updatedAt = ? WHERE id = ?",
+          ).bind(Date.now(), deploymentId),
     ];
 
     if (isProduction) {

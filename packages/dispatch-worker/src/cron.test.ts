@@ -102,7 +102,9 @@ describe("runCronTick", () => {
         method: "POST",
       },
     ]);
-    expect(runs).toEqual([expect.objectContaining({ scriptName: "app-2222bbbb-acme", status: 204 })]);
+    expect(runs).toEqual([
+      expect.objectContaining({ scriptName: "app-2222bbbb-acme", status: 204 }),
+    ]);
   });
 
   test("follows the production pointer: after a rollback cron runs the older deployment", async () => {

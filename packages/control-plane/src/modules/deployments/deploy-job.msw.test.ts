@@ -389,8 +389,7 @@ describe("runDeployJob (integration via MSW)", () => {
   });
 
   describe("scheduled entry (cron)", () => {
-    const worker =
-      "export default { fetch() { return new Response('w'); }, scheduled() {} };";
+    const worker = "export default { fetch() { return new Response('w'); }, scheduled() {} };";
     let uploads: Array<{ meta: Record<string, unknown>; files: Record<string, string> }>;
 
     beforeEach(() => {

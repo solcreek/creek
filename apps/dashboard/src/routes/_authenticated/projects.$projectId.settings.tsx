@@ -400,13 +400,10 @@ function TriggersSection({ projectId }: { projectId: string }) {
         queue: boolean;
         cronRequiresRedeploy?: boolean;
         queueRequiresRedeploy: boolean;
-      }>(
-        `/projects/${projectId}/triggers`,
-        {
-          method: "PATCH",
-          body: JSON.stringify(patch),
-        },
-      ),
+      }>(`/projects/${projectId}/triggers`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["project", projectId] });
       setEditing(false);

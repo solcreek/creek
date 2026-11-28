@@ -236,10 +236,7 @@ export class CreekClient {
 
   // --- Triggers ---
 
-  async updateCronTriggers(
-    projectId: string,
-    cron: string[],
-  ): Promise<TriggersUpdate> {
+  async updateCronTriggers(projectId: string, cron: string[]): Promise<TriggersUpdate> {
     return this.request("PATCH", `/projects/${projectId}/triggers`, { cron });
   }
 
