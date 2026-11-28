@@ -4,7 +4,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./content-type": "./src/content-type.ts"
+    "./content-type": "./src/content-type.ts",
+    "./cron": "./src/cron.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
