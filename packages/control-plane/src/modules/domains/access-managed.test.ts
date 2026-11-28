@@ -3,6 +3,13 @@ import { createLocalTestEnv, seedTestData, type LocalTestEnv } from "../../local
 import { createTestApp, TEST_USER, TEST_TEAM } from "../../test-helpers.js";
 import { grantClient } from "../cloudflare-connection/grant-object.js";
 import { parseManagedInput, readManaged } from "./access-managed.js";
+import {
+  SWEEP_LIMIT,
+  sameSet,
+  sweepManagedAccess,
+  syncManagedAccess,
+  syncTeamManagedAccess,
+} from "./access-sync.js";
 
 /**
  * PUT /projects/:id/access/managed: Creek makes the Access applications in the
@@ -170,6 +177,16 @@ function addDomain(hostname: string, isPrimary = false) {
   testEnv.db.db.exec(
     `INSERT INTO custom_domain (id, projectId, hostname, status, isPrimary, createdAt)
      VALUES ('d-${hostname}', '${PROJECT_ID}', '${hostname}', 'active', ${isPrimary ? 1 : 0}, ${Date.now()})`,
+  );
+}
+
+function addMember(email: string) {
+  const now = Date.now();
+  const id = `u-${email}`;
+  testEnv.db.db.exec(
+    `INSERT INTO user (id, name, email, createdAt, updatedAt) VALUES ('${id}', 'x', '${email}', ${now}, ${now});
+     INSERT INTO member (id, userId, organizationId, role, createdAt)
+       VALUES ('m-${email}', '${id}', '${TEST_TEAM.id}', 'member', ${now})`,
   );
 }
 
@@ -691,16 +708,6 @@ describe("GET /projects/:id/access on a managed project", () => {
   const get = async () =>
     (await (await req("GET", `/projects/${PROJECT_ID}/access`)).json()) as any;
 
-  function addMember(email: string) {
-    const now = Date.now();
-    const id = `u-${email}`;
-    testEnv.db.db.exec(
-      `INSERT INTO user (id, name, email, createdAt, updatedAt) VALUES ('${id}', 'x', '${email}', ${now}, ${now});
-       INSERT INTO member (id, userId, organizationId, role, createdAt)
-         VALUES ('m-${email}', '${id}', '${TEST_TEAM.id}', 'member', ${now})`,
-    );
-  }
-
   test("lists the custom domains and who the team-member rule covers, in sync", async () => {
     await connect();
     await put({ teamMembers: true, emails: ["guest@partner.io"] });
@@ -783,6 +790,250 @@ describe("GET /projects/:id/access on a managed project", () => {
 
   test("unprotected and customer-made setups carry the custom domains only", async () => {
     expect(await get()).toEqual({ protected: false, hostnames: ["app.acme.com"] });
+  });
+});
+
+describe("keeping Cloudflare in sync", () => {
+  const mainApp = () => cf.apps.get(readManaged(stored().accessManaged)!.appId)!.body;
+  const allowed = () =>
+    mainApp()
+      .policies[0].include.map((r: any) => r.email?.email ?? `@${r.email_domain.domain}`)
+      .sort();
+  const syncAudits = () =>
+    testEnv.db.db
+      .prepare("SELECT userId, metadata FROM audit_log WHERE action = 'domain.access_sync'")
+      .all() as { userId: string; metadata: string }[];
+
+  beforeEach(() => {
+    // The edge (Cloudflare for SaaS) is not under test here.
+    testEnv.env.CLOUDFLARE_ZONE_ID = undefined as any;
+  });
+
+  test("adding a custom domain adds it to the Access application", async () => {
+    await connect();
+    await put({ emails: ["a@example.com"], bypassPaths: ["/health"] });
+    cf.calls = [];
+
+    const res = await req("POST", `/projects/${PROJECT_ID}/domains`, { hostname: "www.acme.com" });
+    expect(res.status).toBe(201);
+
+    expect(mainApp().destinations).toEqual(
+      expect.arrayContaining([
+        { type: "public", uri: "app.acme.com" },
+        { type: "public", uri: "www.acme.com" },
+      ]),
+    );
+    const bypass = cf.apps.get(readManaged(stored().accessManaged)!.bypassAppId!)!.body;
+    expect(bypass.destinations).toContainEqual({ type: "public", uri: "www.acme.com/health" });
+    expect(readManaged(stored().accessManaged)!.appliedHostnames).toEqual([
+      "app.acme.com",
+      "www.acme.com",
+    ]);
+    const [audit] = syncAudits();
+    expect(audit!.userId).toBe("system");
+    expect(JSON.parse(audit!.metadata).previousHostnames).toEqual(["app.acme.com"]);
+  });
+
+  test("removing a custom domain drops it from the Access application", async () => {
+    addDomain("www.acme.com");
+    await connect();
+    await put({ emails: ["a@example.com"] });
+
+    const res = await req("DELETE", `/projects/${PROJECT_ID}/domains/d-www.acme.com`);
+    expect(res.status).toBe(200);
+    expect(mainApp().destinations).toEqual([{ type: "public", uri: "app.acme.com" }]);
+  });
+
+  test("a domain added to an unprotected project changes nothing at Cloudflare", async () => {
+    await connect();
+    const res = await req("POST", `/projects/${PROJECT_ID}/domains`, { hostname: "www.acme.com" });
+    expect(res.status).toBe(201);
+    expect(cf.calls).toEqual([]);
+  });
+
+  test("a new primary domain is not a change: the same domains, reordered", async () => {
+    addDomain("www.acme.com");
+    await connect();
+    await put({ emails: ["a@example.com"] });
+    cf.calls = [];
+
+    const res = await req("POST", `/projects/${PROJECT_ID}/domains/d-www.acme.com/primary`);
+    expect(res.status).toBe(200);
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toEqual({ status: "in_sync" });
+    const body = (await (await req("GET", `/projects/${PROJECT_ID}/access`)).json()) as any;
+    expect(body.managed.outOfSync).toEqual({ hostnames: false, members: false });
+    expect(cf.calls).toEqual([]);
+  });
+
+  test("a member who joined or left is let in or shut out by the team's sync", async () => {
+    await connect();
+    await put({ teamMembers: true, emails: ["guest@partner.io"] });
+    addMember("new@acme.com");
+
+    await syncTeamManagedAccess(testEnv.env, TEST_TEAM.id);
+    expect(allowed()).toEqual(["guest@partner.io", "new@acme.com", TEST_USER.email].sort());
+
+    testEnv.db.db.exec("DELETE FROM member WHERE id = 'm-new@acme.com'");
+    await syncTeamManagedAccess(testEnv.env, TEST_TEAM.id);
+    expect(allowed()).toEqual(["guest@partner.io", TEST_USER.email].sort());
+    const audits = syncAudits().map((a) => JSON.parse(a.metadata).memberEmails);
+    expect(audits).toEqual([["new@acme.com", TEST_USER.email], [TEST_USER.email]]);
+  });
+
+  test("repeated emails neither hide a departure nor count as a change", async () => {
+    expect(sameSet(["a@x.io", "b@x.io"], ["a@x.io", "a@x.io"])).toBe(false);
+    expect(sameSet(["a@x.io", "a@x.io", "b@x.io"], ["b@x.io", "a@x.io"])).toBe(true);
+
+    // Two accounts whose emails differ only in case are one address.
+    await connect();
+    addMember("Twin@acme.com");
+    addMember("twin@acme.com");
+    await put({ teamMembers: true });
+    expect(readManaged(stored().accessManaged)!.appliedMemberEmails).toEqual(
+      ["twin@acme.com", TEST_USER.email].sort(),
+    );
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toEqual({ status: "in_sync" });
+  });
+
+  test("a team-only allow-list with nobody left turns everyone away", async () => {
+    await connect();
+    await put({ teamMembers: true });
+    testEnv.db.db.exec(`DELETE FROM member WHERE organizationId = '${TEST_TEAM.id}'`);
+
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({ status: "synced" });
+    expect(mainApp().policies).toEqual([
+      expect.objectContaining({ decision: "deny", include: [{ everyone: {} }] }),
+    ]);
+    expect(readManaged(stored().accessManaged)!.appliedMemberEmails).toEqual([]);
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toEqual({ status: "in_sync" });
+
+    // Someone joins: back to an allow-list.
+    addMember("new@acme.com");
+    await syncManagedAccess(testEnv.env, PROJECT_ID);
+    expect(mainApp().policies[0].decision).toBe("allow");
+    expect(allowed()).toEqual(["new@acme.com"]);
+  });
+
+  test("a person still cannot save an allow-list with nobody on it", async () => {
+    await connect();
+    // The only member has no address an allow-list can name.
+    testEnv.db.db.exec(`UPDATE user SET email = 'not-an-email' WHERE id = '${TEST_USER.id}'`);
+    const res = await put({ teamMembers: true });
+    expect(res.status).toBe(400);
+    expect(cf.apps.size).toBe(0);
+  });
+
+  test("the cron syncs what changed, and leaves an in-sync project untouched", async () => {
+    await connect();
+    await put({ teamMembers: true });
+    addMember("new@acme.com");
+    cf.calls = [];
+
+    expect(await sweepManagedAccess(testEnv.env)).toBe(1);
+    expect(allowed()).toContain("new@acme.com");
+
+    cf.calls = [];
+    const before = stored().accessManaged;
+    expect(await sweepManagedAccess(testEnv.env)).toBe(0);
+    expect(cf.calls).toEqual([]);
+    expect(stored().accessManaged).toBe(before);
+  });
+
+  test("a row saved before Creek recorded the sync is synced once, to record it", async () => {
+    await connect();
+    await put({ teamMembers: true });
+    const m = JSON.parse(stored().accessManaged!);
+    delete m.appliedHostnames;
+    delete m.appliedMemberEmails;
+    testEnv.db.db
+      .prepare("UPDATE project SET accessManaged = ? WHERE id = ?")
+      .run(JSON.stringify(m), PROJECT_ID);
+
+    expect(await sweepManagedAccess(testEnv.env)).toBe(1);
+    const after = readManaged(stored().accessManaged)!;
+    expect(after.appliedHostnames).toEqual(["app.acme.com"]);
+    expect(after.appliedMemberEmails).toEqual([TEST_USER.email]);
+    expect(await sweepManagedAccess(testEnv.env)).toBe(0);
+  });
+
+  test("a project whose Access settings are being changed is left for later", async () => {
+    await connect();
+    await put({ teamMembers: true });
+    addMember("new@acme.com");
+    testEnv.db.db
+      .prepare("UPDATE project SET accessLockedUntil = ? WHERE id = ?")
+      .run(Date.now() + 60_000, PROJECT_ID);
+    cf.calls = [];
+
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toEqual({ status: "busy" });
+    expect(cf.calls).toEqual([]);
+  });
+
+  test("a sync Cloudflare refuses keeps the saved setup and gives the lease back", async () => {
+    await connect();
+    await put({ teamMembers: true });
+    const before = stored().accessManaged;
+    addMember("new@acme.com");
+    cf.fail = { method: "PUT", path: /\/apps\//, status: 400, message: "nope" };
+
+    const outcome = await syncManagedAccess(testEnv.env, PROJECT_ID);
+    expect(outcome).toMatchObject({ status: "failed", code: "cloudflare_rejected" });
+    expect(stored().accessManaged).toBe(before);
+    const lease = testEnv.db.db
+      .prepare("SELECT accessLockedUntil FROM project WHERE id = ?")
+      .get(PROJECT_ID) as any;
+    expect(lease.accessLockedUntil).toBeNull();
+    expect(syncAudits()).toEqual([]);
+  });
+
+  test("a disconnected Cloudflare account fails the sync without throwing", async () => {
+    await connect();
+    await put({ teamMembers: true });
+    addMember("new@acme.com");
+    await grantClient(testEnv.env, TEST_TEAM.id).disconnect();
+
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({
+      status: "failed",
+      code: "cloudflare_not_connected",
+    });
+  });
+
+  test("with every custom domain removed there is nothing to sync, and no retrying", async () => {
+    await connect();
+    await put({ teamMembers: true });
+    testEnv.db.db.exec("DELETE FROM custom_domain");
+    addMember("new@acme.com");
+    cf.calls = [];
+
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toEqual({ status: "in_sync" });
+    expect(cf.calls).toEqual([]);
+  });
+
+  test("one cron tick syncs at most SWEEP_LIMIT projects", async () => {
+    await connect();
+    await put({ teamMembers: true });
+    const now = Date.now();
+    const managed = stored().accessManaged!;
+    const insert = testEnv.db.db.prepare(
+      `INSERT INTO project (id, slug, organizationId, productionBranch, createdAt, updatedAt,
+         accessTeamDomain, accessAud, accessManaged) VALUES (?, ?, ?, 'main', ?, ?, ?, ?, ?)`,
+    );
+    for (let i = 0; i < SWEEP_LIMIT + 5; i++) {
+      insert.run(`p${i}`, `p${i}`, TEST_TEAM.id, now, now, TEAM_DOMAIN, "ab".repeat(32), managed);
+      testEnv.db.db.exec(
+        `INSERT INTO custom_domain (id, projectId, hostname, status, isPrimary, createdAt)
+         VALUES ('d${i}', 'p${i}', 'p${i}.acme.com', 'active', 1, ${now})`,
+      );
+    }
+    addMember("new@acme.com"); // every project lets the members in: all drifted
+
+    expect(await sweepManagedAccess(testEnv.env)).toBe(SWEEP_LIMIT);
+    expect(await sweepManagedAccess(testEnv.env)).toBe(6);
+
+    // A quiet tick costs the same few queries however many projects there are.
+    const prepare = vi.spyOn(testEnv.env.DB, "prepare");
+    expect(await sweepManagedAccess(testEnv.env)).toBe(0);
+    expect(prepare).toHaveBeenCalledTimes(3);
   });
 });
 

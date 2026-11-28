@@ -11,6 +11,7 @@ export type AuditAction =
   | "domain.redirect_update"
   | "domain.access_update"
   | "domain.access_remove"
+  | "domain.access_sync"
   | "domain.remove"
   | "envvar.set"
   | "envvar.delete"

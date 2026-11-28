@@ -135,10 +135,17 @@ export interface AppSpec {
   name: string;
   /** host or host/path; at least one. */
   destinations: string[];
-  decision: "allow" | "bypass";
-  /** For "allow": who gets in. "bypass" always includes everyone. */
+  /** "deny" turns everyone away: an allow-list that has nobody left on it. */
+  decision: "allow" | "bypass" | "deny";
+  /** For "allow": who gets in. "bypass" and "deny" apply to everyone. */
   include: AccessRule[];
 }
+
+const POLICY_NAME: Record<AppSpec["decision"], string> = {
+  allow: "Creek: allowed people",
+  bypass: "Creek: public paths",
+  deny: "Creek: nobody is allowed in",
+};
 
 function appBody(spec: AppSpec) {
   return {
@@ -150,9 +157,9 @@ function appBody(spec: AppSpec) {
     app_launcher_visible: false,
     policies: [
       {
-        name: spec.decision === "bypass" ? "Creek: public paths" : "Creek: allowed people",
+        name: POLICY_NAME[spec.decision],
         decision: spec.decision,
-        include: spec.decision === "bypass" ? [{ everyone: {} }] : spec.include,
+        include: spec.decision === "allow" ? spec.include : [{ everyone: {} }],
       },
     ],
   };

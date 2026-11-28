@@ -8,6 +8,7 @@ import { validateHostname } from "./validation.js";
 import { getCustomHostname, deleteCustomHostname } from "../resources/cloudflare.js";
 import { createOrAdoptCustomHostname, linkCustomHostname, recordCustomHostnameId } from "./edge.js";
 import { requireScopes } from "../tenant/scope-guard.js";
+import { afterResponse, syncManagedAccess } from "./access-sync.js";
 import {
   claimPrimaryIfNone,
   isMissingPrimaryColumn,
@@ -274,6 +275,10 @@ domains.post(
 
     // A project's first domain is its primary one.
     await claimPrimaryIfNone(c.env, project.id, id);
+
+    // Behind Creek-managed Access, the new domain refuses everyone until its
+    // Access application lists it.
+    await afterResponse(c, syncManagedAccess(c.env, project.id));
 
     const domain = await c.env.DB.prepare("SELECT * FROM custom_domain WHERE id = ?")
       .bind(id)
@@ -582,6 +587,9 @@ domains.delete(
 
     // If that was the primary domain, another of the project's domains takes over.
     await promotePrimaryIfNone(c.env, project.id);
+
+    // Drop it from the project's Creek-managed Access application.
+    await afterResponse(c, syncManagedAccess(c.env, project.id));
 
     await recordAudit(
       c.env.DB,

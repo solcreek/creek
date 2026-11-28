@@ -221,7 +221,7 @@ describe("ProtectionPanel", () => {
     } as AccessStatus);
     const panel = await openPanel();
 
-    const notYet = await panel.findByText(/Can't sign in until you update Cloudflare/);
+    const notYet = await panel.findByText(/Can't sign in until Cloudflare is updated/);
     expect(notYet).toHaveTextContent("new@acme.com");
     expect(notYet).not.toHaveTextContent("owner@acme.com");
     const stillIn = panel.getByText(/No longer on the team, but can still sign in/);
@@ -232,7 +232,7 @@ describe("ProtectionPanel", () => {
     mock(MANAGED);
     const panel = await openPanel();
     expect(await panel.findByText("owner@acme.com")).toBeInTheDocument();
-    expect(panel.queryByText(/until you update Cloudflare/)).toBeNull();
+    expect(panel.queryByText(/until Cloudflare is updated/)).toBeNull();
   });
 
   test("a refused update keeps the Cloudflare setup link", async () => {

@@ -54,6 +54,8 @@ export const MAX_EMAIL_DOMAINS = 50;
 const EMAIL = /^[^\s@]{1,64}@[a-z0-9.-]{1,253}\.[a-z]{2,63}$/;
 const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const ACCOUNT_ID = /^[0-9a-f]{32}$/;
+/** A Zero Trust team domain the dispatch worker accepts tokens from. */
+export const TEAM_DOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/;
 
 /** The scope that lets Creek set up Zero Trust and its login method. */
 export const ORG_WRITE_SCOPE = "access-acct.write";
@@ -260,6 +262,12 @@ export interface ProvisionContext {
   previous: ManagedAccess | null;
   input: ManagedInput;
   bypassPaths: string[];
+  /**
+   * A sync, not a person's request: when the team-member rule has nobody left
+   * on it, turn everyone away instead of refusing (refusing would keep the
+   * old allow-list, and its former members, in force).
+   */
+  allowNobody?: boolean;
 }
 
 export interface Provisioned {
@@ -370,15 +378,21 @@ async function ensureZeroTrust(
   return teamDomain;
 }
 
-/** The team's members' emails, lowercased and sorted. */
+/** The team's members' emails, lowercased, de-duplicated and sorted. */
 export async function memberEmails(env: Env, teamId: string): Promise<string[]> {
   const { results } = await env.DB.prepare(
     `SELECT u.email AS email FROM member m JOIN user u ON u.id = m.userId
-     WHERE m.organizationId = ? ORDER BY u.email`,
+     WHERE m.organizationId = ?`,
   )
     .bind(teamId)
     .all<{ email: string }>();
-  return results.map((r) => r.email.trim().toLowerCase()).filter((e) => EMAIL.test(e));
+  return normalizeMemberEmails(results.map((r) => r.email));
+}
+
+/** Emails an allow-list can name, lowercased, de-duplicated and sorted. */
+export function normalizeMemberEmails(emails: string[]): string[] {
+  const set = new Set(emails.map((e) => e.trim().toLowerCase()).filter((e) => EMAIL.test(e)));
+  return [...set].sort();
 }
 
 /** The project's custom domains, primary first. */
@@ -441,7 +455,7 @@ export async function provisionManagedAccess(
   for (const e of members) emails.add(e);
   for (const email of emails) include.push({ email: { email } });
   for (const domain of ctx.input.emailDomains) include.push({ email_domain: { domain } });
-  if (!include.length) {
+  if (!include.length && !ctx.allowNobody) {
     throw new ProvisionError(
       400,
       "validation",
@@ -483,7 +497,12 @@ export async function provisionManagedAccess(
       token,
       accountId,
       ctx.previous?.appId ?? null,
-      { name: label, destinations: hostnames, decision: "allow", include },
+      {
+        name: label,
+        destinations: hostnames,
+        decision: include.length ? "allow" : "deny",
+        include,
+      },
       created,
     );
 

@@ -5,6 +5,7 @@ import { apiKey } from "@better-auth/api-key";
 import { drizzle } from "drizzle-orm/d1";
 import type { Env } from "../../types.js";
 import * as schema from "../../db/schema.js";
+import { syncTeamManagedAccess } from "../domains/access-sync.js";
 
 function generateUniqueSlug(name: string, email: string): string {
   const base = (name || email.split("@")[0])
@@ -27,8 +28,19 @@ function generateUniqueSlug(name: string, email: string): string {
  * consumed via its runtime `handler`/`api` methods, not its type surface.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function createAuth(env: Env): any {
+export function createAuth(env: Env, waitUntil?: (work: Promise<unknown>) => void): any {
   const db = drizzle(env.DB, { schema });
+
+  // A team's members changed: its Creek-managed Access applications that let
+  // the members in follow, after the response. Without waitUntil (an auth
+  // instance used only to read the session) the cron does it.
+  const membersChanged = async ({ organization }: { organization: { id: string } }) => {
+    waitUntil?.(
+      syncTeamManagedAccess(env, organization.id).catch((err) =>
+        console.error(`[access-sync] team ${organization.id}:`, err),
+      ),
+    );
+  };
 
   return betterAuth({
     appName: "Creek",
@@ -166,6 +178,12 @@ export function createAuth(env: Env): any {
         },
         // Auto-create personal org on signup
         allowUserToCreateOrganization: true,
+        // Leaving a team runs no hook (Better Auth 1.7): the cron catches it.
+        organizationHooks: {
+          afterAddMember: membersChanged,
+          afterAcceptInvitation: membersChanged,
+          afterRemoveMember: membersChanged,
+        },
       }),
     ],
   });
