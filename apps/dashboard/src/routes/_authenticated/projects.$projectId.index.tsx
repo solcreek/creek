@@ -189,7 +189,9 @@ function DeploymentsTab() {
         {deployError && <p className="text-sm text-destructive">Deploy failed: {deployError}</p>}
         <Empty className="gap-4 rounded-xl border border-dashed">
           <EmptyHeader>
-            <EmptyTitle>No deployments yet</EmptyTitle>
+            <EmptyTitle role="heading" aria-level={3}>
+              No deployments yet
+            </EmptyTitle>
             <EmptyDescription>
               {hasGithub
                 ? "Click Deploy latest above to build the current HEAD of your production branch."

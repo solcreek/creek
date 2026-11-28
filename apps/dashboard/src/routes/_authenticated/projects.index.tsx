@@ -90,7 +90,9 @@ function EmptyState({ mode }: { mode: string }) {
         <EmptyMedia variant="icon">
           <Folder />
         </EmptyMedia>
-        <EmptyTitle>{mode === "creekd" ? "No apps running" : "No projects yet"}</EmptyTitle>
+        <EmptyTitle role="heading" aria-level={3}>
+          {mode === "creekd" ? "No apps running" : "No projects yet"}
+        </EmptyTitle>
         <EmptyDescription>
           {mode === "creekd"
             ? "Deploy an app to this server using the CLI:"
