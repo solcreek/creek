@@ -21,6 +21,8 @@ import {
   TEAM_DOMAIN,
   acquireAccessLease,
   deleteCreated,
+  endSessions,
+  lostAccess,
   memberEmails,
   normalizeMemberEmails,
   projectHostnames,
@@ -28,6 +30,7 @@ import {
   readManaged,
   releaseAccessLease,
   type ManagedAccess,
+  type SessionRevocation,
 } from "./access-managed.js";
 
 /** Same members or domains, in any order, repeats ignored. */
@@ -57,7 +60,7 @@ export function driftOf(
 
 export type SyncOutcome =
   | { status: "not_managed" | "in_sync" | "busy" | "conflict" }
-  | { status: "synced"; hostnames: string[] }
+  | { status: "synced"; hostnames: string[]; sessions: SessionRevocation }
   | { status: "failed"; code: string; message: string };
 
 /** Who the audit log names for a change Creek made by itself. */
@@ -215,6 +218,15 @@ async function syncHoldingLease(env: Env, projectId: string): Promise<SyncOutcom
     return { status: "conflict" };
   }
 
+  // The new list is live: whoever it dropped still holds a session until it
+  // expires, unless Creek may end it.
+  const sessions = await endSessions(
+    result.token,
+    result.managed.accountId,
+    result.scopes,
+    lostAccess(managed, result.managed),
+  );
+
   await recordAudit(
     env.DB,
     SYSTEM_ACTOR,
@@ -230,11 +242,12 @@ async function syncHoldingLease(env: Env, projectId: string): Promise<SyncOutcom
         memberEmails: result.managed.appliedMemberEmails,
         previousHostnames: managed.appliedHostnames,
         previousMemberEmails: managed.appliedMemberEmails,
+        sessions,
       },
     },
     NO_REQUEST,
   );
-  return { status: "synced", hostnames: result.hostnames };
+  return { status: "synced", hostnames: result.hostnames, sessions };
 }
 
 /**

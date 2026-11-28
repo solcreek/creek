@@ -10,6 +10,8 @@ import {
   TEAM_DOMAIN,
   acquireAccessLease,
   deleteCreated,
+  endSessions,
+  lostAccess,
   memberEmails,
   projectHostnames,
   releaseAccessLease,
@@ -427,13 +429,14 @@ projectAccess.put(
       throw err;
     }
 
+    const previous = readManaged(current?.accessManaged);
     let result;
     try {
       result = await provisionManagedAccess(c.env, {
         teamId,
         teamSlug: c.get("teamSlug"),
         project,
-        previous: readManaged(current?.accessManaged),
+        previous,
         input: parsed.input,
         bypassPaths,
       });
@@ -484,6 +487,13 @@ projectAccess.put(
       return concurrentChange(c);
     }
 
+    const sessions = await endSessions(
+      result.token,
+      result.managed.accountId,
+      result.scopes,
+      lostAccess(previous, result.managed),
+    );
+
     await recordAudit(
       c.env.DB,
       c.get("user"),
@@ -502,6 +512,7 @@ projectAccess.put(
           emailDomains: result.managed.emailDomains,
           teamMembers: result.managed.teamMembers,
           bypassPaths,
+          sessions,
         },
       },
       c.get("auditCtx"),
@@ -515,6 +526,8 @@ projectAccess.put(
       bypassPaths,
       hostnames: result.hostnames,
       managed: managedView(result.managed),
+      // Who lost access with this change, and whether their sessions ended.
+      sessions,
     });
   },
 );

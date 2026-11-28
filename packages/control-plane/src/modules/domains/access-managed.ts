@@ -27,6 +27,7 @@ import {
   createOrganization,
   deleteApp,
   getTeamDomain,
+  revokeUser,
   updateApp,
   type AccessRule,
   type AppSpec,
@@ -59,6 +60,9 @@ export const TEAM_DOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareacc
 
 /** The scope that lets Creek set up Zero Trust and its login method. */
 export const ORG_WRITE_SCOPE = "access-acct.write";
+
+/** The scope that lets Creek end the Access sessions of someone it took off a list. */
+export const REVOKE_SCOPE = "access-acct.revoke";
 
 /**
  * How long a request may hold a project's Access lease. Longer than the worst
@@ -278,6 +282,8 @@ export interface Provisioned {
   /** Applications this call created: the caller deletes them if it cannot save. */
   created: string[];
   token: string;
+  /** What the team's Cloudflare grant allows. */
+  scopes: string[];
 }
 
 async function chooseAccount(
@@ -512,6 +518,7 @@ export async function provisionManagedAccess(
       hostnames,
       created,
       token,
+      scopes,
       managed: {
         accountId,
         appId: app.id,
@@ -562,4 +569,58 @@ export async function removeManagedApps(
     }
   }
   return left.length ? { ok: false, message, appIds: left } : { ok: true };
+}
+
+/** What ending the sessions of people who lost access came to. */
+export interface SessionRevocation {
+  /** Emails whose Access sessions were ended. */
+  revoked: string[];
+  /** Emails Cloudflare refused to end; they keep their session until it expires. */
+  failed: string[];
+  /** Set when nobody's sessions could be ended, and why. */
+  skipped: "scope_missing" | null;
+}
+
+/**
+ * The emails an allow-list named before a change and no longer lets in after
+ * it: listed emails and (team-member rule) members, minus anyone the new list
+ * still admits by email or email domain. Who an email-domain rule let in
+ * cannot be listed, so dropping a domain ends no sessions.
+ */
+export function lostAccess(before: ManagedAccess | null, after: ManagedAccess): string[] {
+  if (!before) return [];
+  const had = new Set([...before.emails, ...(before.appliedMemberEmails ?? [])]);
+  const keeps = new Set([...after.emails, ...(after.appliedMemberEmails ?? [])]);
+  const domains = new Set(after.emailDomains);
+  return [...had]
+    .filter((e) => !keeps.has(e) && !domains.has(e.slice(e.lastIndexOf("@") + 1)))
+    .sort();
+}
+
+/**
+ * End the Access sessions of those who lost access, when the grant allows it.
+ * Cloudflare has no per-application call for one person, so this signs them
+ * out of every Access application in the customer's account; anything they
+ * may still open, they can sign in to again. Never throws.
+ */
+export async function endSessions(
+  token: string,
+  accountId: string,
+  scopes: string[],
+  emails: string[],
+): Promise<SessionRevocation> {
+  if (!emails.length) return { revoked: [], failed: [], skipped: null };
+  if (!scopes.includes(REVOKE_SCOPE)) return { revoked: [], failed: [], skipped: "scope_missing" };
+  const revoked: string[] = [];
+  const failed: string[] = [];
+  for (const email of emails) {
+    try {
+      await revokeUser(token, accountId, email);
+      revoked.push(email);
+    } catch (err) {
+      console.error("[access] could not end the Access sessions of a removed person:", err);
+      failed.push(email);
+    }
+  }
+  return { revoked, failed, skipped: null };
 }
