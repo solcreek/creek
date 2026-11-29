@@ -11,6 +11,7 @@ import { ConfirmAction } from "@/components/confirm-action";
 import { backLinkClass, Page, PageHeader, PageSection } from "@/components/page";
 import { EmptyFrame, LoadingState } from "@/components/states";
 import { queryKeys } from "@/lib/query-keys";
+import { NativeSelect } from "@/components/native-select";
 
 interface ResourceDetail {
   id: string;
@@ -271,10 +272,11 @@ function BindingsSection({ resource }: { resource: ResourceDetail }) {
         <Card className="mb-3">
           <CardPanel className="space-y-3 p-4">
             <div className="flex flex-wrap items-center gap-2">
-              <select
+              <NativeSelect
+                aria-label="Project"
                 value={selectedProject}
                 onChange={(e) => setSelectedProject(e.target.value)}
-                className="rounded-md border border-border bg-background px-2 py-1 text-sm"
+                size="sm"
               >
                 <option value="">Choose project...</option>
                 {availableProjects.map((p) => (
@@ -282,7 +284,7 @@ function BindingsSection({ resource }: { resource: ResourceDetail }) {
                     {p.slug}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
               <span className="text-xs text-muted-foreground">as env.</span>
               <Input
                 value={bindingName}

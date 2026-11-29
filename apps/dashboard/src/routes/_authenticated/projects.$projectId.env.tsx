@@ -8,6 +8,7 @@ import { EmptyContent, EmptyDescription, EmptyHeader } from "@solcreek/ui/compon
 import { Plus, Trash2 } from "lucide-react";
 import { EmptyFrame, LoadingRows } from "@/components/states";
 import { queryKeys } from "@/lib/query-keys";
+import { NativeSelect } from "@/components/native-select";
 
 export const Route = createFileRoute("/_authenticated/projects/$projectId/env")({
   component: EnvVarsTab,
@@ -99,18 +100,17 @@ export function EnvVarsPanel({ projectId }: { projectId: string }) {
           onChange={(e) => setNewValue(e.target.value)}
           className="col-span-2 min-w-0 rounded-lg border border-input bg-background px-3 py-1.5 text-sm outline-none focus:border-ring sm:flex-1"
         />
-        <select
+        <NativeSelect
           aria-label="Deploys that get this value"
           value={newTarget}
           onChange={(e) => setNewTarget(e.target.value as EnvTarget)}
-          className="rounded-lg border border-input bg-background px-2 py-1.5 text-sm outline-none focus:border-ring"
         >
           {(Object.keys(TARGET_LABELS) as EnvTarget[]).map((t) => (
             <option key={t} value={t}>
               {TARGET_LABELS[t]}
             </option>
           ))}
-        </select>
+        </NativeSelect>
         <Button type="submit" size="sm" disabled={!newKey || !newValue || setVar.isPending}>
           <Plus className="size-4" data-icon="inline-start" />
           Add

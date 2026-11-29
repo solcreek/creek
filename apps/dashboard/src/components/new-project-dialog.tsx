@@ -15,6 +15,7 @@ import { Input } from "@solcreek/ui/components/input";
 import { api } from "@/lib/api";
 import { Plus } from "lucide-react";
 import { queryKeys } from "@/lib/query-keys";
+import { NativeSelect } from "@/components/native-select";
 
 const FRAMEWORKS = [
   { value: "", label: "Auto-detect (recommended)" },
@@ -112,18 +113,21 @@ export function NewProjectDialog() {
             </div>
 
             <div className="space-y-2">
-              <label className="text-sm font-medium">Framework</label>
-              <select
+              <label htmlFor="new-project-framework" className="text-sm font-medium">
+                Framework
+              </label>
+              <NativeSelect
+                id="new-project-framework"
                 value={framework}
                 onChange={(e) => setFramework(e.target.value)}
-                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/50"
+                className="w-full"
               >
                 {FRAMEWORKS.map((fw) => (
                   <option key={fw.value} value={fw.value}>
                     {fw.label}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </div>
 
             {error && <p className="text-sm text-destructive">{error}</p>}

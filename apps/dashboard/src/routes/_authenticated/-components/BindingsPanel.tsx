@@ -19,6 +19,7 @@ import { ConfirmAction } from "@/components/confirm-action";
 import { PageSection } from "@/components/page";
 import { EmptyFrame, LoadingState } from "@/components/states";
 import { queryKeys } from "@/lib/query-keys";
+import { NativeSelect } from "@/components/native-select";
 
 interface Resource {
   id: string;
@@ -114,10 +115,11 @@ export function BindingsPanel({ projectId }: { projectId: string }) {
           <Card>
             <CardPanel className="space-y-3 p-4">
               <div className="flex flex-wrap items-center gap-2">
-                <select
+                <NativeSelect
+                  aria-label="Resource"
                   value={selectedResourceId}
                   onChange={(e) => setSelectedResourceId(e.target.value)}
-                  className="rounded-md border border-border bg-background px-2 py-1 text-sm"
+                  size="sm"
                 >
                   <option value="">Choose resource…</option>
                   {availableResources.map((r) => (
@@ -125,7 +127,7 @@ export function BindingsPanel({ projectId }: { projectId: string }) {
                       {r.kind}: {r.name}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
                 <span className="text-xs text-muted-foreground">as env.</span>
                 <Input
                   value={bindingName}
