@@ -106,6 +106,92 @@ describe("scheduled entry: handler object", () => {
   });
 });
 
+describe("scheduled entry: waitUntil work", () => {
+  // scheduled() hands a job to ctx.waitUntil and returns at once.
+  const DEFERRING_MAIN = `
+export const log = [];
+export default {
+  fetch() { return new Response("page"); },
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(
+      new Promise((resolve) => setTimeout(resolve, 20)).then(() => {
+        log.push("job done");
+        if (env.FAIL) throw new Error("job failed");
+        ctx.waitUntil(Promise.resolve().then(() => log.push("follow-up done")));
+      }),
+    );
+    log.push("returned");
+  },
+};
+`;
+
+  it("answers only after the work handed to waitUntil, including work it hands on", async () => {
+    const mod = await loadEntry("index.js", DEFERRING_MAIN);
+    const outer = { props: CRON, waitUntil: () => {}, passThroughOnException: () => {} };
+
+    const res = await mod.default.fetch(new Request("https://app.example/"), {}, outer);
+    mod.log.push(`answered ${res.status}`);
+
+    expect(mod.log).toEqual(["returned", "job done", "follow-up done", "answered 204"]);
+  });
+
+  it("answers 500 when that work fails", async () => {
+    const mod = await loadEntry("index.js", DEFERRING_MAIN);
+    const res = await mod.default.fetch(
+      new Request("https://app.example/"),
+      { FAIL: true },
+      { props: CRON, waitUntil: () => {} },
+    );
+    expect(res.status).toBe(500);
+    expect(await res.text()).toContain("job failed");
+  });
+
+  it("leaves the rest of the context as it was", async () => {
+    const mod = await loadEntry(
+      "index.js",
+      `export default {
+        fetch() {},
+        scheduled(controller, env, ctx) { ctx.passThroughOnException(); env.seen = ctx.props; },
+      };`,
+    );
+    let passed = false;
+    const env: Record<string, unknown> = {};
+    const outer = {
+      props: CRON,
+      waitUntil: () => {},
+      passThroughOnException: () => (passed = true),
+    };
+
+    expect((await mod.default.fetch(new Request("https://app.example/"), env, outer)).status).toBe(
+      204,
+    );
+    expect(passed).toBe(true);
+    expect(env.seen).toEqual(CRON);
+  });
+
+  it("waits for a WorkerEntrypoint's this.ctx.waitUntil work, then restores its ctx", async () => {
+    const mod = await loadEntry(
+      "index.js",
+      `export const log = [];
+class Entrypoint { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }
+export default class App extends Entrypoint {
+  fetch() { return new Response("page"); }
+  scheduled() {
+    this.ctx.waitUntil(new Promise((r) => setTimeout(r, 20)).then(() => log.push("job done")));
+  }
+}`,
+    );
+    const outer = { props: CRON, waitUntil: () => {} };
+    const app = new mod.default(outer, {});
+
+    const res = await app.fetch(new Request("https://app.example/"));
+    mod.log.push(`answered ${res.status}`);
+
+    expect(mod.log).toEqual(["job done", "answered 204"]);
+    expect(app.ctx).toBe(outer);
+  });
+});
+
 describe("scheduled entry: WorkerEntrypoint class", () => {
   const CLASS_MAIN = `
 export const calls = [];

@@ -50,6 +50,11 @@ export function canWrapScheduled(mainModule: string): boolean {
  * 501 when there is no handler), and every other request goes to the project's
  * own `fetch` unchanged. Both default-export shapes are handled: a handler
  * object (`fetch(request, env, ctx)`) and a `WorkerEntrypoint` class.
+ *
+ * The answer waits for the work `scheduled()` handed to `ctx.waitUntil`, and
+ * is 500 when that work fails. A real cron invocation keeps running its
+ * waitUntil work; after an HTTP response only a short grace period remains,
+ * so answering first would cut longer jobs off and report them as run.
  */
 export function scheduledEntrySource(mainModule: string): string {
   const specifier = JSON.stringify(`./${mainModule.replace(/^\.?\//, "")}`);
@@ -65,15 +70,34 @@ function scheduledEvent(props) {
   return event && event.event === "scheduled" ? event : null;
 }
 
-async function runScheduled(run, event) {
+// The invocation's context, except that waitUntil work is collected so the
+// answer can wait for it.
+function trackingContext(ctx, pending) {
+  return new Proxy(ctx, {
+    get(target, key) {
+      if (key === "waitUntil") {
+        return (promise) => {
+          pending.push(Promise.resolve(promise));
+        };
+      }
+      const value = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+async function runScheduled(run, event, ctx) {
   const controller = {
     type: "scheduled",
     cron: event.cron,
     scheduledTime: event.scheduledTime,
     noRetry() {},
   };
+  const pending = [];
   try {
-    await run(controller);
+    await run(controller, trackingContext(ctx, pending));
+    // Work can hand more work to waitUntil: drain until none is left.
+    while (pending.length > 0) await Promise.all(pending.splice(0));
     return new Response(null, { status: 204 });
   } catch (err) {
     const message = err && err.stack ? err.stack : String(err);
@@ -92,7 +116,16 @@ if (typeof target === "function") {
       const event = scheduledEvent(this.ctx && this.ctx.props);
       if (event) {
         if (typeof super.scheduled !== "function") return noScheduledHandler();
-        return runScheduled((controller) => super.scheduled(controller), event);
+        // An entrypoint reads its context from this.ctx: swap in the tracking
+        // one for the call. An instance serves one invocation, so nothing
+        // else sees the swap.
+        const original = this.ctx;
+        return runScheduled((controller, tracked) => {
+          this.ctx = tracked;
+          return super.scheduled(controller);
+        }, event, original).finally(() => {
+          this.ctx = original;
+        });
       }
       return super.fetch(request);
     }
@@ -103,7 +136,11 @@ if (typeof target === "function") {
       const event = scheduledEvent(ctx && ctx.props);
       if (event) {
         if (typeof target.scheduled !== "function") return noScheduledHandler();
-        return runScheduled((controller) => target.scheduled(controller, env, ctx), event);
+        return runScheduled(
+          (controller, tracked) => target.scheduled(controller, env, tracked),
+          event,
+          ctx,
+        );
       }
       return target.fetch(request, env, ctx);
     },
