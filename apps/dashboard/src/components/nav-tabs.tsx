@@ -20,6 +20,27 @@ export const navTabClass = cn(
   "data-[status=active]:font-medium data-[status=active]:text-foreground data-[status=active]:after:bg-foreground",
 );
 
+type Row = Pick<HTMLElement, "scrollLeft" | "clientWidth" | "scrollWidth">;
+type Tab = Pick<HTMLElement, "offsetLeft" | "offsetWidth">;
+
+/**
+ * Where to scroll the row so the current tab shows, centred: null to stay.
+ * Unless `always`, a tab already wholly in view (clear of the edge fades)
+ * leaves the row where it is.
+ */
+export function revealScrollLeft(row: Row, tab: Tab, always: boolean): number | null {
+  const fade = 32; // the edge fades' width (w-8)
+  const visible =
+    tab.offsetLeft >= row.scrollLeft + (row.scrollLeft > 0 ? fade : 0) &&
+    tab.offsetLeft + tab.offsetWidth <=
+      row.scrollLeft +
+        row.clientWidth -
+        (row.scrollLeft + row.clientWidth < row.scrollWidth ? fade : 0);
+  if (visible && !always) return null;
+  const centred = tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
+  return Math.max(0, Math.min(centred, row.scrollWidth - row.clientWidth));
+}
+
 export function NavTabs({ label, children }: { label: string; children: ReactNode }) {
   const row = useRef<HTMLDivElement>(null);
   const { pathname } = useLocation();
@@ -33,22 +54,26 @@ export function NavTabs({ label, children }: { label: string; children: ReactNod
     setEdges((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
   };
 
-  // The current tab in view whenever the page changes: centred, so neither
-  // edge's fade covers it.
-  useLayoutEffect(() => {
+  const reveal = (always: boolean) => {
     const el = row.current;
     const current = el?.querySelector<HTMLElement>('[aria-current="page"]');
     if (el && current) {
-      const target = current.offsetLeft - (el.clientWidth - current.offsetWidth) / 2;
-      el.scrollLeft = Math.max(0, Math.min(target, el.scrollWidth - el.clientWidth));
+      const to = revealScrollLeft(el, current, always);
+      if (to !== null) el.scrollLeft = to;
     }
     measure();
-  }, [pathname]);
+  };
 
+  // The current tab in view whenever the page changes: centred, so neither
+  // edge's fade covers it.
+  useLayoutEffect(() => reveal(true), [pathname]);
+
+  // And when the row narrows (a smaller window, the sidebar opening), if that
+  // pushed the current tab out of view; otherwise where the user scrolled stays.
   useEffect(() => {
     const el = row.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => reveal(false));
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
