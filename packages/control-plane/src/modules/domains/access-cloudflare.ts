@@ -14,6 +14,11 @@
  *     needed for Access logins.
  * Creating the organization or an identity provider needs the
  * access-acct.write scope; applications need access.write.
+ *
+ * Verified 2026-11-29: an update that leaves out `allowed_idps` and
+ * `auto_redirect_to_identity` resets them to [] (every login method of the
+ * account) and false, so Creek always sends both; an id that is not one of
+ * the account's login methods is refused (400, code 12130).
  */
 
 import { CLOUDFLARE_API_ORIGIN } from "../cloudflare-connection/oauth.js";
@@ -121,14 +126,41 @@ export async function createOrganization(
   return org.auth_domain;
 }
 
-export async function countIdentityProviders(token: string, accountId: string): Promise<number> {
+/** A login method (identity provider) of the account's Zero Trust organization. */
+export interface LoginMethod {
+  id: string;
+  name: string;
+  /** Cloudflare's type: onetimepin, google, google-apps, azureAD, okta, github, saml, oidc… */
+  type: string;
+}
+
+export async function listIdentityProviders(
+  token: string,
+  accountId: string,
+): Promise<LoginMethod[]> {
   const idps = await call<unknown[]>(
     token,
     "GET",
     `${accountPath(accountId)}/access/identity_providers`,
     "listing login methods",
   );
-  return Array.isArray(idps) ? idps.length : 0;
+  if (!Array.isArray(idps)) return [];
+  return idps.flatMap((i) => {
+    const { id, name, type } = (i ?? {}) as Record<string, unknown>;
+    return typeof id === "string"
+      ? [
+          {
+            id,
+            name: typeof name === "string" ? name : id,
+            type: typeof type === "string" ? type : "",
+          },
+        ]
+      : [];
+  });
+}
+
+export async function countIdentityProviders(token: string, accountId: string): Promise<number> {
+  return (await listIdentityProviders(token, accountId)).length;
 }
 
 /** One-time PIN: a code by email. Works for any address, with nothing to configure. */
@@ -154,6 +186,12 @@ export interface AppSpec {
   decision: "allow" | "bypass" | "deny";
   /** For "allow": who gets in. "bypass" and "deny" apply to everyone. */
   include: AccessRule[];
+  /**
+   * Login methods (identity provider ids) the sign-in page offers; empty or
+   * absent for every one in the account. With exactly one, people go
+   * straight to it instead of a choice.
+   */
+  loginMethods?: string[];
 }
 
 const POLICY_NAME: Record<AppSpec["decision"], string> = {
@@ -170,6 +208,9 @@ function appBody(spec: AppSpec) {
     destinations: spec.destinations.map((uri) => ({ type: "public", uri })),
     session_duration: "24h",
     app_launcher_visible: false,
+    // Always sent: an update without them resets both (see the header).
+    allowed_idps: spec.loginMethods ?? [],
+    auto_redirect_to_identity: spec.loginMethods?.length === 1,
     policies: [
       {
         name: POLICY_NAME[spec.decision],

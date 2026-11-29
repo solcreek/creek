@@ -35,6 +35,18 @@ interface FakeApp {
   body: any;
 }
 
+// Login methods as Cloudflare lists them (ids are UUIDs).
+const OTP = {
+  id: "11111111-1111-4111-8111-111111111111",
+  name: "One-time PIN",
+  type: "onetimepin",
+};
+const GOOGLE = {
+  id: "22222222-2222-4222-8222-222222222222",
+  name: "Google Workspace",
+  type: "google-apps",
+};
+
 let testEnv: LocalTestEnv;
 let app: ReturnType<typeof createTestApp>;
 const originalFetch = globalThis.fetch;
@@ -42,7 +54,8 @@ const originalFetch = globalThis.fetch;
 /** The fake Cloudflare account. */
 let cf: {
   org: string | null;
-  idps: number;
+  /** The account's login methods, as GET /access/identity_providers lists them. */
+  idps: { id: string; name: string; type: string }[];
   apps: Map<string, FakeApp>;
   calls: string[];
   /** Zero Trust users by email, as GET /access/users lists them. */
@@ -146,14 +159,12 @@ function fakeAccount(method: string, path: string, body: any): Response {
     if (method === "GET") {
       return cfJson(200, {
         success: true,
-        result: Array.from({ length: cf.idps }, () => ({})),
+        result: cf.idps,
       });
     }
-    cf.idps++;
-    return cfJson(200, {
-      success: true,
-      result: { id: "idp", type: body.type },
-    });
+    const idp = { id: "33333333-3333-4333-8333-333333333333", ...body };
+    cf.idps.push(idp);
+    return cfJson(200, { success: true, result: idp });
   }
   if (rest === "/apps" && method === "POST") {
     const id = `app-${++nextId}`;
@@ -244,7 +255,7 @@ beforeEach(async () => {
   addDomain("app.acme.com", true);
   cf = {
     org: TEAM_DOMAIN,
-    idps: 1,
+    idps: [OTP],
     apps: new Map(),
     calls: [],
     users: new Map(),
@@ -438,7 +449,7 @@ describe("PUT /projects/:id/access/managed", () => {
 
   test("sets up Zero Trust and One-time PIN when the account has neither", async () => {
     cf.org = null;
-    cf.idps = 0;
+    cf.idps = [];
     await connect();
     const res = await put({ emails: ["a@example.com"] });
     expect(res.status).toBe(200);
@@ -476,7 +487,7 @@ describe("PUT /projects/:id/access/managed", () => {
   });
 
   test("without access-acct.write, no login method: 409 login_method_required", async () => {
-    cf.idps = 0;
+    cf.idps = [];
     await connect(["access.write", "access-acct.read"]);
     const res = await put({ emails: ["a@example.com"] });
     expect(res.status).toBe(409);
@@ -786,6 +797,7 @@ describe("GET /projects/:id/access on a managed project", () => {
       emails: ["guest@partner.io"],
       emailDomains: [],
       teamMembers: true,
+      loginMethods: [],
       memberEmails: [TEST_USER.email],
       appliedMemberEmails: [TEST_USER.email],
       outOfSync: { hostnames: false, members: false },
@@ -976,7 +988,8 @@ describe("keeping Cloudflare in sync", () => {
     expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toEqual({ status: "in_sync" });
     const body = (await (await req("GET", `/projects/${PROJECT_ID}/access`)).json()) as any;
     expect(body.managed.outOfSync).toEqual({ hostnames: false, members: false });
-    expect(cf.calls).toEqual([]);
+    // Nothing synced: GET only reads the account's login methods to show them.
+    expect(cf.calls).toEqual([`GET /client/v4/accounts/${ACCOUNT}/access/identity_providers`]);
   });
 
   test("a member who joined or left is let in or shut out by the team's sync", async () => {
@@ -1386,6 +1399,110 @@ describe("giving back the seats of people who lose access", () => {
   }
 });
 
+describe("choosing the login methods people see", () => {
+  const mainApp = () => cf.apps.get(readManaged(stored().accessManaged)!.appId)!.body;
+
+  beforeEach(() => {
+    cf.idps = [OTP, GOOGLE];
+  });
+
+  test("by default the sign-in page offers every login method of the account", async () => {
+    await connect();
+    expect((await put({ emails: ["a@example.com"] })).status).toBe(200);
+    expect(mainApp()).toMatchObject({ allowed_idps: [], auto_redirect_to_identity: false });
+    expect(readManaged(stored().accessManaged)!.loginMethods).toEqual([]);
+  });
+
+  test("one login method: offered alone, and people go straight to it", async () => {
+    await connect();
+    const res = await put({ emails: ["a@example.com"], loginMethods: [GOOGLE.id] });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).managed.loginMethods).toEqual([GOOGLE.id]);
+    expect(mainApp()).toMatchObject({
+      allowed_idps: [GOOGLE.id],
+      auto_redirect_to_identity: true,
+    });
+  });
+
+  test("several: offered as a choice, without going straight to one", async () => {
+    await connect();
+    await put({ emails: ["a@example.com"], loginMethods: [GOOGLE.id, OTP.id] });
+    expect(mainApp()).toMatchObject({
+      allowed_idps: [OTP.id, GOOGLE.id],
+      auto_redirect_to_identity: false,
+    });
+  });
+
+  test("a save that leaves them out keeps them; an empty list offers all again", async () => {
+    await connect();
+    await put({ emails: ["a@example.com"], loginMethods: [GOOGLE.id] });
+    await put({ emails: ["b@example.com"] });
+    expect(mainApp().allowed_idps).toEqual([GOOGLE.id]);
+    await put({ emails: ["b@example.com"], loginMethods: [] });
+    expect(mainApp()).toMatchObject({ allowed_idps: [], auto_redirect_to_identity: false });
+  });
+
+  test("an id the account does not have is refused with the account's list, nothing changed", async () => {
+    await connect();
+    await put({ emails: ["a@example.com"] });
+    cf.calls = [];
+    const res = await put({
+      emails: ["a@example.com"],
+      loginMethods: ["44444444-4444-4444-8444-444444444444"],
+    });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as any;
+    expect(body.error).toBe("login_method_unknown");
+    expect(body.loginMethods).toEqual([OTP, GOOGLE]);
+    expect(mutations()).toEqual([]);
+  });
+
+  test("not allowed to read the login methods: a named choice is refused, not ignored", async () => {
+    await connect();
+    cf.fail = { method: "GET", path: /\/identity_providers$/, status: 403 };
+    const res = await put({ emails: ["a@example.com"], loginMethods: [GOOGLE.id] });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as any).error).toBe("login_methods_unreadable");
+  });
+
+  test("a sync drops a saved login method the account no longer has", async () => {
+    await connect();
+    await put({ emails: ["a@example.com"], loginMethods: [GOOGLE.id, OTP.id] });
+    cf.idps = [OTP];
+    addDomain("www.acme.com");
+
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({ status: "synced" });
+    expect(mainApp()).toMatchObject({ allowed_idps: [OTP.id], auto_redirect_to_identity: true });
+    expect(readManaged(stored().accessManaged)!.loginMethods).toEqual([OTP.id]);
+  });
+
+  test("a sync keeps the saved choice when the login methods cannot be read", async () => {
+    await connect();
+    await put({ emails: ["a@example.com"], loginMethods: [GOOGLE.id] });
+    addDomain("www.acme.com");
+    cf.fail = { method: "GET", path: /\/identity_providers$/, status: 503, skip: 1 };
+
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({ status: "synced" });
+    expect(mainApp().allowed_idps).toEqual([GOOGLE.id]);
+  });
+
+  test("GET lists the account's login methods to choose from", async () => {
+    await connect();
+    await put({ emails: ["a@example.com"], loginMethods: [GOOGLE.id] });
+    const body = (await (await req("GET", `/projects/${PROJECT_ID}/access`)).json()) as any;
+    expect(body.managed.loginMethods).toEqual([GOOGLE.id]);
+    expect(body.accountLoginMethods).toEqual([OTP, GOOGLE]);
+  });
+
+  test("GET shows null when the login methods cannot be read", async () => {
+    await connect();
+    await put({ emails: ["a@example.com"] });
+    cf.fail = { method: "GET", path: /\/identity_providers$/, status: 403 };
+    const body = (await (await req("GET", `/projects/${PROJECT_ID}/access`)).json()) as any;
+    expect(body.accountLoginMethods).toBeNull();
+  });
+});
+
 describe("lostAccess", () => {
   const managed = (over: Partial<ManagedAccess>): ManagedAccess => ({
     accountId: ACCOUNT,
@@ -1397,6 +1514,7 @@ describe("lostAccess", () => {
     appliedHostnames: [],
     appliedMemberEmails: null,
     pendingSeatReleases: [],
+    loginMethods: [],
     ...over,
   });
 
@@ -1434,7 +1552,21 @@ describe("parseManagedInput", () => {
         emails: ["a@example.com"],
         emailDomains: ["acme.com"],
         teamMembers: false,
+        loginMethods: null,
       },
     });
+  });
+
+  test("login methods: ids, lower-cased and sorted; left out keeps what is saved", () => {
+    const parse = (loginMethods: unknown) =>
+      parseManagedInput({ emails: ["a@example.com"], loginMethods });
+    expect(parse([GOOGLE.id.toUpperCase(), OTP.id, GOOGLE.id])).toMatchObject({
+      ok: true,
+      input: { loginMethods: [OTP.id, GOOGLE.id] },
+    });
+    expect(parse([])).toMatchObject({ ok: true, input: { loginMethods: [] } });
+    expect(parse(undefined)).toMatchObject({ ok: true, input: { loginMethods: null } });
+    expect(parse(["google"])).toEqual({ ok: false, message: 'Invalid login method id "google"' });
+    expect(parse("x")).toMatchObject({ ok: false });
   });
 });
