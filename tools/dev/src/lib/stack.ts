@@ -10,7 +10,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "nod
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { Failure, note } from "./cli.ts";
-import { pnpm, REPO, run, tail } from "./proc.ts";
+import { atStop, pnpm, REPO, run, tail } from "./proc.ts";
 
 export const ACCOUNT = { email: "dev@example.test", password: "dev-local-password" } as const;
 // The origins the control plane's auth trusts for a local dashboard
@@ -119,10 +119,19 @@ function launch(
   if (!child.pid) throw new Failure(`could not start ${cmd}`);
   const exited = { code: null as number | null };
   child.on("exit", (code) => (exited.code = code ?? 1));
-  return {
-    proc: { role, pid: child.pid, started: startedAt(child.pid), log: path } satisfies Proc,
-    exited,
-  };
+  const proc: Proc = { role, pid: child.pid, started: startedAt(child.pid), log: path };
+  // Ctrl-C from here on stops it, even before it is ready or recorded.
+  owned.push(atStop(() => stop(proc)));
+  return { proc, exited };
+}
+
+// Stop hooks for the servers this command launched (see launch).
+const owned: (() => void)[] = [];
+
+// Hand the servers launched so far over to the caller's record: Ctrl-C no
+// longer stops them. `up` calls this once its run.json names them all.
+export function keepRunning() {
+  for (const release of owned.splice(0)) release();
 }
 
 async function waitFor(url: string, what: string, log: string, exited: { code: number | null }) {

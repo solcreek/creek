@@ -18,7 +18,7 @@ import {
   type Values,
   withLock,
 } from "../lib/cli.ts";
-import { alive, cliEnv, type Stack, startStack, stop } from "../lib/stack.ts";
+import { alive, cliEnv, keepRunning, type Stack, startStack, stop } from "../lib/stack.ts";
 
 type Run = Stack & { name: string; startedAt: string };
 
@@ -128,6 +128,8 @@ export async function up(values: Values, [given = "default"]: string[]): Promise
     const stack = await startStack(dir, { ...opts, onProc: record });
     const run: Run = { ...stack, name, startedAt: new Date().toISOString() };
     replaceFile(dir, "run.json", JSON.stringify(run, null, 2));
+    // Recorded: from now on the run is down's to stop, not Ctrl-C's.
+    keepRunning();
     emit(values, { ...view(run), changed: true, dryRun }, () => text(view(run), "up:"));
     return EXIT.ok;
   };
