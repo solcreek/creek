@@ -384,12 +384,20 @@ export async function runDeployJob(env: Env, input: DeployJobInput): Promise<voi
 
     // Cron runs only where Creek can fire it: dispatch-worker calls the
     // production deployment's script, and the scheduled entry turns that call
-    // into scheduled(). Decided before the deploy, which empties serverFiles.
-    const scheduledEntry = wrapsScheduledEntry(
-      { renderMode, serverFiles: decodedServerFiles, mainModule: bundle.manifest.mainModule },
-      bundle.cron,
-    );
-    if (bundle.cron?.length) {
+    // into scheduled(). The flag records that the entry was really uploaded,
+    // so only a target that installs it may set it. Decided before the
+    // deploy, which empties serverFiles.
+    const target = resolveDeployTarget(env);
+    const targetWraps = target.installsScheduledEntry?.(env) ?? false;
+    const scheduledEntry =
+      targetWraps &&
+      wrapsScheduledEntry(
+        { renderMode, serverFiles: decodedServerFiles, mainModule: bundle.manifest.mainModule },
+        bundle.cron,
+      );
+    if (bundle.cron?.length && !targetWraps) {
+      log("activate", "warn", "Cron schedules will not run: this server has no edge to run them");
+    } else if (bundle.cron?.length) {
       const unsupported = unsupportedCrons(bundle.cron);
       if (unsupported.length > 0) {
         log(
@@ -415,7 +423,6 @@ export async function runDeployJob(env: Env, input: DeployJobInput): Promise<voi
       // out"). Beat updatedAt on an interval for the duration of the deploy so
       // the reaper only fires when the job is genuinely stuck (its waitUntil
       // context died and the heartbeat stopped).
-      const target = resolveDeployTarget(env);
       await withDeployHeartbeat(env, deploymentId, () =>
         target.deploy(
           env,

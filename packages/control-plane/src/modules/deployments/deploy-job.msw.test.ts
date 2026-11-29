@@ -482,6 +482,22 @@ describe("runDeployJob (integration via MSW)", () => {
       }
     });
 
+    it("never marks a deployment whose target uploaded no entry", async () => {
+      // Without a token the Cloudflare target uploads nothing (local dev mode).
+      delete (testEnv.env as { CLOUDFLARE_API_TOKEN?: string }).CLOUDFLARE_API_TOKEN;
+      await stage({ cron: ["*/5 * * * *"] });
+
+      await runDeployJob(testEnv.env, input);
+
+      expect(deploymentRow().status).toBe("active");
+      expect(uploads).toEqual([]);
+      expect(scheduledEntry()).toBe(0);
+      const lines = await readLogEntries();
+      expect(
+        lines.some((l) => l.level === "warn" && l.msg.includes("this server has no edge")),
+      ).toBe(true);
+    });
+
     it("leaves a deployment without cron unwrapped", async () => {
       await stage({});
 

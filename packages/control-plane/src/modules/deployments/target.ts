@@ -30,6 +30,12 @@ export interface DeployTarget {
     branch?: string | null,
     productionBranch?: string,
   ): Promise<void>;
+  /**
+   * Whether `deploy` uploads Creek's scheduled entry when asked
+   * (`input.scheduledEntry`), so dispatch-worker can fire cron at the
+   * deployment. Absent: it never does, and the deployment is not marked.
+   */
+  installsScheduledEntry?(env: Env): boolean;
 }
 
 /**
@@ -39,6 +45,8 @@ export interface DeployTarget {
  */
 export const cloudflareWfpTarget: DeployTarget = {
   deploy: deployWithAssets,
+  // Without a token deployWithAssets uploads nothing (local dev mode).
+  installsScheduledEntry: (env) => Boolean(env.CLOUDFLARE_API_TOKEN),
 };
 
 /**
