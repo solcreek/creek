@@ -228,21 +228,25 @@ describe("./dev contract", { timeout: 60_000 }, () => {
   });
 
   test.concurrent("an old lock is taken over only when the run that made it is gone", async () => {
-    // `up --seed` holds its lock for minutes: age alone must not free it.
+    // `up --seed` holds its lock for minutes: age alone must not free it. And
+    // a live pid with another start time is a crashed owner's pid reused: gone.
     const dead = spawnSync(process.execPath, ["-e", ""]).pid;
-    for (const [owner, code] of [
-      [process.pid, 4],
-      [dead, 0],
+    const startOf = (pid: number) =>
+      spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
+    for (const [owner, started, code, label] of [
+      [process.pid, startOf(process.pid), 4, "alive"],
+      [dead, "Thu Jan  1 00:00:00 1970", 0, "gone"],
+      [process.pid, "Thu Jan  1 00:00:00 1970", 0, "pid reused"],
     ] as const) {
       const home = sandbox();
       const runs = join(home, "state", "runs");
       mkdirSync(join(runs, "x"), { recursive: true });
       mkdirSync(join(runs, "x.lock"));
-      writeFileSync(join(runs, "x.lock", `${owner}.abcd1234`), "");
+      writeFileSync(join(runs, "x.lock", `${owner}.abcd1234`), started);
       const old = new Date(Date.now() - 60_000);
       utimesSync(join(runs, "x.lock"), old, old);
       const r = await run(["down", "x", "--yes", "--json"], { env: { CREEK_DEV_HOME: home } });
-      assert.equal(r.code, code, `owner ${owner === process.pid ? "alive" : "gone"}: ${r.err}`);
+      assert.equal(r.code, code, `owner ${label}: ${r.err}`);
       assert.equal(existsSync(join(runs, "x")), code !== 0);
     }
   });

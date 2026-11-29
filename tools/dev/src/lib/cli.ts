@@ -3,6 +3,7 @@
 // command it loads, so importing it back would deadlock).
 //
 // Conventions: the cli plugin's audit/references/conventions.md.
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -10,6 +11,7 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -146,10 +148,20 @@ export function ownDir(kind: "cache" | "state", ...parts: string[]): string {
 const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const STALE_MS = 10_000;
 
-// Whether the run that made a lock is still running: its owner file is named
-// PID.RANDOM. `up --seed` holds a lock for minutes (a build, a server start,
-// deploys), far past STALE_MS, so age alone must never let another run take
-// it over. A lock with no readable owner falls back to age.
+// When a process started, as ps reports it: with the pid, it names one
+// process, even after the OS reuses the pid. "" when there is no such process.
+export function startedAt(pid: number): string {
+  return (
+    spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8" }).stdout?.trim() ?? ""
+  );
+}
+
+// Whether the run that made a lock is still running. Its owner file is named
+// PID.RANDOM and holds that process's start time. `up --seed` holds a lock for
+// minutes (a build, a server start, deploys), far past STALE_MS, so age alone
+// must never let another run take it over; and a pid alone must not keep it
+// forever once a crashed owner's pid is reused (after a reboot, say). An owner
+// file with no start time falls back to age.
 function ownerAlive(lock: string): boolean {
   let names: string[];
   try {
@@ -160,12 +172,11 @@ function ownerAlive(lock: string): boolean {
   return names.some((n) => {
     const pid = Number(/^(\d+)\./.exec(n)?.[1]);
     if (!pid) return false;
+    let started = "";
     try {
-      process.kill(pid, 0);
-      return true;
-    } catch (e) {
-      return (e as { code?: string }).code === "EPERM"; // alive, someone else's
-    }
+      started = readFileSync(join(lock, n), "utf8").trim();
+    } catch {}
+    return started !== "" && startedAt(pid) === started;
   });
 }
 
@@ -178,7 +189,7 @@ export async function withLock<T>(dir: string, name: string, fn: () => T | Promi
   for (const deadline = Date.now() + 2000; ; pause(20)) {
     try {
       mkdirSync(lock, { mode: 0o700 });
-      writeFileSync(join(lock, token), "");
+      writeFileSync(join(lock, token), startedAt(process.pid));
       break;
     } catch (e) {
       if ((e as { code?: string }).code !== "EEXIST")

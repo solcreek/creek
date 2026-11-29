@@ -4,12 +4,12 @@
 // Nothing here can reach production: the server reads its settings only
 // from the env file written below, and the CLI runs with its own HOME and
 // CREEK_API_URL.
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { Failure, note } from "./cli.ts";
+import { Failure, note, startedAt } from "./cli.ts";
 import { atStop, pnpm, REPO, run, tail } from "./proc.ts";
 
 export const ACCOUNT = { email: "dev@example.test", password: "dev-local-password" } as const;
@@ -56,9 +56,6 @@ export type Stack = {
   tokenFile: string | null;
   projects: string[];
 };
-
-const startedAt = (pid: number) =>
-  spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
 
 export function alive(p: Proc): boolean {
   try {
