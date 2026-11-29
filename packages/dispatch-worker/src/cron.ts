@@ -18,6 +18,10 @@ import { getLimitsForPlan, productionScriptName } from "./parse.js";
  * the pointer chooses only the code that runs them. A production deployment
  * without the entry (deployed before it existed, or without cron) is skipped:
  * its fetch would take the call for an ordinary request.
+ *
+ * Every run is recorded in `cron_run` (migration 0019) for GET
+ * /projects/:id/cron-logs: to Cloudflare's analytics a run is one more request
+ * to the deployment's script.
  */
 
 export interface CronEnv {
@@ -33,6 +37,7 @@ export interface CronEnv {
 }
 
 interface CronRow {
+  projectId: string;
   project: string;
   team: string;
   plan: string | null;
@@ -41,16 +46,23 @@ interface CronRow {
 }
 
 export interface CronRun {
+  projectId: string;
+  deploymentId: string;
   project: string;
   team: string;
   cron: string;
   scriptName: string;
   /** HTTP status of the scheduled entry's answer; absent when the call threw. */
   status?: number;
+  /** Why the run failed: the entry's answer (non-204), or the thrown error. */
   error?: string;
+  durationMs: number;
 }
 
-const CRON_PROJECTS = `SELECT p.slug AS project, o.slug AS team, o.plan AS plan,
+/** How long `cron_run` keeps a run. */
+export const CRON_RUN_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+const CRON_PROJECTS = `SELECT p.id AS projectId, p.slug AS project, o.slug AS team, o.plan AS plan,
          p.productionDeploymentId AS deploymentId, p.triggers AS triggers
     FROM project p
     JOIN organization o ON o.id = p.organizationId
@@ -86,12 +98,14 @@ export async function runCronTick(env: CronEnv, scheduledTime: number): Promise<
   }
 
   const minute = new Date(scheduledTime - (scheduledTime % 60_000));
-  const due: Omit<CronRun, "status" | "error">[] = [];
+  const due: Omit<CronRun, "status" | "error" | "durationMs">[] = [];
   for (const row of rows) {
     for (const cron of cronsOf(row.triggers)) {
       const schedule = parseCron(cron);
       if (!schedule || !cronMatches(schedule, minute)) continue;
       due.push({
+        projectId: row.projectId,
+        deploymentId: row.deploymentId,
         project: row.project,
         team: row.team,
         cron,
@@ -101,32 +115,86 @@ export async function runCronTick(env: CronEnv, scheduledTime: number): Promise<
   }
 
   const planOf = new Map(rows.map((r) => [`${r.project}/${r.team}`, r.plan ?? "free"]));
-  return Promise.all(
+  // Each run is recorded as soon as it ends, and retention runs beside them,
+  // so a run still waiting on its deployment holds back no other's history.
+  const pruning = pruneCronRuns(env, minute.getTime());
+  const runs = await Promise.all(
     due.map(async (run): Promise<CronRun> => {
-      const limits = getLimitsForPlan(planOf.get(`${run.project}/${run.team}`) ?? "free");
-      try {
-        const worker = env.DISPATCHER.get(
-          run.scriptName,
-          { props: scheduledProps(run.cron, minute.getTime()) },
-          { limits },
-        );
-        const res = await worker.fetch(
-          new Request(`https://${run.project}-${run.team}.${env.CREEK_DOMAIN}/__creek/scheduled`, {
-            method: "POST",
-          }),
-        );
-        const outcome = { ...run, status: res.status };
-        if (res.status === 204) {
-          console.log(`[cron] ${run.scriptName} "${run.cron}" ran`);
-        } else {
-          const body = (await res.text()).slice(0, 500);
-          console.error(`[cron] ${run.scriptName} "${run.cron}" answered ${res.status}: ${body}`);
-        }
-        return outcome;
-      } catch (e: unknown) {
-        console.error(`[cron] ${run.scriptName} "${run.cron}" failed: ${errorText(e)}`);
-        return { ...run, error: errorText(e) };
-      }
+      const outcome = await fire(env, run, minute.getTime(), planOf);
+      await recordCronRun(env, outcome, minute.getTime());
+      return outcome;
     }),
   );
+  await pruning;
+  return runs;
+}
+
+async function fire(
+  env: CronEnv,
+  run: Omit<CronRun, "status" | "error" | "durationMs">,
+  minuteTime: number,
+  planOf: Map<string, string>,
+): Promise<CronRun> {
+  const limits = getLimitsForPlan(planOf.get(`${run.project}/${run.team}`) ?? "free");
+  const started = Date.now();
+  try {
+    const worker = env.DISPATCHER.get(
+      run.scriptName,
+      { props: scheduledProps(run.cron, minuteTime) },
+      { limits },
+    );
+    const res = await worker.fetch(
+      new Request(`https://${run.project}-${run.team}.${env.CREEK_DOMAIN}/__creek/scheduled`, {
+        method: "POST",
+      }),
+    );
+    if (res.status === 204) {
+      console.log(`[cron] ${run.scriptName} "${run.cron}" ran`);
+      return { ...run, status: res.status, durationMs: Date.now() - started };
+    }
+    const body = (await res.text()).slice(0, 500);
+    console.error(`[cron] ${run.scriptName} "${run.cron}" answered ${res.status}: ${body}`);
+    return { ...run, status: res.status, error: body, durationMs: Date.now() - started };
+  } catch (e: unknown) {
+    console.error(`[cron] ${run.scriptName} "${run.cron}" failed: ${errorText(e)}`);
+    return { ...run, error: errorText(e), durationMs: Date.now() - started };
+  }
+}
+
+/**
+ * Write `run`, fired for the minute `minuteTime`, to `cron_run`. A failure
+ * (before migration 0019, say) is logged: the run has already happened.
+ */
+async function recordCronRun(env: CronEnv, run: CronRun, minuteTime: number): Promise<void> {
+  try {
+    await env.DB.prepare(
+      `INSERT INTO cron_run (id, projectId, deploymentId, cron, scheduledTime, status, error, durationMs)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        crypto.randomUUID(),
+        run.projectId,
+        run.deploymentId,
+        run.cron,
+        minuteTime,
+        run.status ?? null,
+        run.error ?? null,
+        run.durationMs,
+      )
+      .run();
+  } catch (e: unknown) {
+    console.error(`[cron] could not record ${run.scriptName} "${run.cron}": ${errorText(e)}`);
+  }
+}
+
+/** On the hour, drop runs older than {@link CRON_RUN_RETENTION_MS}. */
+async function pruneCronRuns(env: CronEnv, minuteTime: number): Promise<void> {
+  if (minuteTime % 3_600_000 !== 0) return;
+  try {
+    await env.DB.prepare("DELETE FROM cron_run WHERE scheduledTime < ?")
+      .bind(minuteTime - CRON_RUN_RETENTION_MS)
+      .run();
+  } catch (e: unknown) {
+    console.error(`[cron] could not prune old runs: ${errorText(e)}`);
+  }
 }

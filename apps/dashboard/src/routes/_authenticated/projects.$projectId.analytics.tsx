@@ -340,7 +340,12 @@ function BreakdownList({
 
 interface CronInvocation {
   datetime: string;
+  /** The schedule that fired. */
+  cron: string;
+  /** "success", "error", or "no_handler" (the deployment has no scheduled()). */
   status: string;
+  /** Why the run failed, when it did. */
+  error: string | null;
   requests: number;
   errors: number;
   durationMs: number;
@@ -372,19 +377,32 @@ function CronLogsPanel({ projectId }: { projectId: string }) {
   return (
     <div className="max-h-64 space-y-1 overflow-y-auto">
       {data.invocations.map((inv, i) => (
-        <div
-          key={i}
-          className="flex items-center justify-between rounded bg-code-bg px-2 py-1.5 text-xs"
-        >
-          <span className="text-muted-foreground">{new Date(inv.datetime).toLocaleString()}</span>
-          <span className="flex items-center gap-3">
-            {inv.errors > 0 ? (
-              <span className="text-destructive-foreground">{inv.errors} errors</span>
-            ) : (
-              <span className="text-success-foreground">ok</span>
-            )}
-            <span className="text-muted-foreground">{inv.durationMs.toFixed(0)}ms</span>
-          </span>
+        <div key={i} className="rounded bg-code-bg px-2 py-1.5 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-muted-foreground">
+              {new Date(inv.datetime).toLocaleString()}
+              <span className="ml-2 font-mono">{inv.cron}</span>
+            </span>
+            <span className="flex items-center gap-3">
+              {inv.status === "no_handler" ? (
+                <span className="text-destructive-foreground">no scheduled() handler</span>
+              ) : inv.errors > 0 ? (
+                <span className="text-destructive-foreground">failed</span>
+              ) : (
+                <span className="text-success-foreground">ok</span>
+              )}
+              <span className="text-muted-foreground">{inv.durationMs.toFixed(0)}ms</span>
+            </span>
+          </div>
+          {inv.errors > 0 && inv.status !== "no_handler" && inv.error ? (
+            // A disclosure, so the whole error is reachable by keyboard and touch.
+            <details className="mt-1 text-destructive-foreground">
+              <summary className="cursor-pointer truncate font-mono">
+                {inv.error.split("\n")[0]}
+              </summary>
+              <pre className="mt-1 whitespace-pre-wrap break-all font-mono">{inv.error}</pre>
+            </details>
+          ) : null}
         </div>
       ))}
     </div>

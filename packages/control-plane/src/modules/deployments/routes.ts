@@ -1040,11 +1040,15 @@ deployments.post(
 
 /**
  * GET /projects/:id/cron-logs
- * Query CF Workers analytics for cron invocation history.
+ * The project's cron runs in the last 24 hours, newest first (at most 50).
+ *
+ * dispatch-worker fires cron and records each run in `cron_run` (migration
+ * 0019). Cloudflare analytics cannot stand in: a run reaches the deployment as
+ * a dispatch fetch, one more request among its visitors'. Before migration
+ * 0019 there is nothing to read, and the list is empty.
  */
 deployments.get("/:projectId/cron-logs", requireScopes("logs:read"), async (c) => {
   const teamId = c.get("teamId");
-  const teamSlug = c.get("teamSlug");
   const projectId = c.req.param("projectId");
 
   const project = await resolveProject(c.env.DB, projectId!, teamId);
@@ -1053,66 +1057,51 @@ deployments.get("/:projectId/cron-logs", requireScopes("logs:read"), async (c) =
     return c.json({ error: "not_found", message: "Project not found" }, 404);
   }
 
-  // Production script name follows the convention: {slug}-{teamSlug}
-  const scriptName = `${project.slug}-${teamSlug}`;
-
-  // Query CF GraphQL Analytics API for cron invocations (last 24h)
-  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-  const query = `
-    query {
-      viewer {
-        accounts(filter: { accountTag: "${c.env.CLOUDFLARE_ACCOUNT_ID}" }) {
-          workersInvocationsAdaptive(
-            filter: {
-              scriptName: "${scriptName}"
-              datetime_gt: "${since}"
-            }
-            limit: 50
-            orderBy: [datetime_DESC]
-          ) {
-            dimensions {
-              datetime
-              status
-              scriptName
-            }
-            sum {
-              requests
-              errors
-              duration
-            }
-          }
-        }
-      }
-    }
-  `;
-
+  const since = Date.now() - 24 * 60 * 60 * 1000;
+  let rows: Array<{
+    deploymentId: string;
+    cron: string;
+    scheduledTime: number;
+    status: number | null;
+    error: string | null;
+    durationMs: number;
+  }>;
   try {
-    const res = await fetch("https://api.cloudflare.com/client/v4/graphql", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${c.env.CLOUDFLARE_API_TOKEN}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ query }),
-    });
-
-    const data = (await res.json()) as any;
-    const invocations = data?.data?.viewer?.accounts?.[0]?.workersInvocationsAdaptive ?? [];
-
-    return c.json({
-      scriptName,
-      period: "24h",
-      invocations: invocations.map((inv: any) => ({
-        datetime: inv.dimensions.datetime,
-        status: inv.dimensions.status,
-        requests: inv.sum.requests,
-        errors: inv.sum.errors,
-        durationMs: inv.sum.duration,
-      })),
-    });
-  } catch {
-    return c.json({ scriptName, period: "24h", invocations: [] });
+    rows = (
+      await c.env.DB.prepare(
+        `SELECT deploymentId, cron, scheduledTime, status, error, durationMs
+           FROM cron_run
+          WHERE projectId = ? AND scheduledTime > ?
+          ORDER BY scheduledTime DESC
+          LIMIT 50`,
+      )
+        .bind(project.id, since)
+        .all<(typeof rows)[number]>()
+    ).results;
+  } catch (err) {
+    console.error(
+      `[cron-logs] could not read cron_run: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    rows = [];
   }
+
+  return c.json({
+    period: "24h",
+    invocations: rows.map((row) => {
+      const ok = row.status === 204;
+      return {
+        datetime: new Date(row.scheduledTime).toISOString(),
+        cron: row.cron,
+        deploymentId: row.deploymentId,
+        status: ok ? "success" : row.status === 501 ? "no_handler" : "error",
+        httpStatus: row.status,
+        error: row.error,
+        requests: 1,
+        errors: ok ? 0 : 1,
+        durationMs: row.durationMs,
+      };
+    }),
+  });
 });
 
 /** How many recent production deployments' scripts analytics reads. */
