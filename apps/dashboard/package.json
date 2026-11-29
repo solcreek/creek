@@ -7,6 +7,7 @@
     "dev": "vite --port 3000",
     "build": "vite build && tsc --noEmit",
     "preview": "vite preview",
+    "screenshots": "node scripts/screenshots.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "generate:api": "openapi-typescript ../../../creekd/api/openapi.yaml -o src/lib/generated/creekd.d.ts"
@@ -35,6 +36,7 @@
     "jsdom": "^29.0.1",
     "msw": "^2.12.14",
     "openapi-typescript": "^7.13.0",
+    "playwright": "1.57.0",
     "tailwindcss": "^4.3.3",
     "typescript": "^5.8.2",
     "vite": "^6.3.5"
