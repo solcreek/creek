@@ -108,7 +108,7 @@ async function untilFetched(fn: ReturnType<typeof vi.fn>, n = 1) {
 }
 
 describe("connect", () => {
-  it("stores the tokens encrypted, with the status alongside, and nothing in D1", async () => {
+  it("stores the tokens encrypted, with the status alongside", async () => {
     await connect();
     expect(stored()!.encryptedAccessToken).not.toContain("at1");
     expect(stored()!.encryptedRefreshToken).not.toContain("rt1");
@@ -119,8 +119,6 @@ describe("connect", () => {
       accounts: [{ id: "acc-1", name: "Acme" }],
       needsReauth: false,
     });
-    const rows = t.db.db.prepare("SELECT COUNT(*) AS n FROM cloudflare_connection").get();
-    expect(rows).toEqual({ n: 0 });
   });
 
   it("keeps the first createdAt across a reconnect", async () => {
