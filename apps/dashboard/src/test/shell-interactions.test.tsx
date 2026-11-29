@@ -136,22 +136,29 @@ describe("dashboard shell interactions", () => {
   });
 
   test("a switch the server refuses leaves the page where it was", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    server.use(
-      http.post(`${API_URL}/api/auth/organization/set-active`, () =>
-        HttpResponse.json({ message: "not a member" }, { status: 403 }),
-      ),
-    );
-    const user = userEvent.setup();
-    renderDashboardApp("/projects/proj-1/settings");
-    expect(await screen.findByRole("heading", { name: "proj-1" })).toBeInTheDocument();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      server.use(
+        http.post(`${API_URL}/api/auth/organization/set-active`, () =>
+          HttpResponse.json({ message: "not a member" }, { status: 403 }),
+        ),
+      );
+      const user = userEvent.setup();
+      renderDashboardApp("/projects/proj-1/settings");
+      expect(await screen.findByRole("heading", { name: "proj-1" })).toBeInTheDocument();
 
-    await user.click(await screen.findByRole("button", { name: /Test Team/i }));
-    await user.click(within(await screen.findByRole("menu")).getByText("Second Team"));
+      await user.click(await screen.findByRole("button", { name: /Test Team/i }));
+      await user.click(within(await screen.findByRole("menu")).getByText("Second Team"));
 
-    await waitFor(() => expect(console.error).toHaveBeenCalled());
-    expect(screen.getByRole("heading", { name: "proj-1" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Projects" })).toBeNull();
+      // Until the switch itself has handled the refusal, not just any error.
+      await waitFor(() =>
+        expect(errors).toHaveBeenCalledWith("[team] could not switch teams:", expect.anything()),
+      );
+      expect(screen.getByRole("heading", { name: "proj-1" })).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Projects" })).toBeNull();
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   test("switching teams on the project list fetches the list again for the new team", async () => {
