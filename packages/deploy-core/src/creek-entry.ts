@@ -59,6 +59,11 @@ export interface QueueWireMessage {
   /** Milliseconds since the epoch. */
   timestamp: number;
   attempts: number;
+  /**
+   * "base64": the body was binary and `body` is its bytes in base64. Kept
+   * beside the body, not in it, so no JSON body can be mistaken for bytes.
+   */
+  encoding?: "base64";
   body: unknown;
 }
 
@@ -76,9 +81,6 @@ export interface QueueCallResult {
   error: string | null;
 }
 
-/** Marks a base64-encoded binary body on the wire. */
-export const QUEUE_BYTES_KEY = "$creekBytes";
-
 function base64(bytes: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) {
@@ -94,22 +96,24 @@ export function queueWireMessage(message: {
   attempts: number;
   body: unknown;
 }): QueueWireMessage {
-  let body = message.body;
-  if (body instanceof ArrayBuffer) {
-    body = { [QUEUE_BYTES_KEY]: base64(new Uint8Array(body)) };
-  } else if (ArrayBuffer.isView(body)) {
-    body = {
-      [QUEUE_BYTES_KEY]: base64(new Uint8Array(body.buffer, body.byteOffset, body.byteLength)),
-    };
-  }
-  // Fail here, per message, rather than for the whole batch.
-  JSON.stringify(body);
-  return {
+  const wire: QueueWireMessage = {
     id: message.id,
     timestamp: message.timestamp.getTime(),
     attempts: message.attempts,
-    body,
+    body: message.body,
   };
+  const body = message.body;
+  if (body instanceof ArrayBuffer) {
+    wire.encoding = "base64";
+    wire.body = base64(new Uint8Array(body));
+  } else if (ArrayBuffer.isView(body)) {
+    wire.encoding = "base64";
+    wire.body = base64(new Uint8Array(body.buffer, body.byteOffset, body.byteLength));
+  } else {
+    // Fail here, per message, rather than for the whole batch.
+    JSON.stringify(body);
+  }
+  return wire;
 }
 
 /**
@@ -172,7 +176,6 @@ export * from ${specifier};
 
 const target = mod.default;
 const KEY = ${JSON.stringify(CREEK_PROPS_KEY)};
-const BYTES = ${JSON.stringify(QUEUE_BYTES_KEY)};
 const HANDLERS = ["scheduled", "queue", "email", "tail", "tailStream", "trace"];
 
 function creekEvent(props) {
@@ -235,14 +238,12 @@ async function answerScheduled(call, event, ctx) {
   return new Response(null, { status: 204 });
 }
 
-function decodeBody(body) {
-  if (body && typeof body === "object" && typeof body[BYTES] === "string") {
-    const binary = atob(body[BYTES]);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return bytes.buffer;
-  }
-  return body;
+function decodeBody(m) {
+  if (m.encoding !== "base64") return m.body;
+  const binary = atob(m.body);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes.buffer;
 }
 
 function decision(action, options) {
@@ -264,7 +265,7 @@ async function answerQueue(call, event, request, ctx) {
     id: m.id,
     timestamp: new Date(m.timestamp),
     attempts: m.attempts,
-    body: decodeBody(m.body),
+    body: decodeBody(m),
     ack() {
       decided.set(m.id, decision("ack"));
     },

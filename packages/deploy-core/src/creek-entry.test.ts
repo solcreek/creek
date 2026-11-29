@@ -401,6 +401,25 @@ export default {
     expect(mod.seen[2]).toBe("2026-01-01T00:00:00.000Z");
   });
 
+  it("delivers an object body that looks like the binary encoding as it is", async () => {
+    const mod = await loadEntry(
+      "index.js",
+      `export const seen = [];
+export default {
+  fetch() {},
+  queue(batch) { for (const m of batch.messages) seen.push(m.body); },
+};`,
+    );
+    const body = { $creekBytes: "Bwg=", encoding: "base64", job: "process" };
+    const res = await mod.default.fetch(call(wire(body, "Bwg=")), {}, {
+      props: QUEUE,
+      waitUntil: () => {},
+    });
+
+    expect(res.status).toBe(200);
+    expect(mod.seen).toEqual([body, "Bwg="]);
+  });
+
   it("refuses a body that cannot travel as JSON", () => {
     expect(() => wire(10n)).toThrow();
   });
