@@ -8,6 +8,8 @@ describe("shared states", () => {
     const statuses = screen.getAllByRole("status");
     expect(statuses).toHaveLength(1);
     expect(statuses[0]).toHaveTextContent("Loading domains…");
+    // Its accessible name too: a status is named by its author, not its contents.
+    expect(statuses[0]).toHaveAccessibleName("Loading domains…");
   });
 
   test("placeholder rows are one status with a name and the number of rows asked for", () => {

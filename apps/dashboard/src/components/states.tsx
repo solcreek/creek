@@ -23,8 +23,11 @@ export function LoadingState({
   className?: string;
 }) {
   return (
+    // A status takes its name only from its author, never from its contents:
+    // aria-label names it; the words stay for sighted users.
     <p
       role="status"
+      aria-label={label}
       className={cn("flex items-center gap-2 text-sm text-muted-foreground", className)}
     >
       {/* The words are the status; the spinner is decoration. */}
