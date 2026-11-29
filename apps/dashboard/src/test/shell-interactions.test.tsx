@@ -91,6 +91,25 @@ describe("dashboard shell interactions", () => {
     await waitFor(() => expect(projectListTeams.length).toBeGreaterThan(before));
   });
 
+  test("a switch the server refuses leaves the page where it was", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    server.use(
+      http.post(`${API_URL}/api/auth/organization/set-active`, () =>
+        HttpResponse.json({ message: "not a member" }, { status: 403 }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderDashboardApp("/projects/proj-1/settings");
+    expect(await screen.findByRole("heading", { name: "proj-1" })).toBeInTheDocument();
+
+    await user.click(await screen.findByRole("button", { name: /Test Team/i }));
+    await user.click(within(await screen.findByRole("menu")).getByText("Second Team"));
+
+    await waitFor(() => expect(console.error).toHaveBeenCalled());
+    expect(screen.getByRole("heading", { name: "proj-1" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Projects" })).toBeNull();
+  });
+
   test("switching teams on the project list fetches the list again for the new team", async () => {
     let active = { id: "org-1", name: "Test Team", slug: "test-team" };
     let listed = 0;

@@ -257,7 +257,13 @@ function TeamSwitcher() {
   // alone would leave mounted components holding the old team's answers).
   const switchTeam = async (organizationId: string) => {
     if (organizationId === activeOrg?.id) return;
-    await authClient.organization.setActive({ organizationId });
+    // Better Auth reports a failure in the result rather than throwing: then
+    // the team has not changed, and neither should the page or its data.
+    const result = await authClient.organization.setActive({ organizationId });
+    if (result?.error) {
+      console.error("[team] could not switch teams:", result.error);
+      return;
+    }
     if (location.pathname.startsWith("/projects/")) await navigate({ to: "/projects" });
     queryClient.removeQueries({ type: "inactive" });
     await queryClient.resetQueries();
