@@ -516,16 +516,30 @@ export async function runDeployJob(env: Env, input: DeployJobInput): Promise<voi
 
     await env.DB.batch(batchOps);
 
-    // Store manifest in R2 for reference
+    // The batch above is the commit point: the deployment is active and, for
+    // production, the pointer names it, so it is being served. Nothing after
+    // it may fail the deployment (failDeployment would mark a served
+    // production deployment 'failed'; formal/production-serving finding 4).
+    // The manifest copy in R2 is for reference only: a failure is a warning.
     const manifestKey = `${projectId}/${deploymentId}/_manifest.json`;
-    await env.ASSETS.put(
-      manifestKey,
-      JSON.stringify({
-        ...bundle.manifest,
-        projectId,
-        deploymentId,
-      }),
-    );
+    try {
+      await env.ASSETS.put(
+        manifestKey,
+        JSON.stringify({
+          ...bundle.manifest,
+          projectId,
+          deploymentId,
+        }),
+      );
+    } catch (err) {
+      log(
+        "activate",
+        "warn",
+        `The deployment is live, but its manifest could not be stored: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
 
     log("activate", "info", isProduction ? "Deployment active (production)" : "Deployment active");
   } catch (err) {

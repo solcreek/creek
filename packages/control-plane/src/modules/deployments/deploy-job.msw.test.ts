@@ -152,6 +152,42 @@ describe("runDeployJob (integration via MSW)", () => {
     expect(deploymentRow().status).toBe("active");
   });
 
+  // formal/production-serving finding 4 (failures-active): once the activation
+  // batch commits, the deployment is production and served; a later failure
+  // must not mark it failed.
+  it("keeps a production deployment active when its manifest cannot be stored", async () => {
+    server.use(
+      http.post(`${NS}/assets-upload-session`, () =>
+        HttpResponse.json({ success: true, result: { jwt: "j", buckets: [] }, errors: [] }),
+      ),
+      http.put(NS, () =>
+        HttpResponse.json({ success: true, result: { id: "script" }, errors: [] }),
+      ),
+    );
+    await stageBundle();
+    const assets = testEnv.env.ASSETS as unknown as {
+      put: (key: string, ...rest: unknown[]) => Promise<unknown>;
+    };
+    const realPut = assets.put.bind(assets);
+    assets.put = async (key: string, ...rest: unknown[]) => {
+      if (key.endsWith("dep-1/_manifest.json")) throw new Error("R2: simulated");
+      return realPut(key, ...rest);
+    };
+
+    await runDeployJob(testEnv.env, input);
+
+    expect(deploymentRow()).toEqual({ status: "active", failedStep: null, errorMessage: null });
+    const project = testEnv.db.db
+      .prepare("SELECT productionDeploymentId FROM project WHERE id = 'proj-myapp'")
+      .get() as { productionDeploymentId: string };
+    expect(project.productionDeploymentId).toBe("dep-1");
+    expect(buildLogRow()?.status).toBe("success");
+    const lines = await readLogEntries();
+    expect(
+      lines.some((l) => l.level === "warn" && l.msg.includes("manifest could not be stored")),
+    ).toBe(true);
+  });
+
   it("enables observability on the deployed tenant script (settings PATCH)", async () => {
     server.use(
       http.post(`${NS}/assets-upload-session`, () =>
