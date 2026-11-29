@@ -162,6 +162,21 @@ describe("ProtectionPanel", () => {
     expect(panel.queryByRole("button", { name: "Update Cloudflare" })).toBeNull();
   });
 
+  test("points to Cloudflare for ending someone's sessions, and says it reaches every app", async () => {
+    mock(MANAGED);
+    const panel = await openPanel();
+
+    const link = await panel.findByRole("link", { name: "Cloudflare" });
+    expect(link).toHaveAttribute("href", `https://dash.cloudflare.com/${ACCOUNT}`);
+    expect(link).toHaveAttribute("target", "_blank");
+    const hint = link.closest("p")!;
+    // The route (and its list) is cached up to 60 s: never promise the next request.
+    expect(hint).toHaveTextContent("out of this project within a minute");
+    expect(hint).toHaveTextContent("Team & Resources → Users");
+    expect(hint).toHaveTextContent("Action → Revoke");
+    expect(hint).toHaveTextContent("every Access application in this account");
+  });
+
   test("domains that cannot receive mail are named", async () => {
     mock({ ...MANAGED, noMailDomains: ["gone.dev"] } as AccessStatus);
     const panel = await openPanel();
@@ -209,23 +224,42 @@ describe("ProtectionPanel", () => {
     });
   });
 
-  test("members out of sync: names who can't sign in yet and who still can", async () => {
+  test("members out of sync: names who can't sign in yet, and who left but is turned away", async () => {
     mock({
       ...MANAGED,
       managed: {
         ...(MANAGED as any).managed,
-        memberEmails: ["new@acme.com", "owner@acme.com"],
-        appliedMemberEmails: ["left@acme.com", "owner@acme.com"],
+        memberEmails: ["new@other.io", "owner@acme.com"],
+        appliedMemberEmails: ["left@other.io", "owner@acme.com"],
         outOfSync: { hostnames: false, members: true },
       },
     } as AccessStatus);
     const panel = await openPanel();
 
     const notYet = await panel.findByText(/Can't sign in until Cloudflare is updated/);
-    expect(notYet).toHaveTextContent("new@acme.com");
+    expect(notYet).toHaveTextContent("new@other.io");
     expect(notYet).not.toHaveTextContent("owner@acme.com");
-    const stillIn = panel.getByText(/No longer on the team, but can still sign in/);
-    expect(stillIn).toHaveTextContent("left@acme.com");
+    const stillIn = panel.getByText(/No longer on the team: Creek turns them away within 15/);
+    expect(stillIn).toHaveTextContent("left@other.io");
+    expect(stillIn).not.toHaveTextContent("owner@acme.com");
+  });
+
+  test("members out of sync: someone an email or domain rule names is in neither line", async () => {
+    // MANAGED lists guest@partner.io and everyone @acme.com: they get in either way.
+    mock({
+      ...MANAGED,
+      managed: {
+        ...(MANAGED as any).managed,
+        memberEmails: ["new@acme.com", "owner@acme.com"],
+        appliedMemberEmails: ["Guest@Partner.io", "owner@acme.com"],
+        outOfSync: { hostnames: false, members: true },
+      },
+    } as AccessStatus);
+    const panel = await openPanel();
+
+    expect(await panel.findByText("Everyone on this team")).toBeInTheDocument();
+    expect(panel.queryByText(/Can't sign in until Cloudflare is updated/)).toBeNull();
+    expect(panel.queryByText(/No longer on the team/)).toBeNull();
   });
 
   test("a grant that may not free seats says so, and how to fix it", async () => {

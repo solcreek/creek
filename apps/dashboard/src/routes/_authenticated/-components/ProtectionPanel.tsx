@@ -439,6 +439,7 @@ function ManagedSummary({
                   <MemberDrift
                     today={m.memberEmails}
                     applied={m.outOfSync.members ? m.appliedMemberEmails : null}
+                    listed={(e) => listedByRule(e, m.emails, m.emailDomains)}
                   />
                 </li>
               )}
@@ -482,18 +483,69 @@ function ManagedSummary({
         People sign in with a one-time PIN sent by email. Cloudflare sends it only to addresses on
         this list: anyone else is told a code was sent, but gets nothing.
       </p>
+      <RevokeHint accountId={m.accountId} />
     </div>
   );
 }
 
 /**
- * Until Cloudflare is updated, it lets in the members of the last sync: name
- * who is listed but cannot sign in yet, and who left but still can.
+ * Taking someone off the list (or the team) is what keeps them out of this
+ * project: Creek checks every request against it, as cached with the route
+ * (dispatch worker ROUTE_CACHE_TTL, 60 s). Ending their sessions at
+ * once is a different act, for a lost laptop or a stolen account, and only
+ * the customer can do it: Cloudflare can sign one person out of every Access
+ * application in the account, never out of just this one, so Creek does not
+ * do it for them (PR #184). Cloudflare documents no deep link to the page.
  */
-function MemberDrift({ today, applied }: { today: string[]; applied: string[] | null }) {
+function RevokeHint({ accountId }: { accountId: string }) {
+  return (
+    <p className="text-xs text-muted-foreground">
+      Taking someone off this list keeps them out of this project within a minute. To end their
+      sign-in everywhere at once, for example after a lost laptop or a stolen account, revoke them
+      in{" "}
+      <a
+        href={`https://dash.cloudflare.com/${encodeURIComponent(accountId)}`}
+        target="_blank"
+        rel="noreferrer"
+        className="underline"
+      >
+        Cloudflare
+      </a>
+      : Zero Trust → Team &amp; Resources → Users, select them, then Action → Revoke. That signs
+      them out of every Access application in this account, not only this project's.
+    </p>
+  );
+}
+
+/** Whether an email or email-domain rule lets this address in, as the dispatch worker matches it. */
+function listedByRule(email: string, emails: string[], domains: string[]): boolean {
+  const e = email.trim().toLowerCase();
+  const domain = e.slice(e.lastIndexOf("@") + 1);
+  return (
+    emails.some((x) => x.trim().toLowerCase() === e) ||
+    domains.some((d) => d.trim().toLowerCase() === domain)
+  );
+}
+
+/**
+ * Until Cloudflare is updated, it signs in the members of the last sync: name
+ * who is a member but cannot sign in yet, and who left and can still sign in
+ * to Cloudflare, though the dispatch worker turns them away (it checks the
+ * team as it is now, cached 15 s, PR #184). Someone an email or domain rule
+ * names is let in either way, so neither line names them.
+ */
+function MemberDrift({
+  today,
+  applied,
+  listed,
+}: {
+  today: string[];
+  applied: string[] | null;
+  listed: (email: string) => boolean;
+}) {
   if (!applied) return null;
-  const notYet = today.filter((e) => !applied.includes(e));
-  const stillIn = applied.filter((e) => !today.includes(e));
+  const notYet = today.filter((e) => !applied.includes(e) && !listed(e));
+  const stillIn = applied.filter((e) => !today.includes(e) && !listed(e));
   return (
     <>
       {notYet.length > 0 && (
@@ -504,7 +556,8 @@ function MemberDrift({ today, applied }: { today: string[]; applied: string[] | 
       )}
       {stillIn.length > 0 && (
         <span className="block text-xs text-warning-foreground">
-          No longer on the team, but can still sign in until Cloudflare is updated:{" "}
+          No longer on the team: Creek turns them away within 15 seconds, though Cloudflare still
+          lets them sign in until it is updated:{" "}
           <span className="font-mono">{stillIn.join(", ")}</span>
         </span>
       )}
