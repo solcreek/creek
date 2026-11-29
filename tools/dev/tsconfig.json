@@ -1,0 +1,21 @@
+{
+  // Type-check only: Node runs the source as is (type stripping).
+  //   corepack pnpm exec tsc -p tools/dev
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "src",
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    // The repository root has no @types/node; borrow the SDK's.
+    "typeRoots": ["../../packages/sdk/node_modules/@types"],
+    "types": ["node"]
+  },
+  "include": ["src"]
+}

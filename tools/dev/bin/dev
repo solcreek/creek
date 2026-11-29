@@ -1,0 +1,21 @@
+#!/usr/bin/env -S node --no-warnings
+// The entry point (the repository's ./dev links here): turn on Node's compile
+// cache in this tool's own cache directory (never the shared temp directory,
+// where another user could plant code, nor the current directory when there
+// is no home), then load the TypeScript source, stripped of types by Node.
+import { enableCompileCache } from "node:module";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+
+try {
+  const { CREEK_DEV_HOME, XDG_CACHE_HOME } = process.env;
+  const base = CREEK_DEV_HOME
+    ? join(resolve(CREEK_DEV_HOME), "cache")
+    : XDG_CACHE_HOME && isAbsolute(XDG_CACHE_HOME)
+      ? join(XDG_CACHE_HOME, "creek-dev")
+      : isAbsolute(homedir())
+        ? join(homedir(), ".cache", "creek-dev")
+        : "";
+  if (base) enableCompileCache?.(join(base, "node-compile-cache"));
+} catch {} // no cache is only slower
+await import("../src/main.ts");

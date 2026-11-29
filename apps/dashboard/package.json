@@ -35,6 +35,7 @@
     "jsdom": "^29.0.1",
     "msw": "^2.12.14",
     "openapi-typescript": "^7.13.0",
+    "playwright": "1.57.0",
     "tailwindcss": "^4.3.3",
     "typescript": "^5.8.2",
     "vite": "^6.3.5"

@@ -18,6 +18,13 @@ export default defineConfig({
           },
         },
       },
+      {
+        // Repository tools (./dev): their tests spawn the tool itself.
+        test: {
+          name: "tools",
+          include: ["tools/*/src/**/*.test.ts"],
+        },
+      },
       // The dashboard app brings its own config (jsdom env, MSW setup, the @
       // alias, React/Tailwind plugins) — run its tests under that config
       // instead of the bare packages one.
