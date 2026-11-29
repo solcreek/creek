@@ -34,6 +34,7 @@ import { Switch } from "@solcreek/ui/components/switch";
 import { ConnectionError } from "@/components/connection-error";
 import { api, ApiError } from "@/lib/api";
 import { EmptyFrame, LoadingState } from "@/components/states";
+import { queryKeys } from "@/lib/query-keys";
 
 // Shapes of the control-plane routes under /projects/:project/domains
 // (packages/control-plane/src/modules/domains/routes.ts). The CLI's
@@ -105,7 +106,7 @@ export interface DomainsTeam {
 
 /** Cache key of the project's domain list; a domain's detail key extends it. */
 function domainsKey(team: DomainsTeam, projectId: string) {
-  return ["domains", team.id, projectId];
+  return queryKeys.domains.list(team.id, projectId);
 }
 
 const isPrimary = (d: CustomDomain) => Boolean(d.isPrimary);
@@ -344,7 +345,10 @@ function DomainRow({
     // not every open domain's, each of which asks the edge again.
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: listKey, exact: true });
-      void queryClient.invalidateQueries({ queryKey: [...listKey, domain.id], exact: true });
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.domains.one(team.id, projectId, domain.id),
+        exact: true,
+      });
     },
   });
 
@@ -529,7 +533,7 @@ function DnsRecords({
   const queryClient = useQueryClient();
   const listKey = domainsKey(team, projectId);
   const detail = useQuery({
-    queryKey: [...listKey, domain.id],
+    queryKey: queryKeys.domains.one(team.id, projectId, domain.id),
     queryFn: () =>
       api<DomainDetail>(`/projects/${projectId}/domains/${domain.id}`, { team: team.slug }),
   });
@@ -541,7 +545,7 @@ function DnsRecords({
   useEffect(() => {
     if (fresh && fresh !== domain.status) {
       void queryClient.invalidateQueries({
-        queryKey: ["domains", teamId, projectId],
+        queryKey: queryKeys.domains.list(teamId, projectId),
         exact: true,
       });
     }
@@ -655,7 +659,7 @@ function RedirectSetting({
   const labelId = useId();
   // Under ["project", projectId] so a project refresh elsewhere reaches it,
   // with the team so another team's same-slug project never answers for it.
-  const projectKey = ["project", projectId, team.id];
+  const projectKey = queryKeys.project.detailForTeam(projectId, team);
 
   const project = useQuery({
     queryKey: projectKey,

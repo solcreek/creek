@@ -6,6 +6,7 @@ import { Button } from "@solcreek/ui/components/button";
 import { Plus, Trash2, Copy } from "lucide-react";
 import { Page, PageHeader } from "@/components/page";
 import { LoadingRows } from "@/components/states";
+import { queryKeys } from "@/lib/query-keys";
 
 export const Route = createFileRoute("/_authenticated/api-keys")({
   component: ApiKeysPage,
@@ -17,7 +18,7 @@ function ApiKeysPage() {
   const [createdKey, setCreatedKey] = useState<string | null>(null);
 
   const { data, isLoading } = useQuery({
-    queryKey: ["api-keys"],
+    queryKey: queryKeys.apiKeys(),
     queryFn: () => authClient.apiKey.list(),
   });
 
@@ -27,7 +28,7 @@ function ApiKeysPage() {
       return result;
     },
     onSuccess: (result) => {
-      queryClient.invalidateQueries({ queryKey: ["api-keys"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.apiKeys() });
       setCreatedKey((result.data as any)?.key ?? null);
       setNewKeyName("");
     },
@@ -36,7 +37,7 @@ function ApiKeysPage() {
   const deleteKey = useMutation({
     mutationFn: (keyId: string) => authClient.apiKey.delete({ keyId }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["api-keys"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.apiKeys() });
     },
   });
 

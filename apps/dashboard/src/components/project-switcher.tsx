@@ -11,6 +11,7 @@ import {
 } from "@solcreek/ui/components/menu";
 import { Input } from "@solcreek/ui/components/input";
 import { ChevronsUpDown, Folder, Plus, Search } from "lucide-react";
+import { queryKeys } from "@/lib/query-keys";
 
 interface Project {
   id: string;
@@ -53,7 +54,7 @@ export function ProjectSwitcher() {
   const projectId = (params as any).projectId as string | undefined;
 
   const { data: projects } = useQuery({
-    queryKey: ["projects"],
+    queryKey: queryKeys.projects.list(),
     queryFn: () => api<Project[]>("/projects"),
   });
 

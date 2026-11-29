@@ -6,6 +6,7 @@ import { Button } from "@solcreek/ui/components/button";
 import { Input } from "@solcreek/ui/components/input";
 import { Loader2, ArrowLeft, Rocket } from "lucide-react";
 import { backLinkClass, Page, PageHeader } from "@/components/page";
+import { queryKeys } from "@/lib/query-keys";
 
 export const Route = createFileRoute("/_authenticated/new/configure")({
   component: ConfigurePage,
@@ -38,7 +39,7 @@ function ConfigurePage() {
 
   // If coming from GitHub import, fetch scan data
   const { data: scanData } = useQuery({
-    queryKey: ["repo-scan", owner, repo],
+    queryKey: queryKeys.github.repoScan(owner, repo),
     queryFn: async () => {
       if (!installation_id || !owner || !repo) return null;
       const repos = await api<any[]>(`/github/installations/${installation_id}/repos`);
@@ -123,7 +124,7 @@ function ConfigurePage() {
       return projectRes.project;
     },
     onSuccess: (project) => {
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       navigate({ to: "/projects/$projectId", params: { projectId: project.slug } });
     },
     onError: (err: any) => {

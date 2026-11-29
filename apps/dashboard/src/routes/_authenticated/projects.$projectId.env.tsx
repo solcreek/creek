@@ -7,6 +7,7 @@ import { Badge } from "@solcreek/ui/components/badge";
 import { EmptyContent, EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
 import { Plus, Trash2 } from "lucide-react";
 import { EmptyFrame, LoadingRows } from "@/components/states";
+import { queryKeys } from "@/lib/query-keys";
 
 export const Route = createFileRoute("/_authenticated/projects/$projectId/env")({
   component: EnvVarsTab,
@@ -40,7 +41,7 @@ export function EnvVarsPanel({ projectId }: { projectId: string }) {
   const [newTarget, setNewTarget] = useState<EnvTarget>("all");
 
   const { data: envVars, isLoading } = useQuery({
-    queryKey: ["env", projectId],
+    queryKey: queryKeys.env(projectId),
     queryFn: () => api<EnvVar[]>(`/projects/${projectId}/env`),
   });
 
@@ -51,7 +52,7 @@ export function EnvVarsPanel({ projectId }: { projectId: string }) {
         body: JSON.stringify(vars),
       }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["env", projectId] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.env(projectId) });
       setNewKey("");
       setNewValue("");
       setNewTarget("all");
@@ -65,7 +66,7 @@ export function EnvVarsPanel({ projectId }: { projectId: string }) {
         { method: "DELETE" },
       ),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["env", projectId] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.env(projectId) });
     },
   });
 

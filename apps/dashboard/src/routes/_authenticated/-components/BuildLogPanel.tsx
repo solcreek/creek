@@ -10,6 +10,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useMemo, useState } from "react";
+import { queryKeys } from "@/lib/query-keys";
 
 type Step =
   | "clone"
@@ -86,7 +87,7 @@ export function BuildLogPanel({
   const [search, setSearch] = useState("");
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ["build-log", projectId, deploymentId],
+    queryKey: queryKeys.buildLog(projectId, deploymentId),
     queryFn: () => api<LogResponse>(`/projects/${projectId}/deployments/${deploymentId}/logs`),
   });
 

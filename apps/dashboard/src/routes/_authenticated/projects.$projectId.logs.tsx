@@ -8,6 +8,7 @@ import { ConnectionError } from "@/components/connection-error";
 import { Button } from "@solcreek/ui/components/button";
 import { EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
 import { EmptyFrame, LoadingState } from "@/components/states";
+import { queryKeys } from "@/lib/query-keys";
 
 /**
  * Logs tab — read the R2-archived per-tenant log stream + optional
@@ -80,7 +81,7 @@ function CreekdLogsTab() {
     refetch,
     isLoading,
   } = useQuery({
-    queryKey: ["creekd-logs", projectId, tail],
+    queryKey: queryKeys.creekdLogs(projectId, tail),
     queryFn: () => getAppLogs(projectId, tail),
     refetchInterval: 3000,
     retry: 2,
@@ -205,7 +206,7 @@ function LogsTab() {
   const [liveEntries, setLiveEntries] = useState<LogEntry[]>([]);
 
   const historical = useQuery({
-    queryKey: ["logs", projectId, range, errorsOnly, search],
+    queryKey: queryKeys.logs(projectId, range, errorsOnly, search),
     queryFn: () => {
       const params = new URLSearchParams({ since: range, limit: "200" });
       if (errorsOnly) params.set("outcome", "exception");

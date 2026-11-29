@@ -15,6 +15,7 @@ import {
 import { ConnectionError } from "@/components/connection-error";
 import { Page, PageHeader } from "@/components/page";
 import { EmptyFrame, LoadingRows } from "@/components/states";
+import { queryKeys } from "@/lib/query-keys";
 
 export const Route = createFileRoute("/_authenticated/projects/")({
   component: ProjectsListPage,
@@ -32,7 +33,7 @@ function ProjectsListPage() {
     refetch,
     isError,
   } = useQuery({
-    queryKey: ["apps"],
+    queryKey: queryKeys.projects.apps(),
     queryFn: listApps,
     refetchInterval: mode === "creekd" ? 5000 : false,
     retry: 1,
@@ -42,12 +43,12 @@ function ProjectsListPage() {
 
   const restart = useMutation({
     mutationFn: (id: string) => restartApp(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["apps"] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.projects.apps() }),
   });
 
   const stop = useMutation({
     mutationFn: (id: string) => stopApp(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["apps"] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.projects.apps() }),
   });
 
   const title = mode === "creekd" ? "Apps" : "Projects";

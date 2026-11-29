@@ -14,6 +14,7 @@ import { Button } from "@solcreek/ui/components/button";
 import { Input } from "@solcreek/ui/components/input";
 import { api } from "@/lib/api";
 import { Plus } from "lucide-react";
+import { queryKeys } from "@/lib/query-keys";
 
 const FRAMEWORKS = [
   { value: "", label: "Auto-detect (recommended)" },
@@ -44,7 +45,7 @@ export function NewProjectDialog() {
         body: JSON.stringify(data),
       }),
     onSuccess: (res) => {
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       setOpen(false);
       setSlug("");
       setFramework("");
