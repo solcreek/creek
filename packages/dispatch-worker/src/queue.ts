@@ -103,7 +103,9 @@ export async function deliverQueueBatch(
   // 2: the entry, deployed with the queue (control-plane QUEUE_ENTRY). 1 is
   // the entry without one, or #174's cron-only entry.
   if (owner.entry !== 2) {
-    return undelivered(`${owner.project}'s production deployment predates Creek's queue delivery`);
+    return undelivered(
+      `${owner.project}'s production deployment was not deployed with its queue; redeploy to deliver`,
+    );
   }
 
   // A body that cannot travel as JSON never will: retried until the queue
