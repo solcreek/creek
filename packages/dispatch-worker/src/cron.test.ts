@@ -33,22 +33,11 @@ function d1(db: DatabaseSync): D1Database {
         async all() {
           return { results: db.prepare(sql).all(...(params as never[])) };
         },
-        run() {
+        async run() {
           return db.prepare(sql).run(...(params as never[]));
         },
       };
       return stmt;
-    },
-    // D1 runs a batch as one transaction.
-    async batch(statements: Array<{ run(): unknown }>) {
-      db.exec("BEGIN");
-      try {
-        for (const s of statements) s.run();
-        db.exec("COMMIT");
-      } catch (e) {
-        db.exec("ROLLBACK");
-        throw e;
-      }
     },
   } as unknown as D1Database;
 }
@@ -267,6 +256,29 @@ describe("runCronTick", () => {
 
     await runCronTick(env(), MONDAY_9);
     expect(sqlite.prepare("SELECT id FROM cron_run").all()).toEqual([{ id: "kept" }]);
+  });
+
+  test("records a run that has ended while another is still waiting on its deployment", async () => {
+    deployment(DEP_OLD, "slow", 1);
+    deployment(DEP_NEW, "app", 1);
+    project("slow", DEP_OLD, ["* * * * *"]);
+    project("app", DEP_NEW, ["* * * * *"]);
+    let release!: () => void;
+    const stalled = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    answer = async (script) => {
+      if (script.startsWith("slow")) await stalled;
+      return new Response(null, { status: 204 });
+    };
+
+    const tick = runCronTick(env(), MONDAY_9);
+    await vi.waitFor(() => expect(cronRuns()).toHaveLength(1));
+    expect(cronRuns()[0]).toMatchObject({ projectId: "p-app", status: 204 });
+
+    release();
+    await tick;
+    expect(cronRuns()).toHaveLength(2);
   });
 
   test("still fires, and reports the runs, before migration 0019", async () => {
