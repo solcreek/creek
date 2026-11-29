@@ -613,8 +613,9 @@ function memberQuery(db: D1Database) {
  * Cloudflare, or one their policy no longer allows, never gets this far. A
  * custom domain the customer left outside their application has only the
  * offline check, so a copied token works there until it expires; Creek
- * cannot tell the two apart (a Creek-managed application covers every
- * custom domain of the project). Creek's own hostnames (the default
+ * cannot tell the two apart. A Creek-managed application covers every
+ * custom domain of the project once its sync has landed; a domain added
+ * since is outside it until then. Creek's own hostnames (the default
  * one, branch and deployment previews) have no Access in front: a token
  * there could only be replayed, and checking it offline cannot see that it
  * was revoked. So they serve bypass paths and nothing else, whoever made
