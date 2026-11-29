@@ -29,6 +29,10 @@ export const CLOUDFLARE_API_ORIGIN = "https://api.cloudflare.com";
  *   account-settings.read — name the accounts the user granted
  *   access-acct.revoke — end the Access sessions of someone Creek took off
  *                       an allow-list (optional on the client: may be declined)
+ *   access-acct.write  — set up Zero Trust (organization and a One-time PIN
+ *                       login) on an account that has none, so protecting a
+ *                       project needs no trip to the Cloudflare dashboard
+ *                       (optional: it can change the whole organization)
  * Override with CLOUDFLARE_OAUTH_SCOPES (space-separated) to match the scopes
  * registered on the OAuth client.
  */
@@ -40,6 +44,7 @@ export const DEFAULT_SCOPES = [
   "access.write",
   "access-acct.read",
   "access-acct.revoke",
+  "access-acct.write",
 ] as const;
 
 export interface OAuthClientConfig {
