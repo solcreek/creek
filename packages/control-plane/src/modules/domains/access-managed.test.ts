@@ -48,6 +48,10 @@ let cf: {
   calls: string[];
   /** Emails whose sessions revoke_user ended. */
   revoked: string[];
+  /** Zero Trust users by email, as GET /access/users lists them. */
+  users: Map<string, { seat_uid: string; access_seat: boolean; gateway_seat: boolean }>;
+  /** Bodies of PATCH /access/seats. */
+  seatPatches: unknown[];
   /** Runs on every call before it is answered: lets a test act mid-request. */
   onCall?: (method: string, path: string) => void;
   /** Refuse matching calls; with `skip`, only after letting that many through. */
@@ -124,6 +128,23 @@ function fakeAccount(method: string, path: string, body: any): Response {
   if (rest === "/organizations/revoke_user" && method === "POST") {
     cf.revoked.push(body.email);
     return cfJson(200, { success: true, result: true });
+  }
+  // Shapes as probed 2026-11-29 on a real account.
+  if (rest === "/users" && method === "GET") {
+    const result = [...cf.users].map(([email, u]) => ({ email, ...u }));
+    return cfJson(200, { success: true, result });
+  }
+  if (rest === "/seats" && method === "PATCH") {
+    cf.seatPatches.push(body);
+    for (const s of body as { seat_uid: string; access_seat: boolean; gateway_seat: boolean }[]) {
+      for (const u of cf.users.values()) {
+        if (u.seat_uid === s.seat_uid) {
+          u.access_seat = s.access_seat;
+          u.gateway_seat = s.gateway_seat;
+        }
+      }
+    }
+    return cfJson(200, { success: true, result: body });
   }
   if (rest === "/identity_providers") {
     if (!cf.org) return notEnabled();
@@ -226,7 +247,16 @@ beforeEach(async () => {
        ('${PROJECT_ID}', 'my-app', '${TEST_TEAM.id}', 'main', ${now}, ${now})`,
   );
   addDomain("app.acme.com", true);
-  cf = { org: TEAM_DOMAIN, idps: 1, apps: new Map(), calls: [], revoked: [], fail: null };
+  cf = {
+    org: TEAM_DOMAIN,
+    idps: 1,
+    apps: new Map(),
+    calls: [],
+    revoked: [],
+    users: new Map(),
+    seatPatches: [],
+    fail: null,
+  };
   dns = new Map();
   nextId = 0;
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -831,6 +861,29 @@ describe("GET /projects/:id/access on a managed project", () => {
     expect(body.noMxDomains).toEqual(["nomx.dev"]);
   });
 
+  test("reports the account's Zero Trust seats in use, when the grant may read them", async () => {
+    const seat = (uid: string, access: boolean) => ({
+      seat_uid: uid,
+      access_seat: access,
+      gateway_seat: false,
+    });
+    cf.users.set("a@x.io", seat("s-a", true));
+    cf.users.set("b@x.io", seat("s-b", true));
+    cf.users.set("gone@x.io", seat("s-c", false)); // seat given back: not counted
+    await connect([...ALL_SCOPES, "access-users.read"]);
+    await put({ emails: ["a@x.io"] });
+
+    expect((await get()).seats).toEqual({ used: 2, freePlanLimit: 50 });
+  });
+
+  test("seats are null without access-users.read, and nothing is asked", async () => {
+    await connect();
+    await put({ emails: ["a@x.io"] });
+    cf.calls = [];
+    expect((await get()).seats).toBeNull();
+    expect(cf.calls.filter((c) => c.endsWith("/users"))).toEqual([]);
+  });
+
   test("unprotected and customer-made setups carry the custom domains only", async () => {
     expect(await get()).toEqual({ protected: false, hostnames: ["app.acme.com"] });
   });
@@ -1100,7 +1153,9 @@ describe("ending the sessions of people who lose access", () => {
       sessions: { revoked: ["leaver@acme.com"], failed: [], skipped: null },
     });
     expect(cf.revoked).toEqual(["leaver@acme.com"]);
-    expect(syncSessions()).toEqual([{ revoked: ["leaver@acme.com"], failed: [], skipped: null }]);
+    expect(syncSessions()).toEqual([
+      { revoked: ["leaver@acme.com"], failed: [], skipped: null, seatsFreed: [] },
+    ]);
   });
 
   test("a person's save signs out whoever it takes off the list", async () => {
@@ -1116,7 +1171,7 @@ describe("ending the sessions of people who lose access", () => {
     const expected = ["b@partner.io", TEST_USER.email]
       .filter((e) => !e.endsWith("@acme.com"))
       .sort();
-    expect(body.sessions).toEqual({ revoked: expected, failed: [], skipped: null });
+    expect(body.sessions).toEqual({ revoked: expected, failed: [], skipped: null, seatsFreed: [] });
     expect(cf.revoked.sort()).toEqual(expected);
   });
 
@@ -1128,6 +1183,7 @@ describe("ending the sessions of people who lose access", () => {
       revoked: [],
       failed: [],
       skipped: null,
+      seatsFreed: [],
     });
     expect(cf.calls.filter((c) => c.includes("revoke_user"))).toEqual([]);
   });
@@ -1141,6 +1197,7 @@ describe("ending the sessions of people who lose access", () => {
       revoked: [],
       failed: [],
       skipped: "scope_missing",
+      seatsFreed: [],
     });
     expect(cf.revoked).toEqual([]);
     expect(allowedEmails()).toEqual(["a@partner.io"]);
@@ -1156,6 +1213,7 @@ describe("ending the sessions of people who lose access", () => {
       revoked: [],
       failed: ["b@partner.io"],
       skipped: null,
+      seatsFreed: [],
     });
     expect(allowedEmails()).toEqual(["a@partner.io"]);
   });
@@ -1251,6 +1309,75 @@ describe("ending the sessions of people who lose access", () => {
     await put({ emails: ["a@partner.io", "b@partner.io"] });
     expect(pending()).toEqual([]);
     expect(cf.revoked).toEqual([]);
+  });
+
+  const SEAT_SCOPES = [...ALL_SCOPES, "access-users.read", "access-seats.write"];
+  const seated = (uid: string, gateway = false) => ({
+    seat_uid: uid,
+    access_seat: true,
+    gateway_seat: gateway,
+  });
+
+  test("whoever is taken off the list also gives back their seat", async () => {
+    cf.users.set("a@partner.io", seated("s-a"));
+    cf.users.set("b@partner.io", seated("s-b", true));
+    await connect(SEAT_SCOPES);
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+
+    const res = await put({ emails: ["a@partner.io"] });
+    expect(((await res.json()) as any).sessions).toMatchObject({
+      revoked: ["b@partner.io"],
+      seatsFreed: ["b@partner.io"],
+    });
+    // Only the Access seat goes; a Gateway seat is not Creek's to give back.
+    expect(cf.seatPatches).toEqual([[{ seat_uid: "s-b", access_seat: false, gateway_seat: true }]]);
+    expect(cf.users.get("a@partner.io")!.access_seat).toBe(true);
+  });
+
+  test("seats are given back even without the revoke scope", async () => {
+    cf.users.set("b@partner.io", seated("s-b"));
+    await connect([...NO_REVOKE, "access-users.read", "access-seats.write"]);
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+
+    const res = await put({ emails: ["a@partner.io"] });
+    expect(((await res.json()) as any).sessions).toEqual({
+      revoked: [],
+      failed: [],
+      skipped: "scope_missing",
+      seatsFreed: ["b@partner.io"],
+    });
+  });
+
+  test("someone who never signed in holds no seat, and nothing is sent for them", async () => {
+    await connect(SEAT_SCOPES);
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    const res = await put({ emails: ["a@partner.io"] });
+    expect(((await res.json()) as any).sessions.seatsFreed).toEqual([]);
+    expect(cf.seatPatches).toEqual([]);
+  });
+
+  test("without the seat scopes no seat is read or touched", async () => {
+    cf.users.set("b@partner.io", seated("s-b"));
+    await connect();
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    await put({ emails: ["a@partner.io"] });
+    expect(cf.calls.filter((c) => /\/(users|seats)$/.test(c))).toEqual([]);
+    expect(cf.users.get("b@partner.io")!.access_seat).toBe(true);
+  });
+
+  test("a seat Cloudflare will not free leaves the change and the revoke in place", async () => {
+    cf.users.set("b@partner.io", seated("s-b"));
+    await connect(SEAT_SCOPES);
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    cf.fail = { method: "PATCH", path: /\/seats$/, status: 500 };
+
+    const res = await put({ emails: ["a@partner.io"] });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).sessions).toMatchObject({
+      revoked: ["b@partner.io"],
+      seatsFreed: [],
+    });
+    expect(allowedEmails()).toEqual(["a@partner.io"]);
   });
 
   function allowedEmails() {

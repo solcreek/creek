@@ -263,3 +263,65 @@ export async function revokeUser(token: string, accountId: string, email: string
     { email },
   );
 }
+
+// --- Seats ---
+
+/** A Zero Trust user and the seats they hold (GET /access/users, verified 2026-11-29). */
+export interface AccessUser {
+  email: string;
+  seatUid: string;
+  accessSeat: boolean;
+  gatewaySeat: boolean;
+}
+
+const USERS_PAGE = 100;
+/** More users than this is far past any plan Creek's customers are on; stop reading. */
+const USERS_MAX_PAGES = 50;
+
+/**
+ * Every Zero Trust user of the account: anyone who has ever signed in to one
+ * of its Access applications, seat or not. Needs access-users.read.
+ */
+export async function listAccessUsers(token: string, accountId: string): Promise<AccessUser[]> {
+  const users: AccessUser[] = [];
+  for (let page = 1; page <= USERS_MAX_PAGES; page++) {
+    const batch = await call<unknown[]>(
+      token,
+      "GET",
+      `${accountPath(accountId)}/access/users?per_page=${USERS_PAGE}&page=${page}`,
+      "listing Zero Trust users",
+    );
+    if (!Array.isArray(batch)) break;
+    for (const u of batch as Record<string, unknown>[]) {
+      if (typeof u?.email !== "string" || typeof u.seat_uid !== "string") continue;
+      users.push({
+        email: u.email.trim().toLowerCase(),
+        seatUid: u.seat_uid,
+        accessSeat: u.access_seat === true,
+        gatewaySeat: u.gateway_seat === true,
+      });
+    }
+    if (batch.length < USERS_PAGE) break;
+  }
+  return users;
+}
+
+/**
+ * Give back the Access seats of these users (their Gateway seats are kept as
+ * they are). It ends no session and blocks no one: someone still allowed in
+ * takes a seat again on their next login. Needs access-seats.write.
+ */
+export async function freeAccessSeats(
+  token: string,
+  accountId: string,
+  users: AccessUser[],
+): Promise<void> {
+  if (!users.length) return;
+  await call(
+    token,
+    "PATCH",
+    `${accountPath(accountId)}/access/seats`,
+    "freeing Zero Trust seats",
+    users.map((u) => ({ seat_uid: u.seatUid, access_seat: false, gateway_seat: u.gatewaySeat })),
+  );
+}
