@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { Link, useLocation } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Sidebar,
   SidebarContent,
@@ -34,7 +35,6 @@ import {
   Server,
   ChevronsUpDown,
   LogOut,
-  Plus,
   Check,
 } from "lucide-react";
 import { authClient, useSession, useActiveOrganization, useCurrentTeam } from "@/lib/auth";
@@ -245,6 +245,20 @@ function TeamSwitcher() {
   const { data: orgs } = authClient.useListOrganizations();
   const orgList = (orgs as any[]) ?? [];
   const { team: displayOrg } = useCurrentTeam();
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  // Everything cached belongs to the team being left: most queries are keyed
+  // by path alone, so they would keep showing its projects and resources. A
+  // project page names one of its projects, which the new team does not have:
+  // go to the project list instead of showing it.
+  const switchTeam = async (organizationId: string) => {
+    if (organizationId === activeOrg?.id) return;
+    await authClient.organization.setActive({ organizationId });
+    queryClient.clear();
+    if (location.pathname.startsWith("/projects/")) await navigate({ to: "/projects" });
+  };
 
   return (
     <Menu>
@@ -268,21 +282,13 @@ function TeamSwitcher() {
         <MenuGroup>
           <MenuGroupLabel>Teams</MenuGroupLabel>
           {orgList.map((org: any) => (
-            <MenuItem
-              key={org.id}
-              onClick={() => authClient.organization.setActive({ organizationId: org.id })}
-            >
+            <MenuItem key={org.id} onClick={() => void switchTeam(org.id)}>
               <Rocket className="mr-2 size-4" />
               <span>{org.name}</span>
               {org.id === activeOrg?.id && <Check className="ml-auto size-4" />}
             </MenuItem>
           ))}
         </MenuGroup>
-        <MenuSeparator />
-        <MenuItem>
-          <Plus className="mr-2 size-4" />
-          Create team
-        </MenuItem>
       </MenuPopup>
     </Menu>
   );
