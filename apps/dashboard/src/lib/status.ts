@@ -4,9 +4,24 @@
  * colour tokens. An unknown status is neutral.
  */
 
+import type { components } from "./generated/creekd";
+
 export type Tone = "success" | "warning" | "info" | "danger" | "neutral";
 
+// Every status creekd reports, from its OpenAPI schema: a Record over the
+// union, so a status creekd adds fails the typecheck until it has a tone.
+const APP_TONES: Record<components["schemas"]["AppView"]["status"], Tone> = {
+  running: "success",
+  starting: "warning",
+  crashed: "danger",
+  "crash-looping": "danger",
+  unhealthy: "danger",
+  stopped: "neutral",
+  unknown: "neutral",
+};
+
 const TONES: Record<string, Tone> = {
+  ...APP_TONES,
   // deployments
   active: "success",
   queued: "warning",
@@ -15,12 +30,8 @@ const TONES: Record<string, Tone> = {
   deploying: "info",
   failed: "danger",
   cancelled: "neutral",
-  // creekd apps
-  running: "success",
-  starting: "warning",
+  // a creekd app being stopped
   stopping: "warning",
-  crash_loop: "danger",
-  stopped: "neutral",
   // hosted projects without a production deployment
   inactive: "neutral",
 };

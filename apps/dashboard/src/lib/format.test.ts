@@ -74,7 +74,15 @@ describe("status colours", () => {
     expect(statusTone("active")).toBe("success");
     expect(statusTone("running")).toBe("success");
     expect(statusTone("deploying")).toBe("info");
-    expect(statusTone("crash_loop")).toBe("danger");
+    expect(statusTone("cancelled")).toBe("neutral");
+  });
+
+  test("a failing creekd app is danger, never the neutral of a stopped one", () => {
+    // The statuses creekd reports (lib/adapter.ts, generated/creekd.d.ts).
+    for (const s of ["crashed", "crash-looping", "unhealthy"]) {
+      expect(statusTone(s), s).toBe("danger");
+      expect(statusDot(s), s).not.toBe(statusDot("stopped"));
+    }
     expect(statusTone("cancelled")).toBe("neutral");
   });
 
