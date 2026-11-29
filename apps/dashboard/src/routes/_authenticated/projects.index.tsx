@@ -16,6 +16,8 @@ import { ConnectionError } from "@/components/connection-error";
 import { Page, PageHeader } from "@/components/page";
 import { EmptyFrame, LoadingRows } from "@/components/states";
 import { queryKeys } from "@/lib/query-keys";
+import { formatUptime } from "@/lib/format";
+import { statusDot } from "@/lib/status";
 
 export const Route = createFileRoute("/_authenticated/projects/")({
   component: ProjectsListPage,
@@ -108,27 +110,6 @@ function EmptyState({ mode }: { mode: string }) {
   );
 }
 
-const STATUS_COLORS: Record<string, string> = {
-  running: "bg-success",
-  starting: "bg-warning",
-  crash_loop: "bg-destructive",
-  stopping: "bg-warning",
-  stopped: "bg-gray-500",
-  active: "bg-success",
-  inactive: "bg-gray-500",
-};
-
-function fmtUptime(ms: number): string {
-  if (ms < 1000) return "—";
-  const s = Math.floor(ms / 1000);
-  if (s < 60) return s + "s";
-  const m = Math.floor(s / 60);
-  if (m < 60) return m + "m";
-  const h = Math.floor(m / 60);
-  if (h < 24) return h + "h " + (m % 60) + "m";
-  return Math.floor(h / 24) + "d " + (h % 24) + "h";
-}
-
 function AppRow({
   app,
   mode,
@@ -153,15 +134,13 @@ function AppRow({
         params={{ projectId: app.id }}
         className="flex min-w-0 flex-1 items-center gap-3"
       >
-        <span
-          className={`size-2.5 shrink-0 rounded-full ${STATUS_COLORS[status] ?? "bg-gray-400"}`}
-        />
+        <span className={`size-2.5 shrink-0 rounded-full ${statusDot(status)}`} />
         <div className="min-w-0">
           <p className="font-medium">{app.id}</p>
           <p className="text-sm text-muted-foreground">
             {app.runtime ?? "—"}
             {mode === "creekd" && app.uptime_ms > 0 && (
-              <span className="ml-2">{fmtUptime(app.uptime_ms)}</span>
+              <span className="ml-2">{formatUptime(app.uptime_ms)}</span>
             )}
             {mode === "creekd" && app.restart_count > 0 && (
               <span className="ml-2 text-warning-foreground">{app.restart_count} restarts</span>
@@ -210,7 +189,7 @@ function AppRow({
       {mode === "hosted" && (
         <div className="text-right text-sm text-muted-foreground">
           <span className="inline-flex items-center gap-1">
-            <span className={`size-2 rounded-full ${STATUS_COLORS[status] ?? "bg-gray-400"}`} />
+            <span className={`size-2 rounded-full ${statusDot(status)}`} />
             {status === "running" ? "Live" : "Not deployed"}
           </span>
         </div>

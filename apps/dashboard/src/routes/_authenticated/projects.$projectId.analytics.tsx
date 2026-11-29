@@ -8,6 +8,7 @@ import { EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
 import { ConnectionError } from "@/components/connection-error";
 import { EmptyFrame, LoadingState } from "@/components/states";
 import { queryKeys } from "@/lib/query-keys";
+import { formatCount } from "@/lib/format";
 
 export const Route = createFileRoute("/_authenticated/projects/$projectId/analytics")({
   component: AnalyticsTab,
@@ -116,18 +117,18 @@ function AnalyticsTab() {
       ) : (
         <>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-            <StatCard label="Requests" value={formatNumber(reqs)} />
+            <StatCard label="Requests" value={formatCount(reqs)} />
             <StatCard
               label="Cache hit"
               value={reqs > 0 ? `${cacheHitRate.toFixed(0)}%` : "—"}
-              hint={cachedReqs > 0 ? formatNumber(cachedReqs) : undefined}
+              hint={cachedReqs > 0 ? formatCount(cachedReqs) : undefined}
             />
-            <StatCard label="Invocations" value={formatNumber(invocations)} hint="worker runs" />
+            <StatCard label="Invocations" value={formatCount(invocations)} hint="worker runs" />
             <StatCard
               label="Error rate"
               value={`${errorRate.toFixed(2)}%`}
               variant={errorRate >= 1 ? "error" : "default"}
-              hint={errs > 0 ? `${formatNumber(errs)} errs` : undefined}
+              hint={errs > 0 ? `${formatCount(errs)} errs` : undefined}
             />
             <StatCard
               label="CPU p50"
@@ -171,7 +172,7 @@ function AnalyticsTab() {
 
           {perfTotals && perfTotals.subrequests > 0 && (
             <p className="text-xs text-muted-foreground">
-              {formatNumber(perfTotals.subrequests)} subrequests (production only)
+              {formatCount(perfTotals.subrequests)} subrequests (production only)
             </p>
           )}
 
@@ -243,7 +244,7 @@ function HttpRequestsChart({
             key={s.t}
             className="group relative flex flex-1 flex-col items-center justify-end"
             style={{ minWidth: 4, height: "100%" }}
-            title={`${label}: ${formatNumber(s.reqs)} total (${formatNumber(s.cachedReqs)} cached)`}
+            title={`${label}: ${formatCount(s.reqs)} total (${formatCount(s.cachedReqs)} cached)`}
           >
             <div
               className="w-full rounded-t bg-info"
@@ -278,7 +279,7 @@ function RequestsChart({ series }: { series: { t: number; reqs: number; errs: nu
             key={s.t}
             className="group relative flex flex-1 flex-col items-center justify-end"
             style={{ minWidth: 4, height: "100%" }}
-            title={`${label}: ${formatNumber(s.reqs)} req, ${formatNumber(s.errs)} err`}
+            title={`${label}: ${formatCount(s.reqs)} req, ${formatCount(s.errs)} err`}
           >
             {errorHeight > 0 && (
               <div
@@ -320,10 +321,10 @@ function BreakdownList({
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-mono">{r.label || "n/a"}</span>
                   <span className="text-muted-foreground">
-                    {formatNumber(r.reqs)}
+                    {formatCount(r.reqs)}
                     {r.errs > 0 && (
                       <span className="ml-2 text-destructive-foreground">
-                        {formatNumber(r.errs)} err
+                        {formatCount(r.errs)} err
                       </span>
                     )}
                   </span>
@@ -409,10 +410,4 @@ function CronLogsPanel({ projectId }: { projectId: string }) {
       ))}
     </div>
   );
-}
-
-function formatNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return Math.round(n).toString();
 }
