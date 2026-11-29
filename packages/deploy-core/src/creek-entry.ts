@@ -296,13 +296,13 @@ async function answerQueue(call, event, request, ctx) {
     timestamp: new Date(m.timestamp),
     attempts: m.attempts,
     body: decodeBody(m),
-    // As on Cloudflare, a message's first ack() or retry() wins: later calls
-    // are ignored.
+    // As on Cloudflare (workerd's QueueMessage), the first decision wins: a
+    // message's ack() or retry() is ignored once it or the batch is decided.
     ack() {
-      if (!decided.has(m.id)) decided.set(m.id, decision("ack"));
+      if (!batchDecision && !decided.has(m.id)) decided.set(m.id, decision("ack"));
     },
     retry(options) {
-      if (!decided.has(m.id)) decided.set(m.id, decision("retry", options));
+      if (!batchDecision && !decided.has(m.id)) decided.set(m.id, decision("retry", options));
     },
   }));
   const batch = {

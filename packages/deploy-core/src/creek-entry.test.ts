@@ -412,6 +412,30 @@ export default {
     ]);
   });
 
+  it("ignores a message's ack or retry after the batch is decided, as Cloudflare does", async () => {
+    const mod = await loadEntry(
+      "index.js",
+      `export default {
+        fetch() {},
+        queue(batch, env) {
+          if (env.ALL === "ack") batch.ackAll();
+          else batch.retryAll({ delaySeconds: 9 });
+          batch.messages[0].retry();
+          batch.messages[1].ack();
+        },
+      };`,
+    );
+    const ctx = { props: QUEUE, waitUntil: () => {} };
+
+    const acked = await (await mod.default.fetch(call(wire({}, {})), { ALL: "ack" }, ctx)).json();
+    expect(acked.results.map((r) => r.action)).toEqual(["ack", "ack"]);
+    const retried = await (await mod.default.fetch(call(wire({}, {})), {}, ctx)).json();
+    expect(retried.results).toEqual([
+      { id: "m1", action: "retry", delaySeconds: 9 },
+      { id: "m2", action: "retry", delaySeconds: 9 },
+    ]);
+  });
+
   it("carries a binary body as bytes, and a Date as its ISO string", async () => {
     const mod = await loadEntry(
       "index.js",
