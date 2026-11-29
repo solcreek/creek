@@ -47,6 +47,23 @@ describe("resetAuthStores", () => {
     }
   });
 
+  test("a handler that throws does not leave its request counted forever", async () => {
+    const unlisten = activeOrg().listen(() => {});
+    try {
+      server.use(
+        http.get(ORG_URL, () => {
+          throw new Error("handler bug");
+        }),
+      );
+      authClient.$store.notify("$activeOrgSignal");
+      await tick(50);
+      server.use(http.get(ORG_URL, () => HttpResponse.json(null)));
+      await expect(resetAuthStores()).resolves.toBeUndefined();
+    } finally {
+      unlisten();
+    }
+  });
+
   test("a request still running at the deadline fails the reset", async () => {
     const unlisten = activeOrg().listen(() => {});
     try {

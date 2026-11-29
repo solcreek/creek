@@ -25,6 +25,12 @@ server.events.on("request:start", ({ request, requestId }) => {
 server.events.on("request:end", ({ requestId }) => {
   inFlight.delete(requestId);
 });
+// A handler that throws ends its request without request:end (MSW answers it
+// with a 500 and emits only this); left in the set it would fail every later
+// reset in the file.
+server.events.on("unhandledException", ({ requestId }) => {
+  inFlight.delete(requestId);
+});
 
 /**
  * better-auth keeps the session and the organization queries in module-level
