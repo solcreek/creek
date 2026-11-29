@@ -5,6 +5,7 @@ import { authClient } from "@/lib/auth";
 import { Button } from "@solcreek/ui/components/button";
 import { Plus, Trash2, Copy } from "lucide-react";
 import { Page, PageHeader } from "@/components/page";
+import { LoadingRows } from "@/components/states";
 
 export const Route = createFileRoute("/_authenticated/api-keys")({
   component: ApiKeysPage,
@@ -93,7 +94,7 @@ function ApiKeysPage() {
 
       {/* List existing keys */}
       {isLoading ? (
-        <p className="text-muted-foreground">Loading...</p>
+        <LoadingRows rows={2} />
       ) : !keys.length ? (
         <p className="text-muted-foreground">No API keys yet.</p>
       ) : (

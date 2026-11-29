@@ -3,10 +3,11 @@ import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@solcreek/ui/components/button";
 import { Textarea } from "@solcreek/ui/components/textarea";
-import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, ShieldCheck } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import type { CloudflareStatus, CloudflareTeam } from "./CloudflarePanel";
 import { PageSection } from "@/components/page";
+import { LoadingState } from "@/components/states";
 
 /** The scopes that let Creek count Zero Trust seats and give them back. */
 const USERS_READ_SCOPE = "access-users.read";
@@ -166,11 +167,7 @@ export function ProtectionPanel({
 
   let content: React.ReactNode;
   if (access.isLoading) {
-    content = (
-      <p className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Loader2 className="size-4 animate-spin" /> Loading…
-      </p>
-    );
+    content = <LoadingState />;
   } else if (access.error || !status) {
     content = (
       <p className="text-sm text-destructive">
@@ -310,7 +307,7 @@ function Unprotected({
     );
   }
   if (cloudflareLoading) {
-    return <p className="text-sm text-muted-foreground">Loading…</p>;
+    return <LoadingState />;
   }
   if (!cloudflare?.configured) {
     return (

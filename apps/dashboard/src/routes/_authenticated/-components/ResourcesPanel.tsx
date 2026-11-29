@@ -16,9 +16,10 @@ import { Button } from "@solcreek/ui/components/button";
 import { Badge } from "@solcreek/ui/components/badge";
 import { Input } from "@solcreek/ui/components/input";
 import { Card, CardPanel } from "@solcreek/ui/components/card";
-import { Empty, EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
+import { EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
 import { ConfirmAction } from "@/components/confirm-action";
 import { Page, PageHeader } from "@/components/page";
+import { EmptyFrame, LoadingState } from "@/components/states";
 
 interface Resource {
   id: string;
@@ -159,16 +160,16 @@ export function ResourcesPanel({ kind }: { kind?: string } = {}) {
         )}
 
         {isLoading ? (
-          <p className="text-xs text-muted-foreground">Loading...</p>
+          <LoadingState />
         ) : !filtered?.length ? (
-          <Empty className="rounded-xl border border-dashed py-6 md:py-8">
+          <EmptyFrame>
             <EmptyHeader>
               <EmptyDescription>
                 No {kind ? KIND_LABELS[kind]?.toLowerCase() + " resources" : "resources"} yet.
                 Create one above or via <code className="font-mono">{cliHint}</code>.
               </EmptyDescription>
             </EmptyHeader>
-          </Empty>
+          </EmptyFrame>
         ) : (
           <Card render={<ul />} className="divide-y divide-border">
             {filtered.map((r) => (

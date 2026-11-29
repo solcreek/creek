@@ -22,7 +22,6 @@ import {
   CardTitle,
 } from "@solcreek/ui/components/card";
 import {
-  Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
@@ -34,6 +33,7 @@ import { Spinner } from "@solcreek/ui/components/spinner";
 import { Switch } from "@solcreek/ui/components/switch";
 import { ConnectionError } from "@/components/connection-error";
 import { api, ApiError } from "@/lib/api";
+import { EmptyFrame, LoadingState } from "@/components/states";
 
 // Shapes of the control-plane routes under /projects/:project/domains
 // (packages/control-plane/src/modules/domains/routes.ts). The CLI's
@@ -239,15 +239,13 @@ export function DomainsPanel({ projectId, team }: { projectId: string; team: Dom
 
         <div className="border-t">
           {domains.isLoading ? (
-            <p className="flex items-center gap-2 p-6 text-sm text-muted-foreground">
-              <Spinner className="size-4" /> Loading domains…
-            </p>
+            <LoadingState label="Loading domains…" className="p-6" />
           ) : domains.error ? (
             <div className="p-4 sm:p-6">
               <ConnectionError error={domains.error} onRetry={() => void domains.refetch()} />
             </div>
           ) : list.length === 0 ? (
-            <Empty className="py-10 md:py-12">
+            <EmptyFrame bordered={false}>
               <EmptyHeader>
                 <EmptyMedia variant="icon">
                   <Globe />
@@ -260,7 +258,7 @@ export function DomainsPanel({ projectId, team }: { projectId: string; team: Dom
                   </code>
                 </EmptyDescription>
               </EmptyHeader>
-            </Empty>
+            </EmptyFrame>
           ) : (
             <ul className="divide-y" aria-label="Custom domains">
               {list.map((domain) => (
@@ -714,9 +712,7 @@ function RedirectSetting({
       </CardHeader>
       <CardPanel className="space-y-3">
         {project.isLoading ? (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Spinner className="size-4" /> Loading…
-          </p>
+          <LoadingState />
         ) : project.error ? (
           <Alert variant="error">
             <AlertTriangle />

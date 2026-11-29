@@ -4,8 +4,9 @@ import { useState } from "react";
 import { api } from "@/lib/api";
 import { Button } from "@solcreek/ui/components/button";
 import { Badge } from "@solcreek/ui/components/badge";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
+import { EmptyContent, EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
 import { Plus, Trash2 } from "lucide-react";
+import { EmptyFrame, LoadingRows } from "@/components/states";
 
 export const Route = createFileRoute("/_authenticated/projects/$projectId/env")({
   component: EnvVarsTab,
@@ -121,9 +122,9 @@ export function EnvVarsPanel({ projectId }: { projectId: string }) {
 
       {/* List */}
       {isLoading ? (
-        <p className="text-muted-foreground">Loading...</p>
+        <LoadingRows rows={2} className="mt-4" />
       ) : !envVars?.length ? (
-        <Empty className="gap-4 rounded-xl border border-dashed py-8 md:py-10">
+        <EmptyFrame>
           <EmptyHeader>
             <EmptyDescription>
               No environment variables set. Add one above, or use the CLI:
@@ -135,7 +136,7 @@ export function EnvVarsPanel({ projectId }: { projectId: string }) {
               "postgres://..."
             </div>
           </EmptyContent>
-        </Empty>
+        </EmptyFrame>
       ) : (
         <div className="space-y-1">
           {envVars.map((v) => (

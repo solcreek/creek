@@ -4,8 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Button } from "@solcreek/ui/components/button";
 import { Card, CardPanel } from "@solcreek/ui/components/card";
-import { Empty, EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
+import { EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
 import { ConnectionError } from "@/components/connection-error";
+import { EmptyFrame, LoadingState } from "@/components/states";
 
 export const Route = createFileRoute("/_authenticated/projects/$projectId/analytics")({
   component: AnalyticsTab,
@@ -106,7 +107,7 @@ function AnalyticsTab() {
       </div>
 
       {traffic.isLoading && performance.isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading...</p>
+        <LoadingState />
       ) : traffic.error ? (
         // Every number below comes from traffic: show why it is missing
         // rather than a row of zeros that reads as "no traffic".
@@ -152,11 +153,11 @@ function AnalyticsTab() {
               <RequestsChart series={traffic.data.series} />
             </div>
           ) : (
-            <Empty className="rounded-xl border border-dashed py-8 md:py-10">
+            <EmptyFrame>
               <EmptyHeader>
                 <EmptyDescription>No traffic in this period.</EmptyDescription>
               </EmptyHeader>
-            </Empty>
+            </EmptyFrame>
           )}
 
           {traffic.data && traffic.data.totals.reqs > 0 && (
@@ -366,11 +367,11 @@ function CronLogsPanel({ projectId }: { projectId: string }) {
 
   if (!data?.invocations?.length) {
     return (
-      <Empty className="rounded-xl border border-dashed py-6 md:py-6">
+      <EmptyFrame>
         <EmptyHeader>
           <EmptyDescription>No invocations in the last 24 hours.</EmptyDescription>
         </EmptyHeader>
-      </Empty>
+      </EmptyFrame>
     );
   }
 
