@@ -268,19 +268,28 @@ export async function seed(api: string, token: string, dir: string): Promise<str
     writeFileSync(join(at, "dist", "index.html"), html);
     return at;
   };
-  const creek = async (cwd: string, args: string[], ok = [0]) => {
+  // `expected`: an error code that is this command's normal outcome here.
+  const creek = async (cwd: string, args: string[], expected?: string) => {
     const r = await run(process.execPath, [CLI, ...args, "--json"], {
       cwd,
       env: { ...cliEnv(home, api, token), NO_COLOR: "1" },
       mode: "capture",
     });
     writeFileSync(log, `$ creek ${args.join(" ")}\n${r.out}${r.err}\n`, { flag: "a" });
-    if (!ok.includes(r.code))
-      throw new Failure(`creek ${args.join(" ")} exited ${r.code}, see ${log}`);
+    if (r.code === 0) return;
+    let error: unknown;
+    try {
+      error = (JSON.parse(r.out) as { error?: unknown }).error;
+    } catch {}
+    if (expected && r.code === 1 && error === expected) return;
+    throw new Failure(
+      `creek ${args.join(" ")} exited ${r.code}${typeof error === "string" ? ` (${error})` : ""}, see ${log}`,
+    );
   };
-  // A local deploy ends with verify_failed (exit 1): nothing serves the
-  // project's *.localhost URL here, but the deployment itself is active.
-  const deploy = (cwd: string) => creek(cwd, ["deploy", "--yes"], [0, 1]);
+  // A local deploy ends with verify_failed (exit 1), which the CLI reports
+  // only after the deploy went through ("Deployed, but …"): nothing serves
+  // the project's *.localhost URL here. Any other error is a failed seed.
+  const deploy = (cwd: string) => creek(cwd, ["deploy", "--yes"], "verify_failed");
 
   const main = site("verify-site", "<!doctype html><title>verify-site</title><h1>first</h1>\n");
   await deploy(main);
