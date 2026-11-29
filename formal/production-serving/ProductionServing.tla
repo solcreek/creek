@@ -81,8 +81,9 @@ UploadImmutable(d) ==
 
 (* deployments/deploy.ts deployWithAssets: then the mutable production     *)
 (* script {project}-{team}. Under the old routing, production traffic ran  *)
-(* there. (Cron and queue no longer do: dispatch-worker delivers them to   *)
-(* the pointer's immutable script, #174 and #179.)                          *)
+(* there. Nothing else runs on it: Cloudflare never delivered cron or      *)
+(* queue events to a namespaced script, and dispatch-worker now delivers   *)
+(* them to the pointer's immutable script (#174, #179).                    *)
 UploadProduction(d) ==
     /\ pc[d] = "uploadProduction"
     /\ edgeProd' = d

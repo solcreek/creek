@@ -9,7 +9,7 @@ A TLA+ model of one project's production deploys, checked with TLC.
 
 Every deploy uploads two Workers for Platforms scripts (`deployWithAssets`, `deploy.ts`): an immutable `{project}-{shortId}-{team}`, then the mutable `{project}-{team}`. The dispatch worker (`packages/dispatch-worker/src/index.ts`, `resolveRoute`, `productionScriptName`) serves a production hostname, and a project's custom domains, from the **immutable script of the deployment `productionDeploymentId` points at**. A deploy's activation, promote and rollback all move that pointer, so all of them change what is served, within the dispatch worker's route cache (60 s).
 
-The mutable script still receives every production deploy, but nothing runs on it any more: dispatch-worker delivers cron (#174) and queue batches (#179) to the pointer's immutable script too.
+The mutable script still receives every production deploy, but nothing runs on it. Cloudflare never delivered cron or queue events to a namespaced script; dispatch-worker now delivers cron (#174) and queue batches (#179) to the pointer's immutable script too.
 
 The model has a constant `RouteByPointer`. `TRUE` is the current routing. `FALSE` is the routing before it, when production was served from the mutable script, which only a deploy writes; the `legacy-*` scenarios keep it so the check is seen to fail on the bugs that routing caused.
 
@@ -27,7 +27,7 @@ Fixed by treating the activation batch as the deploy's commit point (now `pass`)
 
 4. **A deploy could be production and `failed` at once** (`failures-active`). The activation batch committed, then the manifest write to R2 threw, and `failDeployment` marked the served production deployment `failed`. The manifest write is now caught and logged as a warning (`deploy-job.ts`); nothing after the batch can fail the deployment.
 
-Fixed outside this model: cron and queue used to run on the mutable script, so after a rollback or promote they ran the latest production deploy's code, not the deployment the pointer names. dispatch-worker now delivers both to the pointer's immutable script (#174, #179).
+Fixed outside this model: cron and queue events were never delivered. Cloudflare ignores cron triggers on a Workers for Platforms script and cannot register a namespaced script as a queue consumer, so neither ever ran, on the mutable script or any other. dispatch-worker now delivers both to the immutable script of the deployment the pointer names (#174, #179), so they follow rollback and promote like traffic does.
 
 ## Scope, bounds, assumptions
 
