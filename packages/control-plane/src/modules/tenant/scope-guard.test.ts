@@ -104,7 +104,11 @@ describe("requireScopes / requireAnyScope against the hand-written policy", () =
         expect(["insufficient_scope", "insufficient_role"], label).toContain(res.body.error);
       }
     }
-  });
+    // The seed is fixed, so the inputs never change: this test cannot fail on
+    // one run and pass on the next for a logic reason. It takes about 0.9 s
+    // alone, but a full parallel run (every package's suite at once) has
+    // pushed it past vitest's 5 s default; time, not correctness.
+  }, 30_000);
 
   it("names the missing scope, and tells a missing scope from a missing role", async () => {
     const lacking = await run(requireScopes("env:write"), {

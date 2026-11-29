@@ -5,6 +5,7 @@ import { http, HttpResponse } from "msw";
 import { renderDashboardApp, renderWithProviders } from "./render.js";
 import { server } from "./mocks/server.js";
 import { authClient } from "../lib/auth.js";
+import { resetAuthStores } from "./auth-stores.js";
 import {
   CloudflarePanel,
   type CloudflareStatus,
@@ -38,18 +39,15 @@ function noActiveTeam() {
         session: { id: "session-1", userId: "user-1", activeOrganizationId: null },
       }),
     ),
-    http.get(`${API_URL}/api/auth/organization/get-full-organization`, () =>
-      HttpResponse.json(null),
-    ),
+    // Slower than the default handlers on purpose: a request the previous test
+    // left in flight then lands after this one's reset, as under load. Without
+    // resetAuthStores waiting those out, the "no active team" test fails every
+    // time (it used to fail only now and then, in full parallel runs).
+    http.get(`${API_URL}/api/auth/organization/get-full-organization`, async () => {
+      await new Promise((r) => setTimeout(r, 100));
+      return HttpResponse.json(null);
+    }),
   );
-  reloadAuthStores();
-}
-
-/** better-auth keeps session and organization state in module-level stores: refetch them for this test's mocks. */
-function reloadAuthStores() {
-  for (const signal of ["$sessionSignal", "$activeOrgSignal", "$listOrg"] as const) {
-    authClient.$store.notify(signal);
-  }
 }
 
 afterEach(() => {
@@ -278,6 +276,7 @@ describe("Cloudflare panel: which team", () => {
         return HttpResponse.json({ configured: true, connected: false });
       }),
     );
+    await resetAuthStores();
     renderDashboardApp("/settings");
 
     expect(await screen.findByRole("button", { name: "Connect Cloudflare" })).toBeInTheDocument();
@@ -287,6 +286,7 @@ describe("Cloudflare panel: which team", () => {
   test("with no team at all, Settings says to select one instead of loading forever", async () => {
     noActiveTeam();
     server.use(http.get(`${API_URL}/api/auth/organization/list`, () => HttpResponse.json([])));
+    await resetAuthStores();
     renderDashboardApp("/settings");
 
     expect(await screen.findByText(/Select a team in the sidebar/)).toBeInTheDocument();
@@ -304,7 +304,7 @@ describe("Cloudflare panel: which team", () => {
       }),
     );
     status(CONNECTED);
-    reloadAuthStores();
+    await resetAuthStores();
     renderDashboardApp("/settings");
 
     await userEvent.click(await screen.findByRole("button", { name: "Disconnect" }));

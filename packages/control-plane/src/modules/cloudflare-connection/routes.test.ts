@@ -365,6 +365,18 @@ describe("GET/DELETE /integrations/cloudflare", () => {
       env,
     );
     expect(authorize.status).toBe(503);
+
+    // Testing and disconnecting say what is missing too, instead of a 500.
+    for (const method of ["POST /verify", "DELETE "] as const) {
+      const [verb, path] = method.split(" ");
+      const res = await manageApp(OWNER, "owner").request(
+        `/integrations/cloudflare${path}`,
+        { method: verb },
+        env,
+      );
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ error: "not_configured" });
+    }
   });
 
   it("shows connected: false before connecting", async () => {

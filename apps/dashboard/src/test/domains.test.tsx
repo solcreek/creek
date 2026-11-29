@@ -6,6 +6,7 @@ import { renderDashboardApp, renderWithProviders } from "./render.js";
 import { server } from "./mocks/server.js";
 import { ApiProvider } from "@/lib/api-context";
 import { authClient } from "../lib/auth.js";
+import { resetAuthStores } from "./auth-stores.js";
 import {
   DomainsPanel,
   type CustomDomain,
@@ -99,9 +100,6 @@ beforeEach(() => {
   rows = [];
   redirect = 1;
   calls = [];
-  // The team-switch test leaves better-auth's stores on another team: every
-  // test starts again from the default handlers' active team.
-  reloadAuthStores();
 });
 
 const TEAM = { id: "org-1", slug: "test-team" };
@@ -112,13 +110,6 @@ function renderPanel() {
       <DomainsPanel projectId="my-site" team={TEAM} />
     </ApiProvider>,
   );
-}
-
-/** better-auth keeps session and organization state in module-level stores: refetch them for this test's mocks. */
-function reloadAuthStores() {
-  for (const signal of ["$sessionSignal", "$activeOrgSignal", "$listOrg"] as const) {
-    authClient.$store.notify(signal);
-  }
 }
 
 /** The list item of one domain. */
@@ -432,7 +423,7 @@ describe("domains page: which team", () => {
         return HttpResponse.json(active);
       }),
     );
-    reloadAuthStores();
+    await resetAuthStores();
     renderDashboardApp("/projects/my-site/domains");
     const user = userEvent.setup();
 

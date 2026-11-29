@@ -41,10 +41,14 @@ if (typeof globalThis.ResizeObserver === "undefined") {
 // createAuthClient) bind to MSW's patched fetch at import time.
 server.listen({ onUnhandledRequest: "bypass" });
 
-// Reset handlers between tests
-afterEach(() => {
+// Reset handlers between tests, and better-auth's stores with them, so no test
+// starts on the session or team the previous one left (auth-stores.ts).
+// Imported here, not at the top: a static import would create authClient
+// before server.listen() above, bound to the unpatched fetch.
+afterEach(async () => {
   cleanup();
   server.resetHandlers();
+  await (await import("./auth-stores.js")).resetAuthStores();
 });
 
 // Clean up after all tests
