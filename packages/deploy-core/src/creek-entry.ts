@@ -176,8 +176,8 @@ export function canWrapEntry(mainModule: string): boolean {
  * - scheduled: answers 204, or 500 with the error when it fails.
  * - queue: the batch comes in the request body ({@link QueueWireMessage}[]).
  *   The handler gets a MessageBatch whose `ack`, `retry`, `ackAll` and
- *   `retryAll` are recorded; the answer is a 200 {@link QueueCallResult} with
- *   one decision per message. As on Cloudflare, a message the handler did not
+ *   `retryAll` are recorded, the first call winning as on Cloudflare; the
+ *   answer is a 200 {@link QueueCallResult} with one decision per message. As on Cloudflare, a message the handler did not
  *   decide is acked when the handler succeeds and retried when it fails.
  * - either, with no such handler: 501.
  *
@@ -287,21 +287,23 @@ async function answerQueue(call, event, request, ctx) {
     timestamp: new Date(m.timestamp),
     attempts: m.attempts,
     body: decodeBody(m),
+    // As on Cloudflare, a message's first ack() or retry() wins: later calls
+    // are ignored.
     ack() {
-      decided.set(m.id, decision("ack"));
+      if (!decided.has(m.id)) decided.set(m.id, decision("ack"));
     },
     retry(options) {
-      decided.set(m.id, decision("retry", options));
+      if (!decided.has(m.id)) decided.set(m.id, decision("retry", options));
     },
   }));
   const batch = {
     queue: event.queue,
     messages,
     ackAll() {
-      batchDecision = decision("ack");
+      if (!batchDecision) batchDecision = decision("ack");
     },
     retryAll(options) {
-      batchDecision = decision("retry", options);
+      if (!batchDecision) batchDecision = decision("retry", options);
     },
   };
   const { failed, failure } = await settle((tracked) => call(batch, tracked), ctx);

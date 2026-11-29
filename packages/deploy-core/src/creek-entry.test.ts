@@ -379,6 +379,34 @@ export default {
     expect(acked.results.map((r) => r.action)).toEqual(["ack", "ack"]);
   });
 
+  it("keeps a message's first decision, and the batch's, as Cloudflare does", async () => {
+    const mod = await loadEntry(
+      "index.js",
+      `export default {
+        fetch() {},
+        queue(batch) {
+          const [a, b] = batch.messages;
+          a.retry({ delaySeconds: 30 });
+          a.ack();
+          b.ack();
+          b.retry();
+          batch.retryAll({ delaySeconds: 9 });
+          batch.ackAll();
+        },
+      };`,
+    );
+    const res = await mod.default.fetch(call(wire({}, {}, {})), {}, {
+      props: QUEUE,
+      waitUntil: () => {},
+    });
+
+    expect((await res.json()).results).toEqual([
+      { id: "m1", action: "retry", delaySeconds: 30 },
+      { id: "m2", action: "ack" },
+      { id: "m3", action: "retry", delaySeconds: 9 },
+    ]);
+  });
+
   it("carries a binary body as bytes, and a Date as its ISO string", async () => {
     const mod = await loadEntry(
       "index.js",
