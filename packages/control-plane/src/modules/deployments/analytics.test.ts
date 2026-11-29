@@ -230,56 +230,74 @@ describe("GET /projects/:id/analytics", () => {
 });
 
 describe("GET /projects/:id/cron-logs", () => {
+  function cronRun(
+    projectId: string,
+    id: string,
+    scheduledTime: number,
+    status: number | null,
+    error: string | null = null,
+  ) {
+    testEnv.db.db
+      .prepare(
+        `INSERT INTO cron_run (id, projectId, deploymentId, cron, scheduledTime, status, error, durationMs)
+         VALUES (?, ?, 'dep-1', '*/5 * * * *', ?, ?, ?, 42)`,
+      )
+      .run(id, projectId, scheduledTime, status, error);
+  }
+
   test("returns 404 for unknown project", async () => {
     const res = await req("/projects/unknown/cron-logs");
     expect(res.status).toBe(404);
   });
 
-  test("returns invocations for valid project", async () => {
-    seedProject(testEnv, "cron-app");
-
-    globalThis.fetch = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          data: {
-            viewer: {
-              accounts: [
-                {
-                  workersInvocationsAdaptive: [
-                    {
-                      dimensions: {
-                        datetime: "2026-04-09T12:00:00Z",
-                        status: "success",
-                        scriptName: "cron-app",
-                      },
-                      sum: { requests: 1, errors: 0, duration: 15 },
-                    },
-                  ],
-                },
-              ],
-            },
-          },
-        }),
-      ),
-    );
+  test("lists the project's runs of the last 24 hours, newest first", async () => {
+    const projectId = seedProject(testEnv, "cron-app");
+    const other = seedProject(testEnv, "other-app");
+    const now = Date.now();
+    const minute = now - (now % 60_000);
+    cronRun(projectId, "ok", minute - 10 * 60_000, 204);
+    cronRun(projectId, "failed", minute - 5 * 60_000, 500, "Error: job failed");
+    cronRun(projectId, "threw", minute - 4 * 60_000, null, "Worker not found");
+    cronRun(projectId, "missing", minute - 3 * 60_000, 501, "no scheduled() handler");
+    cronRun(projectId, "old", minute - 25 * 60 * 60_000, 204);
+    cronRun(other, "other", minute, 204);
+    globalThis.fetch = vi.fn();
 
     const res = await req("/projects/cron-app/cron-logs");
     expect(res.status).toBe(200);
 
     const json = (await res.json()) as any;
-    expect(json.invocations).toHaveLength(1);
-    expect(json.invocations[0].requests).toBe(1);
-    expect(json.invocations[0].durationMs).toBe(15);
+    expect(json.period).toBe("24h");
+    expect(json.invocations.map((i: any) => [i.status, i.httpStatus, i.errors])).toEqual([
+      ["no_handler", 501, 1],
+      ["error", null, 1],
+      ["error", 500, 1],
+      ["success", 204, 0],
+    ]);
+    expect(json.invocations[2]).toEqual({
+      datetime: new Date(minute - 5 * 60_000).toISOString(),
+      cron: "*/5 * * * *",
+      deploymentId: "dep-1",
+      status: "error",
+      httpStatus: 500,
+      error: "Error: job failed",
+      requests: 1,
+      errors: 1,
+      durationMs: 42,
+    });
+    // Cloudflare analytics cannot tell a cron run from a request: not asked.
+    expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
-  test("returns empty on CF API failure", async () => {
+  test("is empty before migration 0019", async () => {
+    testEnv.cleanup();
+    testEnv = createLocalTestEnv({ migrationsUpTo: "0018_drop_cloudflare_connection.sql" });
+    seedTestData(testEnv);
     seedProject(testEnv, "app");
-
-    globalThis.fetch = vi.fn().mockRejectedValue(new Error("fail"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
 
     const res = await req("/projects/app/cron-logs");
     expect(res.status).toBe(200);
-    const json = (await res.json()) as any;
-    expect(json.invocations).toEqual([]);
+    expect(((await res.json()) as any).invocations).toEqual([]);
   });
 });

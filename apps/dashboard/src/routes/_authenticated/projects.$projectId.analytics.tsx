@@ -340,7 +340,12 @@ function BreakdownList({
 
 interface CronInvocation {
   datetime: string;
+  /** The schedule that fired. */
+  cron: string;
+  /** "success", "error", or "no_handler" (the deployment has no scheduled()). */
   status: string;
+  /** Why the run failed, when it did. */
+  error: string | null;
   requests: number;
   errors: number;
   durationMs: number;
@@ -376,10 +381,17 @@ function CronLogsPanel({ projectId }: { projectId: string }) {
           key={i}
           className="flex items-center justify-between rounded bg-code-bg px-2 py-1.5 text-xs"
         >
-          <span className="text-muted-foreground">{new Date(inv.datetime).toLocaleString()}</span>
+          <span className="text-muted-foreground">
+            {new Date(inv.datetime).toLocaleString()}
+            <span className="ml-2 font-mono">{inv.cron}</span>
+          </span>
           <span className="flex items-center gap-3">
-            {inv.errors > 0 ? (
-              <span className="text-destructive-foreground">{inv.errors} errors</span>
+            {inv.status === "no_handler" ? (
+              <span className="text-destructive-foreground">no scheduled() handler</span>
+            ) : inv.errors > 0 ? (
+              <span className="text-destructive-foreground" title={inv.error ?? undefined}>
+                failed
+              </span>
             ) : (
               <span className="text-success-foreground">ok</span>
             )}
