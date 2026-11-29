@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { Button } from "@solcreek/ui/components/button";
 import { Input } from "@solcreek/ui/components/input";
 import { Loader2, ArrowLeft, Rocket } from "lucide-react";
+import { backLinkClass, Page, PageHeader } from "@/components/page";
 
 export const Route = createFileRoute("/_authenticated/new/configure")({
   component: ConfigurePage,
@@ -134,18 +135,23 @@ function ConfigurePage() {
   const repoDisplay = owner && repo ? `${owner}/${repo}` : url || "manual";
 
   return (
-    <div className="mx-auto max-w-2xl p-6">
-      <button
-        className="mb-4 flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-        onClick={() => navigate({ to: "/new" })}
-      >
-        <ArrowLeft className="size-4" /> Back
-      </button>
-
-      <h1 className="text-xl font-semibold">Configure Project</h1>
-      <p className="mt-1 mb-6 text-muted-foreground">
-        Deploying from <span className="font-mono text-foreground">{repoDisplay}</span>
-      </p>
+    <Page width="narrow">
+      <PageHeader
+        back={
+          <button
+            className={`flex items-center gap-1 ${backLinkClass}`}
+            onClick={() => navigate({ to: "/new" })}
+          >
+            <ArrowLeft className="size-4" /> Back
+          </button>
+        }
+        title="Configure Project"
+        description={
+          <>
+            Deploying from <span className="font-mono text-foreground">{repoDisplay}</span>
+          </>
+        }
+      />
 
       <div className="space-y-6">
         {/* Project name */}
@@ -256,6 +262,6 @@ function ConfigurePage() {
           )}
         </Button>
       </div>
-    </div>
+    </Page>
   );
 }

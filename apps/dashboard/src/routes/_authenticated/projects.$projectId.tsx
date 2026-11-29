@@ -1,6 +1,7 @@
 import { createFileRoute, Link, Outlet, useLocation } from "@tanstack/react-router";
 import { useFeatures, useApiMode } from "@/lib/api-context";
 import { RouteErrorFallback } from "@/components/route-error";
+import { backLinkClass, Page, PageHeader } from "@/components/page";
 
 export const Route = createFileRoute("/_authenticated/projects/$projectId")({
   component: ProjectLayout,
@@ -72,13 +73,15 @@ function ProjectLayout() {
   const backLabel = mode === "creekd" ? "Apps" : "Projects";
 
   return (
-    <div className="p-4 md:p-6">
-      <div className="mb-6">
-        <Link to="/projects" className="text-sm text-muted-foreground hover:text-foreground">
-          &larr; {backLabel}
-        </Link>
-        <h1 className="mt-2 text-xl font-semibold">{projectId}</h1>
-      </div>
+    <Page>
+      <PageHeader
+        title={projectId}
+        back={
+          <Link to="/projects" className={backLinkClass}>
+            &larr; {backLabel}
+          </Link>
+        }
+      />
 
       {/* Scrolls sideways on narrow screens instead of pushing the page wider. */}
       <div className="mb-6 -mx-4 flex gap-4 overflow-x-auto border-b border-border px-4 [scrollbar-width:none] md:mx-0 md:px-0">
@@ -90,7 +93,7 @@ function ProjectLayout() {
       </div>
 
       <Outlet />
-    </div>
+    </Page>
   );
 }
 

@@ -4,6 +4,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { RepoPicker } from "@/components/repo-picker";
 import { Loader2 } from "lucide-react";
+import { Page, PageHeader } from "@/components/page";
 
 export const Route = createFileRoute("/_authenticated/github/setup")({
   component: GitHubSetupPage,
@@ -45,12 +46,12 @@ function GitHubSetupPage() {
 
   if (!installation_id) {
     return (
-      <div className="mx-auto max-w-2xl p-4 text-center md:p-6">
-        <h1 className="text-xl font-semibold">GitHub Setup</h1>
-        <p className="mt-2 text-muted-foreground">
-          Missing installation ID. Please install the Creek GitHub App first.
-        </p>
-      </div>
+      <Page width="narrow">
+        <PageHeader
+          title="GitHub Setup"
+          description="Missing installation ID. Please install the Creek GitHub App first."
+        />
+      </Page>
     );
   }
 
@@ -64,13 +65,11 @@ function GitHubSetupPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl p-4 md:p-6">
-      <div className="mb-6">
-        <h1 className="text-xl font-semibold">Import Repository</h1>
-        <p className="mt-1 text-muted-foreground">
-          Select a repository to deploy. Creek auto-detects your framework and configuration.
-        </p>
-      </div>
+    <Page width="narrow">
+      <PageHeader
+        title="Import Repository"
+        description="Select a repository to deploy. Creek auto-detects your framework and configuration."
+      />
 
       <RepoPicker
         repos={repos ?? []}
@@ -87,6 +86,6 @@ function GitHubSetupPage() {
           });
         }}
       />
-    </div>
+    </Page>
   );
 }

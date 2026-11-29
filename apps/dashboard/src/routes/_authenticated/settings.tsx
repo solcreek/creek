@@ -8,6 +8,7 @@ import { Input } from "@solcreek/ui/components/input";
 import { Card, CardPanel } from "@solcreek/ui/components/card";
 import { useFeatures } from "@/lib/api-context";
 import { CloudflarePanel } from "./-components/CloudflarePanel";
+import { Page, PageHeader, PageSection } from "@/components/page";
 
 // The Cloudflare OAuth callback returns here with ?cloudflare=connected or ?cloudflare_error=<code>.
 interface SettingsSearch {
@@ -26,15 +27,14 @@ export const Route = createFileRoute("/_authenticated/settings")({
 
 function SettingsPage() {
   return (
-    <div className="p-4 md:p-6">
-      <h1 className="mb-6 text-xl font-semibold">Settings</h1>
-
-      <div className="max-w-lg space-y-8">
+    <Page width="narrow">
+      <PageHeader title="Settings" />
+      <div className="space-y-8">
         <TeamSettings />
         <MembersList />
         <CloudflareSettings />
       </div>
-    </div>
+    </Page>
   );
 }
 
@@ -49,16 +49,13 @@ function CloudflareSettings() {
 
   if (!team) {
     return (
-      <section>
-        <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-          Cloudflare
-        </h2>
+      <PageSection title="Cloudflare">
         <Card>
           <CardPanel className="text-sm text-muted-foreground">
             {isPending ? "Loading…" : "Select a team in the sidebar to connect Cloudflare."}
           </CardPanel>
         </Card>
-      </section>
+      </PageSection>
     );
   }
 
@@ -100,10 +97,7 @@ function TeamForm({ activeOrg }: { activeOrg: { id: string; name: string; slug: 
   });
 
   return (
-    <section>
-      <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-        Team
-      </h2>
+    <PageSection title="Team">
       <Card>
         <CardPanel className="space-y-4">
           <div className="space-y-2">
@@ -122,7 +116,7 @@ function TeamForm({ activeOrg }: { activeOrg: { id: string; name: string; slug: 
           </div>
         </CardPanel>
       </Card>
-    </section>
+    </PageSection>
   );
 }
 
@@ -140,10 +134,7 @@ function MembersList() {
   }, [team?.id]);
 
   return (
-    <section>
-      <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-        Members
-      </h2>
+    <PageSection title="Members">
       <Card>
         {members === null ? (
           <p className="p-4 text-sm text-muted-foreground">Loading…</p>
@@ -165,6 +156,6 @@ function MembersList() {
           </div>
         )}
       </Card>
-    </section>
+    </PageSection>
   );
 }

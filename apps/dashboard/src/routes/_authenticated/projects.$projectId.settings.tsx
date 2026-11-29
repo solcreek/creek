@@ -11,6 +11,7 @@ import { BindingsPanel } from "./-components/BindingsPanel";
 import { ProtectionPanel } from "./-components/ProtectionPanel";
 import { useFeatures } from "@/lib/api-context";
 import { useCurrentTeam } from "@/lib/auth";
+import { PageSection } from "@/components/page";
 
 function GithubIcon({ className }: { className?: string }) {
   return (
@@ -30,23 +31,18 @@ function ProjectSettingsTab() {
   const { team } = useCurrentTeam();
 
   return (
-    <div className="space-y-10">
-      <div className="max-w-lg space-y-8">
-        <GeneralSettings projectId={projectId} />
-        <GitHubConnectionSection projectId={projectId} />
-        <TriggersSection projectId={projectId} />
-        {/* Cloudflare Access goes through the team's Cloudflare connection: hosted Creek only.
-            Keyed by team and project, so switching either starts from clean state. */}
-        {features.teams && team && (
-          <ProtectionPanel key={`${team.id}:${projectId}`} team={team} projectId={projectId} />
-        )}
-      </div>
-      <div className="max-w-3xl">
-        <BindingsPanel projectId={projectId} />
-      </div>
-      <div className="max-w-lg">
-        <DangerZone projectId={projectId} />
-      </div>
+    // One column, the narrow page width, like every other settings page.
+    <div className="max-w-3xl space-y-8">
+      <GeneralSettings projectId={projectId} />
+      <GitHubConnectionSection projectId={projectId} />
+      <TriggersSection projectId={projectId} />
+      {/* Cloudflare Access goes through the team's Cloudflare connection: hosted Creek only.
+          Keyed by team and project, so switching either starts from clean state. */}
+      {features.teams && team && (
+        <ProtectionPanel key={`${team.id}:${projectId}`} team={team} projectId={projectId} />
+      )}
+      <BindingsPanel projectId={projectId} />
+      <DangerZone projectId={projectId} />
     </div>
   );
 }
@@ -80,10 +76,7 @@ function GitHubConnectionSection({ projectId }: { projectId: string }) {
   });
 
   return (
-    <section>
-      <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-        GitHub Connection
-      </h2>
+    <PageSection title="GitHub Connection">
       <Card>
         <CardPanel>
           {isLoading ? (
@@ -100,7 +93,7 @@ function GitHubConnectionSection({ projectId }: { projectId: string }) {
           )}
         </CardPanel>
       </Card>
-    </section>
+    </PageSection>
   );
 }
 
@@ -421,11 +414,7 @@ function TriggersSection({ projectId }: { projectId: string }) {
   });
 
   return (
-    <section>
-      <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-        Triggers
-      </h2>
-
+    <PageSection title="Triggers">
       {/* Persistent warning when a saved change waits for a redeploy */}
       {(requiresRedeploy.cron || requiresRedeploy.queue) && (
         <div className="mb-3 flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm">
@@ -600,7 +589,7 @@ function TriggersSection({ projectId }: { projectId: string }) {
           )}
         </CardPanel>
       </Card>
-    </section>
+    </PageSection>
   );
 }
 
@@ -613,10 +602,7 @@ function GeneralSettings({ projectId }: { projectId: string }) {
   const [branch, setBranch] = useState(project?.productionBranch ?? "main");
 
   return (
-    <section>
-      <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-        General
-      </h2>
+    <PageSection title="General">
       <Card>
         <CardPanel className="space-y-4">
           <div className="space-y-2">
@@ -629,7 +615,7 @@ function GeneralSettings({ projectId }: { projectId: string }) {
           </div>
         </CardPanel>
       </Card>
-    </section>
+    </PageSection>
   );
 }
 
@@ -647,10 +633,7 @@ function DangerZone({ projectId }: { projectId: string }) {
   });
 
   return (
-    <section>
-      <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-destructive">
-        Danger Zone
-      </h2>
+    <PageSection title="Danger Zone" tone="danger">
       <Card className="border-destructive/30">
         <CardPanel className="space-y-4">
           <div>
@@ -677,6 +660,6 @@ function DangerZone({ projectId }: { projectId: string }) {
           </Button>
         </CardPanel>
       </Card>
-    </section>
+    </PageSection>
   );
 }

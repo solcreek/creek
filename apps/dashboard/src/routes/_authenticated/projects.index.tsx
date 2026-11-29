@@ -14,6 +14,7 @@ import {
   EmptyTitle,
 } from "@solcreek/ui/components/empty";
 import { ConnectionError } from "@/components/connection-error";
+import { Page, PageHeader } from "@/components/page";
 
 export const Route = createFileRoute("/_authenticated/projects/")({
   component: ProjectsListPage,
@@ -52,11 +53,8 @@ function ProjectsListPage() {
   const title = mode === "creekd" ? "Apps" : "Projects";
 
   return (
-    <div className="p-4 md:p-6">
-      <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-xl font-semibold">{title}</h1>
-        {features.deployments && <NewProjectDialog />}
-      </div>
+    <Page>
+      <PageHeader title={title} actions={features.deployments && <NewProjectDialog />} />
 
       {!isLoading && error && !apps ? (
         <ConnectionError error={error} onRetry={() => refetch()} />
@@ -79,7 +77,7 @@ function ProjectsListPage() {
           ))}
         </div>
       )}
-    </div>
+    </Page>
   );
 }
 
