@@ -7,7 +7,11 @@
  *     token: the default hostname, branch and deployment previews, and a
  *     custom domain not behind the Access application — and nothing is
  *     dispatched to the tenant's worker
- *   - a valid token is let through, and reaches the tenant's worker untouched
+ *   - Creek's own hostnames refuse even a valid token: no Access stands in
+ *     front of them, so a token there is a replay that a revocation in
+ *     Cloudflare cannot stop
+ *   - a valid token on a custom domain is let through, and reaches the
+ *     tenant's worker untouched
  *   - bypass paths are served without a token, on every hostname
  *   - the canonical redirect still happens first (it reveals nothing)
  *   - keys that can't be fetched → 503, never a pass
@@ -218,13 +222,19 @@ describe("protected project", () => {
     expect(dispatched).toEqual([{ name: "site-dep_1-acme", token }]);
   });
 
-  test("a token is checked the same way on every hostname (it is the only proof)", async () => {
+  test.each([
+    ["the default hostname", "https://site-acme.bycreek.com/"],
+    ["a branch preview", "https://site-git-feature-acme.bycreek.com/"],
+    ["a deployment preview", "https://site-a1b2c3d4-acme.bycreek.com/"],
+  ])("%s refuses even a valid token, without fetching keys", async (_name, url) => {
+    // No Access in front: the token can only have been copied from the custom
+    // domain, and a revocation in Cloudflare would not show in it.
     const token = await signer.sign(validClaims());
-    const res = await worker.fetch(
-      get("https://site-a1b2c3d4-acme.bycreek.com/", token),
-      makeEnv({ access: PROTECTED }),
-    );
-    expect(res.status).toBe(200);
+    const res = await worker.fetch(get(url, token), makeEnv({ access: PROTECTED }));
+    expect(res.status).toBe(403);
+    expect(await res.text()).toContain("Open it on its own domain");
+    expect(dispatched).toEqual([]);
+    expect(certFetches).toEqual([]);
   });
 
   test.each([
@@ -343,15 +353,14 @@ describe("Creek-managed allow-list", () => {
   const tokenFor = (email: string) => signer.sign({ ...validClaims(), email });
 
   test.each(["guest@partner.io", "owner@team.dev", "anyone@acme.com"])(
-    "%s, on the list, is let through on every hostname",
+    "%s, on the list, is let through on the custom domain, and only there",
     async (email) => {
-      for (const url of ["https://app.customer.com/", "https://site-a1b2c3d4-acme.bycreek.com/"]) {
-        const res = await worker.fetch(
-          get(url, await tokenFor(email)),
-          makeEnv({ access: MANAGED, members: ["owner@team.dev"] }),
-        );
-        expect(res.status).toBe(200);
-      }
+      const env = makeEnv({ access: MANAGED, members: ["owner@team.dev"] });
+      const token = await tokenFor(email);
+      expect((await worker.fetch(get("https://app.customer.com/", token), env)).status).toBe(200);
+      expect(
+        (await worker.fetch(get("https://site-a1b2c3d4-acme.bycreek.com/", token), env)).status,
+      ).toBe(403);
     },
   );
 
@@ -385,10 +394,11 @@ describe("Creek-managed allow-list", () => {
     expect(dispatched).toEqual([]);
   });
 
-  test("a valid token from someone taken off the list is refused on a preview", async () => {
-    // Still signed, unexpired and for this application: replayed after removal.
+  test("a valid token from someone taken off the list is refused", async () => {
+    // Still signed, unexpired and for this application: sent after removal,
+    // before Cloudflare has the new list.
     const res = await worker.fetch(
-      get("https://site-a1b2c3d4-acme.bycreek.com/", await tokenFor("left@team.dev")),
+      get("https://app.customer.com/", await tokenFor("left@team.dev")),
       makeEnv({ access: MANAGED }),
     );
     expect(res.status).toBe(403);
@@ -443,14 +453,14 @@ describe("a slug that reads like a preview", () => {
     },
   );
 
-  test("its own token lets it through", async () => {
+  test("its own token does not open it there either", async () => {
     const token = await signer.sign(validClaims());
     const res = await worker.fetch(
       get("https://site-a1b2c3d4-acme.bycreek.com/", token),
       makeEnv({ access: {}, otherProjects: { "site-a1b2c3d4": PROTECTED } }),
     );
-    expect(res.status).toBe(200);
-    expect(dispatched.map((d) => d.name)).toEqual(["site-a1b2c3d4-acme"]);
+    expect(res.status).toBe(403);
+    expect(dispatched).toEqual([]);
   });
 
   test("a collision fails closed: the parsed owner's protection still applies", async () => {

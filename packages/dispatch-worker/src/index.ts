@@ -606,8 +606,15 @@ function memberQuery(db: D1Database) {
 
 /**
  * The response refusing this request, or null to let it through. Runs on
- * every hostname of a protected project: only the customer's Access, on the
- * customer's own domain, can produce a token that passes.
+ * every hostname of a protected project.
+ *
+ * Only a custom domain takes a token. Cloudflare Access stands in front of
+ * it, so a session the customer revoked in Cloudflare, or one their policy
+ * no longer allows, never gets this far. Creek's own hostnames (the default
+ * one, branch and deployment previews) have no Access in front: a token
+ * there could only be replayed, and checking it offline cannot see that it
+ * was revoked. So they serve bypass paths and nothing else, whoever made
+ * the Access application.
  *
  * For a Creek-managed project the token's email must also be on the
  * project's list. Someone on it by the team-member rule must still be a
@@ -623,6 +630,7 @@ async function enforceAccess(
   db: D1Database,
 ): Promise<Response | null> {
   if (isBypassed(url.pathname, access.bypassPaths)) return null;
+  if (!isCustomDomain) return accessDenied(false);
   try {
     const result = await verifyAccessJwt(
       request.headers.get(ACCESS_JWT_HEADER),

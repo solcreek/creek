@@ -5,11 +5,14 @@
  * Cloudflare account, on the customer's own domain. Access runs on that zone
  * before the request reaches Creek's Cloudflare for SaaS (verified 2026-11-28
  * with a cross-account PoC) and hands us a signed JWT in
- * `Cf-Access-Jwt-Assertion`. Every other address of the project —
- * `{project}-{team}.bycreek.com`, branch and deployment previews, any custom
- * domain the customer did not put behind Access — never passes through their
- * Access, so the header is the only proof a request was let in. It is checked
- * on every hostname, which closes those side doors without enumerating them.
+ * `Cf-Access-Jwt-Assertion`. A custom domain the customer did not put behind
+ * Access never passes through it, so the header is the only proof a request
+ * was let in, and it is checked on every custom domain.
+ *
+ * Creek's own hostnames (`{project}-{team}.bycreek.com`, branch and
+ * deployment previews) serve only bypass paths, even with a valid token:
+ * nobody can sign in there, so a token on them was copied from the custom
+ * domain, and an offline check cannot see that Cloudflare revoked it.
  *
  * Fail closed throughout: a missing, malformed, expired or foreign token is
  * refused, and so is a path this module cannot positively match as bypassed.
@@ -26,10 +29,9 @@ export interface AccessConfig {
   /**
    * Who a Creek-managed application lets in as of its last sync; null for an
    * application the customer made (Creek cannot know its policy). A token is
-   * checked against it as well: Access checks its own list only on the
-   * customer's domain, and a token stays valid until it expires, so without
-   * this someone taken off the list could replay theirs on every hostname
-   * Access does not front (previews, the default host) for up to a day.
+   * checked against it as well, so taking someone off the list (or out of
+   * the team) shuts them out before Cloudflare has the new policy, and on a
+   * custom domain the customer left outside the application.
    */
   allowed: AllowList | null;
   /** The project's team, whose membership the team-member rule is checked against; null when unknown. */
