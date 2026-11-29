@@ -30,8 +30,6 @@ const TONES: Record<string, Tone> = {
   deploying: "info",
   failed: "danger",
   cancelled: "neutral",
-  // a creekd app being stopped
-  stopping: "warning",
   // hosted projects without a production deployment
   inactive: "neutral",
 };
