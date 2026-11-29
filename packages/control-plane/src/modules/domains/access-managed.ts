@@ -370,7 +370,6 @@ async function chooseAccount(
   return { accountId, accountName, scopes: status.grantedScopes };
 }
 
-/** The Zero Trust team domain, setting Zero Trust up first when the grant allows it. */
 /**
  * The account's login methods, read once per change: what setup checks and
  * what a choice of login methods is resolved against. "forbidden": the grant
@@ -379,6 +378,10 @@ async function chooseAccount(
  */
 type KnownLoginMethods = LoginMethod[] | "forbidden" | "unavailable";
 
+/**
+ * The Zero Trust team domain and the account's login methods, setting Zero
+ * Trust and a first login method (One-time PIN) up when the grant allows it.
+ */
 async function ensureZeroTrust(
   token: string,
   accountId: string,
