@@ -27,6 +27,8 @@ import {
   createOrganization,
   deleteApp,
   getTeamDomain,
+  freeAccessSeats,
+  listAccessUsers,
   revokeUser,
   updateApp,
   type AccessRule,
@@ -69,6 +71,10 @@ export const ORG_WRITE_SCOPE = "access-acct.write";
 
 /** The scope that lets Creek end the Access sessions of someone it took off a list. */
 export const REVOKE_SCOPE = "access-acct.revoke";
+
+/** The scopes that let Creek count Zero Trust seats and free them. */
+export const USERS_READ_SCOPE = "access-users.read";
+export const SEATS_WRITE_SCOPE = "access-seats.write";
 
 /**
  * How long a request may hold a project's Access lease. Longer than the worst
@@ -593,6 +599,11 @@ export interface SessionRevocation {
    * the sessions (24 h) have mostly run out.
    */
   skipped: "scope_missing" | "not_connected" | null;
+  /**
+   * Emails whose Zero Trust seat Creek gave back (a revoke does not free it).
+   * Empty without access-users.read and access-seats.write.
+   */
+  seatsFreed: string[];
 }
 
 /**
@@ -633,7 +644,7 @@ export async function settleRevocations(
   grant?: { token: string; scopes: string[] },
 ): Promise<SessionRevocation> {
   const pending = saved.pendingRevocations;
-  if (!pending.length) return { revoked: [], failed: [], skipped: null };
+  if (!pending.length) return { revoked: [], failed: [], skipped: null, seatsFreed: [] };
   let result: SessionRevocation;
   try {
     const { token, scopes } = grant ?? {
@@ -650,9 +661,9 @@ export async function settleRevocations(
     if (!gone) {
       // Transient (Cloudflare or the grant store unreachable): keep them owed.
       console.error(`[access] could not end sessions for ${projectId}:`, err);
-      return { revoked: [], failed: pending, skipped: null };
+      return { revoked: [], failed: pending, skipped: null, seatsFreed: [] };
     }
-    result = { revoked: [], failed: [], skipped: "not_connected" };
+    result = { revoked: [], failed: [], skipped: "not_connected", seatsFreed: [] };
   }
   const left = result.skipped ? [] : result.failed;
   await env.DB.prepare("UPDATE project SET accessManaged = ? WHERE id = ? AND accessManaged IS ?")
@@ -674,8 +685,12 @@ export async function endSessions(
   scopes: string[],
   emails: string[],
 ): Promise<SessionRevocation> {
-  if (!emails.length) return { revoked: [], failed: [], skipped: null };
-  if (!scopes.includes(REVOKE_SCOPE)) return { revoked: [], failed: [], skipped: "scope_missing" };
+  if (!emails.length) return { revoked: [], failed: [], skipped: null, seatsFreed: [] };
+  // Seats first: freeing one needs no revoke, and a revoke leaves it taken.
+  const seatsFreed = await freeSeatsOf(token, accountId, scopes, emails);
+  if (!scopes.includes(REVOKE_SCOPE)) {
+    return { revoked: [], failed: [], skipped: "scope_missing", seatsFreed };
+  }
   const revoked: string[] = [];
   const failed: string[] = [];
   for (const email of emails) {
@@ -687,5 +702,76 @@ export async function endSessions(
       failed.push(email);
     }
   }
-  return { revoked, failed, skipped: null };
+  return { revoked, failed, skipped: null, seatsFreed };
+}
+
+/**
+ * Give back the Access seats these people hold in the customer's account. A
+ * seat is account-wide: someone still allowed into another of the account's
+ * applications takes one again on their next login there. Best effort: a
+ * failure is logged and the seat stays taken. Returns whose seats were freed.
+ */
+async function freeSeatsOf(
+  token: string,
+  accountId: string,
+  scopes: string[],
+  emails: string[],
+): Promise<string[]> {
+  if (!scopes.includes(USERS_READ_SCOPE) || !scopes.includes(SEATS_WRITE_SCOPE)) return [];
+  try {
+    const wanted = new Set(emails.map((e) => e.toLowerCase()));
+    const holding = (await listAccessUsers(token, accountId)).filter(
+      (u) => u.accessSeat && wanted.has(u.email),
+    );
+    await freeAccessSeats(token, accountId, holding);
+    return holding.map((u) => u.email).sort();
+  } catch (err) {
+    console.error("[access] could not free the seats of removed people:", err);
+    return [];
+  }
+}
+
+/** What Cloudflare's Free Zero Trust plan includes (docs, 2026-11-29); the quota itself needs billing access. */
+export const FREE_PLAN_SEATS = 50;
+
+/**
+ * The team's seat usage in the account a managed setup lives in, for display:
+ * null when it cannot be read (no grant, no scope, Cloudflare unavailable).
+ */
+export async function teamSeats(
+  env: Env,
+  teamId: string,
+  accountId: string,
+): Promise<{ used: number; freePlanLimit: number } | null> {
+  try {
+    const [token, status] = await Promise.all([
+      teamToken(env, teamId),
+      grantClient(env, teamId).status(),
+    ]);
+    const used = await seatsInUse(token, accountId, status?.grantedScopes ?? []);
+    return used === null ? null : { used, freePlanLimit: FREE_PLAN_SEATS };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * How many Zero Trust seats the customer's account has taken, or null when
+ * the grant may not read its users or Cloudflare would not say. Seats are
+ * per account, not per project, and a person takes one seat whether they
+ * hold an Access seat, a Gateway seat (Cloudflare One client), or both.
+ */
+export async function seatsInUse(
+  token: string,
+  accountId: string,
+  scopes: string[],
+): Promise<number | null> {
+  if (!scopes.includes(USERS_READ_SCOPE)) return null;
+  try {
+    return (await listAccessUsers(token, accountId)).filter((u) => u.accessSeat || u.gatewaySeat)
+      .length;
+  } catch (err) {
+    console.error("[access] could not read Zero Trust seats:", err);
+    return null;
+  }
 }

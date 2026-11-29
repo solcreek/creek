@@ -172,9 +172,10 @@ async function syncHoldingLease(env: Env, projectId: string): Promise<SyncOutcom
       managed,
       row.accessManaged!,
     );
-    // Every one still owed (Cloudflare refused, or was unreachable): nothing
-    // changed, so nothing to audit; the next tick retries.
-    if (!sessions.revoked.length && !sessions.skipped) {
+    // Every one still owed (Cloudflare refused, or was unreachable) and no
+    // seat freed either: nothing changed, so nothing to audit; the next tick
+    // retries. A freed seat changed the customer's account: that is audited.
+    if (!sessions.revoked.length && !sessions.skipped && !sessions.seatsFreed.length) {
       return {
         status: "failed",
         code: "revoke_failed",

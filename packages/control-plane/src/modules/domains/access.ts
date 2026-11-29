@@ -11,6 +11,7 @@ import {
   acquireAccessLease,
   deleteCreated,
   settleRevocations,
+  teamSeats,
   memberEmails,
   projectHostnames,
   releaseAccessLease,
@@ -279,9 +280,10 @@ projectAccess.get(
     // Creek syncs these by itself (access-sync.ts); until it has, Cloudflare
     // still enforces the lists it was last given.
     const outOfSync = driftOf(managed, hostnames, members);
-    const mail = await checkMailDomains([
-      ...[...managed.emails, ...members].map(domainOf),
-      ...managed.emailDomains,
+    const [mail, seats] = await Promise.all([
+      checkMailDomains([...[...managed.emails, ...members].map(domainOf), ...managed.emailDomains]),
+      // Account-wide: every Access application of the customer's account.
+      teamSeats(c.env, c.get("teamId"), managed.accountId),
     ]);
     return c.json({
       ...status,
@@ -295,6 +297,7 @@ projectAccess.get(
       },
       noMailDomains: mail.noMail,
       noMxDomains: mail.noMx,
+      seats,
     });
   },
 );

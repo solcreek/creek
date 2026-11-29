@@ -231,18 +231,59 @@ describe("ProtectionPanel", () => {
   test("a grant that may not end sessions says who stays signed in, and how to fix it", async () => {
     mock(MANAGED);
     const panel = await openPanel();
-    const notice = await panel.findByText(/stays signed in until their session ends/);
+    const line = await panel.findByText(/stays signed in until their session ends/);
+    const notice = line.parentElement!;
     expect(within(notice).getByRole("link", { name: "Reconnect Cloudflare" })).toHaveAttribute(
       "href",
       "/settings",
     );
+    // The same grant lacks the seat scopes too: one notice says both.
+    expect(within(notice).getByText(/keeps their Zero Trust seat/)).toBeInTheDocument();
   });
 
-  test("a grant that may end sessions shows no such notice", async () => {
-    mock(MANAGED, { ...CONNECTED, grantedScopes: ["access.write", "access-acct.revoke"] });
+  test("a grant with every scope shows no such notice", async () => {
+    mock(MANAGED, {
+      ...CONNECTED,
+      grantedScopes: [
+        "access.write",
+        "access-acct.revoke",
+        "access-users.read",
+        "access-seats.write",
+      ],
+    });
     const panel = await openPanel();
     expect(await panel.findByText("guest@partner.io")).toBeInTheDocument();
     expect(panel.queryByText(/stays signed in until their session ends/)).toBeNull();
+    expect(panel.queryByText(/keeps their Zero Trust seat/)).toBeNull();
+    expect(panel.queryByRole("link", { name: "Reconnect Cloudflare" })).toBeNull();
+  });
+
+  test("a grant that may end sessions but not free seats says only the seat part", async () => {
+    mock(MANAGED, { ...CONNECTED, grantedScopes: ["access.write", "access-acct.revoke"] });
+    const panel = await openPanel();
+    expect(await panel.findByText(/keeps their Zero Trust seat/)).toBeInTheDocument();
+    expect(panel.queryByText(/stays signed in until their session ends/)).toBeNull();
+  });
+
+  test("shows the account's Zero Trust seats in use", async () => {
+    mock({ ...MANAGED, seats: { used: 12, freePlanLimit: 50 } } as AccessStatus);
+    const panel = await openPanel();
+    expect(await panel.findByText(/12 taken in this account/)).toBeInTheDocument();
+    expect(panel.queryByText(/Once every seat is taken/)).toBeNull();
+  });
+
+  test("warns as the seats near the Free plan's limit", async () => {
+    mock({ ...MANAGED, seats: { used: 47, freePlanLimit: 50 } } as AccessStatus);
+    const panel = await openPanel();
+    expect(await panel.findByText(/47 Zero Trust seats taken/)).toBeInTheDocument();
+    expect(panel.getByText(/Once every seat is taken, new people cannot sign in/)).toBeTruthy();
+  });
+
+  test("unreadable seats show nothing about seats", async () => {
+    mock({ ...MANAGED, seats: null } as AccessStatus);
+    const panel = await openPanel();
+    expect(await panel.findByText("guest@partner.io")).toBeInTheDocument();
+    expect(panel.queryByText("Zero Trust seats")).toBeNull();
   });
 
   test("members in sync: no drift lines", async () => {

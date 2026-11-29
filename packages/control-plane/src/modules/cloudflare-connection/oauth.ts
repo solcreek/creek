@@ -33,6 +33,9 @@ export const CLOUDFLARE_API_ORIGIN = "https://api.cloudflare.com";
  *                       login) on an account that has none, so protecting a
  *                       project needs no trip to the Cloudflare dashboard
  *                       (optional: it can change the whole organization)
+ *   access-users.read, access-seats.write — count Zero Trust seats and free
+ *                       the seat of someone Creek took off a list (a revoke
+ *                       does not); optional
  * Override with CLOUDFLARE_OAUTH_SCOPES (space-separated) to match the scopes
  * registered on the OAuth client.
  */
@@ -45,6 +48,8 @@ export const DEFAULT_SCOPES = [
   "access-acct.read",
   "access-acct.revoke",
   "access-acct.write",
+  "access-users.read",
+  "access-seats.write",
 ] as const;
 
 export interface OAuthClientConfig {
