@@ -162,6 +162,19 @@ describe("ProtectionPanel", () => {
     expect(panel.queryByRole("button", { name: "Update Cloudflare" })).toBeNull();
   });
 
+  test("points to Cloudflare for ending someone's sessions, and says it reaches every app", async () => {
+    mock(MANAGED);
+    const panel = await openPanel();
+
+    const link = await panel.findByRole("link", { name: "Cloudflare" });
+    expect(link).toHaveAttribute("href", `https://dash.cloudflare.com/${ACCOUNT}`);
+    expect(link).toHaveAttribute("target", "_blank");
+    const hint = link.closest("p")!;
+    expect(hint).toHaveTextContent("Team & Resources → Users");
+    expect(hint).toHaveTextContent("Action → Revoke");
+    expect(hint).toHaveTextContent("every Access application in this account");
+  });
+
   test("domains that cannot receive mail are named", async () => {
     mock({ ...MANAGED, noMailDomains: ["gone.dev"] } as AccessStatus);
     const panel = await openPanel();

@@ -482,7 +482,35 @@ function ManagedSummary({
         People sign in with a one-time PIN sent by email. Cloudflare sends it only to addresses on
         this list: anyone else is told a code was sent, but gets nothing.
       </p>
+      <RevokeHint accountId={m.accountId} />
     </div>
+  );
+}
+
+/**
+ * Taking someone off the list (or the team) is what keeps them out of this
+ * project: Creek checks every request against it. Ending their sessions at
+ * once is a different act, for a lost laptop or a stolen account, and only
+ * the customer can do it: Cloudflare can sign one person out of every Access
+ * application in the account, never out of just this one, so Creek does not
+ * do it for them (PR #184). Cloudflare documents no deep link to the page.
+ */
+function RevokeHint({ accountId }: { accountId: string }) {
+  return (
+    <p className="text-xs text-muted-foreground">
+      Taking someone off this list keeps them out of this project from their next request. To also
+      end their sign-in everywhere at once, for example after a lost laptop, revoke them in{" "}
+      <a
+        href={`https://dash.cloudflare.com/${encodeURIComponent(accountId)}`}
+        target="_blank"
+        rel="noreferrer"
+        className="underline"
+      >
+        Cloudflare
+      </a>
+      : Zero Trust → Team &amp; Resources → Users, select them, then Action → Revoke. That signs them
+      out of every Access application in this account, not only this project's.
+    </p>
   );
 }
 
