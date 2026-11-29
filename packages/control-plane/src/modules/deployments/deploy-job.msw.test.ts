@@ -526,7 +526,7 @@ describe("runDeployJob (integration via MSW)", () => {
         await runDeployJob(testEnv.env, input);
 
         expect(deploymentRow().status).toBe("active");
-        expect(scheduledEntry()).toBe(1);
+        expect(scheduledEntry()).toBe(2);
         expect(uploads.length).toBeGreaterThan(0);
         expect(uploads.every((u) => u.meta.main_module === "__creek_entry.mjs")).toBe(true);
         expect(consumerRequests).toEqual([

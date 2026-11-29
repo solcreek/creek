@@ -6,6 +6,7 @@ import {
   isBindingType,
 } from "../resources/service.js";
 import { ensureQueueConsumer } from "../resources/cloudflare.js";
+import { QUEUE_ENTRY } from "./queue-consumer.js";
 import { resolveDeployTarget } from "./target.js";
 import { wrapsCreekEntry } from "./deploy.js";
 import { unsupportedCrons } from "@solcreek/deploy-core/cron";
@@ -386,7 +387,9 @@ export async function runDeployJob(env: Env, input: DeployJobInput): Promise<voi
     // the production deployment's script, and the Creek entry turns that call
     // into scheduled() or queue(). The flag (deployment.scheduledEntry)
     // records that the entry was really uploaded, so only a target that
-    // installs it may set it. Decided before the deploy, which empties
+    // installs it may set it: 1 for the entry, 2 for the entry deployed with
+    // the project's queue (the only value queue delivery and consumer
+    // registration accept; #174's cron-only entry is also 1). Decided before the deploy, which empties
     // serverFiles.
     const target = resolveDeployTarget(env);
     const targetWraps = target.installsCreekEntry?.(env) ?? false;
@@ -491,8 +494,8 @@ export async function runDeployJob(env: Env, input: DeployJobInput): Promise<voi
     const batchOps = [
       creekEntry
         ? env.DB.prepare(
-            "UPDATE deployment SET status = 'active', scheduledEntry = 1, updatedAt = ? WHERE id = ?",
-          ).bind(Date.now(), deploymentId)
+            "UPDATE deployment SET status = 'active', scheduledEntry = ?, updatedAt = ? WHERE id = ?",
+          ).bind(queueResource ? QUEUE_ENTRY : 1, Date.now(), deploymentId)
         : env.DB.prepare(
             "UPDATE deployment SET status = 'active', updatedAt = ? WHERE id = ?",
           ).bind(Date.now(), deploymentId),

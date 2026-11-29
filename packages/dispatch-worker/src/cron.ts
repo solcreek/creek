@@ -55,7 +55,7 @@ const CRON_PROJECTS = `SELECT p.slug AS project, o.slug AS team, o.plan AS plan,
     FROM project p
     JOIN organization o ON o.id = p.organizationId
     JOIN deployment d ON d.id = p.productionDeploymentId
-   WHERE d.scheduledEntry = 1 AND p.triggers IS NOT NULL`;
+   WHERE d.scheduledEntry >= 1 AND p.triggers IS NOT NULL`;
 
 function cronsOf(triggers: string | null): string[] {
   if (!triggers) return [];

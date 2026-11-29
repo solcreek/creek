@@ -100,7 +100,9 @@ export async function deliverQueueBatch(
   }
   const owner = owners[0];
   if (!owner.deploymentId) return undelivered(`${owner.project} has no production deployment`);
-  if (owner.entry !== 1) {
+  // 2: the entry, deployed with the queue (control-plane QUEUE_ENTRY). 1 is
+  // the entry without one, or #174's cron-only entry.
+  if (owner.entry !== 2) {
     return undelivered(`${owner.project}'s production deployment predates Creek's queue delivery`);
   }
 

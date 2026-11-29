@@ -1311,7 +1311,7 @@ async function hasScheduledEntry(db: D1Database, deploymentId: string | null): P
       .prepare("SELECT scheduledEntry FROM deployment WHERE id = ?")
       .bind(deploymentId)
       .first<{ scheduledEntry: number }>();
-    return row?.scheduledEntry === 1;
+    return (row?.scheduledEntry ?? 0) >= 1;
   } catch {
     return false;
   }

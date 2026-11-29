@@ -2,8 +2,17 @@ import type { Env } from "../../types.js";
 import { ensureQueueConsumer } from "../resources/cloudflare.js";
 
 /**
+ * deployment.scheduledEntry for a deployment that carries Creek's entry and
+ * was deployed with the project's queue: the only kind that can consume it.
+ * 1 marks the entry without a queue, including #174's cron-only entry, which
+ * passes a queue call to the project's fetch.
+ */
+export const QUEUE_ENTRY = 2;
+
+/**
  * Make the dispatch worker the consumer of the project's queue now that
- * `deploymentId` is production, when that deployment carries Creek's entry.
+ * `deploymentId` is production, when that deployment was deployed with the
+ * queue and Creek's entry ({@link QUEUE_ENTRY}).
  *
  * A production deploy registers the consumer itself (deploy-job.ts). Promote
  * and rollback move the production pointer without deploying, so a project
@@ -13,7 +22,7 @@ import { ensureQueueConsumer } from "../resources/cloudflare.js";
  * that would otherwise wait.
  *
  * Returns "registered", "present" (already the consumer), or "skipped" (no
- * queue bound, or the deployment lacks the entry).
+ * queue bound, or the deployment cannot consume it).
  */
 export async function ensureConsumerForProduction(
   env: Env,
@@ -25,9 +34,9 @@ export async function ensureConsumerForProduction(
        FROM deployment d
        JOIN project_resource_binding b ON b.projectId = d.projectId AND b.bindingName = 'QUEUE'
        JOIN resource r ON r.id = b.resourceId AND r.kind = 'queue'
-      WHERE d.id = ? AND d.projectId = ? AND d.scheduledEntry = 1`,
+      WHERE d.id = ? AND d.projectId = ? AND d.scheduledEntry = ?`,
   )
-    .bind(deploymentId, projectId)
+    .bind(deploymentId, projectId, QUEUE_ENTRY)
     .first<{ queueId: string | null }>();
   if (!row?.queueId) return "skipped";
   return (await ensureQueueConsumer(env, row.queueId)) ? "registered" : "present";

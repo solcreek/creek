@@ -99,7 +99,7 @@ function schema(withEntry = true) {
 }
 
 /** Project `slug` with production `pointer`, owning the queue under QUEUE. */
-function owner(slug: string, pointer: string | null, entry: 0 | 1 = 1) {
+function owner(slug: string, pointer: string | null, entry: 0 | 1 | 2 = 2) {
   sqlite.prepare("INSERT INTO project VALUES (?, ?, 'org-1', ?)").run(`p-${slug}`, slug, pointer);
   if (pointer) {
     sqlite.prepare("INSERT INTO deployment VALUES (?, ?, ?)").run(pointer, `p-${slug}`, entry);
@@ -169,7 +169,7 @@ describe("deliverQueueBatch", () => {
 
   test("follows the production pointer: after a rollback the older deployment consumes", async () => {
     owner("app", DEP_NEW);
-    sqlite.prepare("INSERT INTO deployment VALUES (?, 'p-app', 1)").run(DEP_OLD);
+    sqlite.prepare("INSERT INTO deployment VALUES (?, 'p-app', 2)").run(DEP_OLD);
 
     await deliverQueueBatch(env(), batch(QUEUE, {}));
     sqlite.prepare("UPDATE project SET productionDeploymentId = ? WHERE slug = 'app'").run(DEP_OLD);
@@ -194,6 +194,11 @@ describe("deliverQueueBatch", () => {
     ["a queue no project owns", QUEUE, () => {}],
     ["a project with no production deployment", QUEUE, () => owner("app", null)],
     ["a production deployment without the entry", QUEUE, () => owner("app", DEP_NEW, 0)],
+    [
+      "a production deployment whose entry was deployed without the queue (or is cron-only)",
+      QUEUE,
+      () => owner("app", DEP_NEW, 1),
+    ],
     [
       "a queue two projects bind",
       QUEUE,

@@ -357,8 +357,8 @@ describe("moving production registers the queue consumer", () => {
        VALUES ('${PROJECT_ID}', 'QUEUE', '9e32b731-0000-4000-8000-000000000000', ${now})`,
     );
   }
-  function withEntry(id: string) {
-    testEnv.db.db.exec(`UPDATE deployment SET scheduledEntry = 1 WHERE id = '${id}'`);
+  function withEntry(id: string, value = 2) {
+    testEnv.db.db.exec(`UPDATE deployment SET scheduledEntry = ${value} WHERE id = '${id}'`);
   }
 
   test("promote registers it when the deployment carries the entry", async () => {
@@ -387,6 +387,20 @@ describe("moving production registers the queue consumer", () => {
     expect(res.status).toBe(200);
     expect(ensureQueueConsumer).toHaveBeenCalledTimes(1);
     expect(ensureQueueConsumer.mock.calls[0][1]).toBe("cf-queue-1");
+  });
+
+  test("a cron-only deployment (entry without the queue) registers nothing", async () => {
+    setupProject();
+    setupDeployment(CURRENT_DEPLOY, "active", 1);
+    setupDeployment(PREVIOUS_DEPLOY, "active", 2);
+    bindQueue();
+    withEntry(PREVIOUS_DEPLOY, 1);
+
+    const res = await req("POST", `/projects/${PROJECT_ID}/rollback`, {
+      deploymentId: PREVIOUS_DEPLOY,
+    });
+    expect(res.status).toBe(200);
+    expect(ensureQueueConsumer).not.toHaveBeenCalled();
   });
 
   test("a deployment without the entry registers nothing", async () => {

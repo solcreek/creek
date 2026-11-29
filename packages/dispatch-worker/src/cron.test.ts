@@ -74,7 +74,7 @@ function project(slug: string, pointer: string | null, cron: string[] | null) {
     .run(`p-${slug}`, slug, pointer, cron ? JSON.stringify({ cron, queue: false }) : null);
 }
 
-function deployment(id: string, slug: string, scheduledEntry: 0 | 1) {
+function deployment(id: string, slug: string, scheduledEntry: 0 | 1 | 2) {
   sqlite.prepare("INSERT INTO deployment VALUES (?, ?, ?)").run(id, `p-${slug}`, scheduledEntry);
 }
 
@@ -108,8 +108,9 @@ describe("runCronTick", () => {
   });
 
   test("follows the production pointer: after a rollback cron runs the older deployment", async () => {
+    // 2: the entry deployed with a queue also runs cron.
     deployment(DEP_OLD, "app", 1);
-    deployment(DEP_NEW, "app", 1);
+    deployment(DEP_NEW, "app", 2);
     project("app", DEP_NEW, ["* * * * *"]);
 
     await runCronTick(env(), MONDAY_9);

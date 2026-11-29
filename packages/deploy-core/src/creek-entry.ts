@@ -18,7 +18,8 @@
  * so a request cannot pose as either event.
  *
  * Production's `deployment.scheduledEntry` column (migration 0018) records
- * that a deployment carries this entry; its name predates queue support.
+ * that a deployment carries this entry: 1, or 2 when it was deployed with the
+ * project's queue. Its name predates queue support.
  */
 
 /** The `ctx.props` key dispatch-worker sets on a cron or queue call. */
@@ -77,8 +78,8 @@ export interface QueueMessageResult {
 
 /**
  * Header on the entry's queue answer. The cron-only entry of earlier
- * deployments (also `scheduledEntry = 1`) passes a queue call to the project's
- * own fetch, whose 200 must not be taken for an answer.
+ * deployments passes a queue call to the project's own fetch, whose 200 must
+ * not be taken for an answer.
  */
 export const QUEUE_ANSWER_HEADER = "creek-queue-answer";
 
