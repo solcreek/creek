@@ -159,10 +159,6 @@ export async function listIdentityProviders(
   });
 }
 
-export async function countIdentityProviders(token: string, accountId: string): Promise<number> {
-  return (await listIdentityProviders(token, accountId)).length;
-}
-
 /** One-time PIN: a code by email. Works for any address, with nothing to configure. */
 export async function createOneTimePin(token: string, accountId: string): Promise<void> {
   await call(

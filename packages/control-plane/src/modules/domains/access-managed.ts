@@ -21,7 +21,6 @@ import {
 import { getCloudflareAccessToken, grantClient } from "../cloudflare-connection/grant-object.js";
 import {
   CloudflareApiError,
-  countIdentityProviders,
   listIdentityProviders,
   type LoginMethod,
   createApp,
@@ -372,12 +371,21 @@ async function chooseAccount(
 }
 
 /** The Zero Trust team domain, setting Zero Trust up first when the grant allows it. */
+/**
+ * The account's login methods, read once per change: what setup checks and
+ * what a choice of login methods is resolved against. "forbidden": the grant
+ * may not read them; "unavailable": Cloudflare failed, and the setup already
+ * exists (a first setup fails instead), so a sync keeps going with what is saved.
+ */
+type KnownLoginMethods = LoginMethod[] | "forbidden" | "unavailable";
+
 async function ensureZeroTrust(
   token: string,
   accountId: string,
   orgName: string,
   scopes: string[],
-): Promise<string> {
+  existing: boolean,
+): Promise<{ teamDomain: string; known: KnownLoginMethods }> {
   const canWrite = scopes.includes(ORG_WRITE_SCOPE);
   const setupUrl = `https://dash.cloudflare.com/${accountId}/one/onboarding`;
 
@@ -394,17 +402,26 @@ async function ensureZeroTrust(
     teamDomain = await createOrganization(token, accountId, orgName);
   }
 
-  let idps: number | null = null;
+  let known: KnownLoginMethods;
   try {
-    idps = await countIdentityProviders(token, accountId);
+    known = await listIdentityProviders(token, accountId);
   } catch (err) {
     // Without read access to login methods, assume the account has one:
-    // a login page with none fails visibly, not open.
-    if (!(err instanceof CloudflareApiError && (err.status === 401 || err.status === 403))) {
+    // a login page with none fails visibly, not open. An existing setup had
+    // one when it was made, so an outage need not stop it from syncing.
+    if (err instanceof CloudflareApiError && (err.status === 401 || err.status === 403)) {
+      known = "forbidden";
+    } else if (existing) {
+      console.warn(
+        `[access] could not list login methods of ${accountId}; keeping the saved choice:`,
+        err,
+      );
+      known = "unavailable";
+    } else {
       throw err;
     }
   }
-  if (idps === 0) {
+  if (Array.isArray(known) && !known.length) {
     if (!canWrite) {
       throw new ProvisionError(
         409,
@@ -417,7 +434,7 @@ async function ensureZeroTrust(
     }
     await createOneTimePin(token, accountId);
   }
-  return teamDomain;
+  return { teamDomain, known };
 }
 
 /** The team's members' emails, lowercased, de-duplicated and sorted. */
@@ -507,8 +524,14 @@ export async function provisionManagedAccess(
 
   const created: string[] = [];
   try {
-    const teamDomain = await ensureZeroTrust(token, accountId, accountName ?? ctx.teamSlug, scopes);
-    const loginMethods = await resolveLoginMethods(token, accountId, ctx);
+    const { teamDomain, known } = await ensureZeroTrust(
+      token,
+      accountId,
+      accountName ?? ctx.teamSlug,
+      scopes,
+      ctx.previous !== null,
+    );
+    const loginMethods = resolveLoginMethods(known, ctx);
 
     const label = `Creek · ${ctx.teamSlug}/${ctx.project.slug}`;
 
@@ -584,26 +607,23 @@ export async function provisionManagedAccess(
  * dropping every one offers all of the account's, which changes how people
  * sign in, never who may.
  */
-async function resolveLoginMethods(
-  token: string,
-  accountId: string,
-  ctx: ProvisionContext,
-): Promise<string[]> {
+function resolveLoginMethods(known: KnownLoginMethods, ctx: ProvisionContext): string[] {
   const wanted = ctx.input.loginMethods ?? ctx.previous?.loginMethods ?? [];
   if (!wanted.length) return [];
-  let known: LoginMethod[];
-  try {
-    known = await listIdentityProviders(token, accountId);
-  } catch (err) {
+  if (!Array.isArray(known)) {
     if (ctx.input.loginMethods === null) return wanted;
-    if (err instanceof CloudflareApiError && (err.status === 401 || err.status === 403)) {
+    if (known === "forbidden") {
       throw new ProvisionError(
         409,
         "login_methods_unreadable",
         "Creek may not read this account's login methods: reconnect Cloudflare and allow every permission Creek asks for, or offer all of them",
       );
     }
-    throw err;
+    throw new ProvisionError(
+      502,
+      "cloudflare_unavailable",
+      "Cloudflare did not list this account's login methods: try again in a moment",
+    );
   }
   const ids = new Set(known.map((m) => m.id));
   const missing = wanted.filter((id) => !ids.has(id));

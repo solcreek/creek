@@ -1476,14 +1476,37 @@ describe("choosing the login methods people see", () => {
     expect(readManaged(stored().accessManaged)!.loginMethods).toEqual([OTP.id]);
   });
 
-  test("a sync keeps the saved choice when the login methods cannot be read", async () => {
+  test("a sync keeps the saved choice when Cloudflare fails to list the login methods", async () => {
     await connect();
     await put({ emails: ["a@example.com"], loginMethods: [GOOGLE.id] });
     addDomain("www.acme.com");
-    cf.fail = { method: "GET", path: /\/identity_providers$/, status: 503, skip: 1 };
+    cf.calls = [];
+    cf.fail = { method: "GET", path: /\/identity_providers$/, status: 503 };
+    vi.spyOn(console, "warn").mockImplementation(() => {});
 
     expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({ status: "synced" });
     expect(mainApp().allowed_idps).toEqual([GOOGLE.id]);
+    expect(mainApp().destinations).toContainEqual({ type: "public", uri: "www.acme.com" });
+    // Listed once per change, for setup and for the choice alike.
+    expect(cf.calls.filter((c) => c.endsWith("/identity_providers"))).toHaveLength(1);
+  });
+
+  test("a person naming login methods during such a failure is told to retry", async () => {
+    await connect();
+    await put({ emails: ["a@example.com"] });
+    cf.fail = { method: "GET", path: /\/identity_providers$/, status: 503 };
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const res = await put({ emails: ["a@example.com"], loginMethods: [GOOGLE.id] });
+    expect(res.status).toBe(502);
+    expect(((await res.json()) as any).error).toBe("cloudflare_unavailable");
+  });
+
+  test("a first setup still fails when Cloudflare cannot list the login methods", async () => {
+    await connect();
+    cf.fail = { method: "GET", path: /\/identity_providers$/, status: 503 };
+    const res = await put({ emails: ["a@example.com"] });
+    expect(res.status).toBe(502);
+    expect(cf.apps.size).toBe(0);
   });
 
   test("GET lists the account's login methods to choose from", async () => {
