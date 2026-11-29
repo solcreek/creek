@@ -240,6 +240,20 @@ function ResourcesNav({ pathname }: { pathname: string }) {
   );
 }
 
+const RESOURCE_LISTS = new Set(["database", "storage", "cache", "ai"]);
+
+/**
+ * Where to go after a team switch when the current page names one of the old
+ * team's own things, which the new team does not have: a project, or a
+ * resource (/resources/<id>, not the shared per-kind lists). Null: stay.
+ */
+export function pageOfOneTeam(pathname: string): "/projects" | "/resources/database" | null {
+  if (pathname.startsWith("/projects/")) return "/projects";
+  const resource = /^\/resources\/([^/]+)\/?$/.exec(pathname);
+  if (resource && !RESOURCE_LISTS.has(resource[1]!)) return "/resources/database";
+  return null;
+}
+
 function TeamSwitcher() {
   const { data: activeOrg } = useActiveOrganization();
   const { data: orgs } = authClient.useListOrganizations();
@@ -251,8 +265,8 @@ function TeamSwitcher() {
 
   // Everything cached belongs to the team being left: most queries are keyed
   // by path alone, so they would keep showing its projects and resources. A
-  // project page names one of its projects, which the new team does not have:
-  // go to the project list instead of showing it. Then drop what nothing shows
+  // project or resource page names one of the old team's own things, which the
+  // new team does not have: leave it for a list (pageOfOneTeam). Then drop what nothing shows
   // and reset what is on screen, which refetches it for the new team (clear()
   // alone would leave mounted components holding the old team's answers).
   const switchTeam = async (organizationId: string) => {
@@ -264,7 +278,8 @@ function TeamSwitcher() {
       console.error("[team] could not switch teams:", result.error);
       return;
     }
-    if (location.pathname.startsWith("/projects/")) await navigate({ to: "/projects" });
+    const leaveTo = pageOfOneTeam(location.pathname);
+    if (leaveTo) await navigate({ to: leaveTo });
     queryClient.removeQueries({ type: "inactive" });
     await queryClient.resetQueries();
   };

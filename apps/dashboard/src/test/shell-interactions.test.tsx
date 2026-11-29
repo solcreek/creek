@@ -14,6 +14,7 @@ import {
 } from "@tanstack/react-router";
 import { ApiProvider } from "@/lib/api-context";
 import { RouteErrorFallback } from "@/components/route-error";
+import { pageOfOneTeam } from "@/components/app-sidebar";
 import { renderDashboardApp } from "./render.js";
 import { server } from "./mocks/server.js";
 import { resetAuthStores } from "./auth-stores.js";
@@ -89,6 +90,49 @@ describe("dashboard shell interactions", () => {
     expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "proj-1" })).toBeNull();
     await waitFor(() => expect(projectListTeams.length).toBeGreaterThan(before));
+  });
+
+  test("which pages name one team's own thing, and where a switch leaves them for", () => {
+    expect(pageOfOneTeam("/projects/proj-1/settings")).toBe("/projects");
+    expect(pageOfOneTeam("/projects")).toBeNull();
+    expect(pageOfOneTeam("/resources/res-123")).toBe("/resources/database");
+    expect(pageOfOneTeam("/resources/res-123/")).toBe("/resources/database");
+    for (const list of ["database", "storage", "cache", "ai"]) {
+      expect(pageOfOneTeam(`/resources/${list}`)).toBeNull();
+    }
+    expect(pageOfOneTeam("/settings")).toBeNull();
+  });
+
+  test("switching teams on a resource page goes to the resource lists", async () => {
+    server.use(
+      http.post(`${API_URL}/api/auth/organization/set-active`, () =>
+        HttpResponse.json({ id: "org-2", name: "Second Team", slug: "second-team" }),
+      ),
+      http.get(`${API_URL}/resources/res-1`, () =>
+        HttpResponse.json({
+          id: "res-1",
+          teamId: "org-1",
+          kind: "database",
+          name: "old-team-db",
+          cfResourceId: null,
+          cfResourceType: null,
+          status: "active",
+          createdAt: 1700000000000,
+          updatedAt: 1700000000000,
+          bindings: [],
+        }),
+      ),
+      http.get(`${API_URL}/resources/res-1/metrics`, () => HttpResponse.json({})),
+    );
+    const user = userEvent.setup();
+    renderDashboardApp("/resources/res-1");
+    expect(await screen.findByRole("heading", { name: "old-team-db" })).toBeInTheDocument();
+
+    await user.click(await screen.findByRole("button", { name: /Test Team/i }));
+    await user.click(within(await screen.findByRole("menu")).getByText("Second Team"));
+
+    expect(await screen.findByRole("heading", { name: "Database", level: 1 })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "old-team-db" })).toBeNull();
   });
 
   test("a switch the server refuses leaves the page where it was", async () => {
