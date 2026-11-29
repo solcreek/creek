@@ -1115,9 +1115,16 @@ const ANALYTICS_DEPLOYMENTS = 20;
  * spread over every deployment that was production in the period. That set
  * isn't recorded; it is approximated by the current one plus the most recent
  * production-branch deployments. The mutable `{project}-{team}` script is
- * kept: cron and queue events run there, and so did production traffic
- * before routing followed the pointer. Those scripts also answer their
- * preview URLs, so preview requests count here too.
+ * kept for periods that reach back before routing followed the pointer (#172),
+ * when it served production; it gets no traffic since. Those scripts also
+ * answer their preview URLs, so preview requests count here too.
+ *
+ * Cron runs and queue deliveries reach the production script as dispatch
+ * fetches (#174, #179), so each counts as one request here as well.
+ *
+ * `scriptName_in` on workersInvocationsAdaptive: verified 2026-11-29 against
+ * production (lorehouse-website, 24h: the list's total equals the sum of the
+ * scripts queried one by one).
  */
 async function productionScriptNames(
   db: D1Database,
@@ -1241,10 +1248,10 @@ deployments.get("/:projectId/analytics", requireScopes("logs:read"), async (c) =
   try {
     let data = await run(`scriptName_in: ${JSON.stringify(scriptNames)}`);
     // Cloudflare documents `_in` for scalar fields but says operator support
-    // varies by dataset. If it refuses the list, fall back to one script: the
-    // current production deployment's, which serves production HTTP traffic
-    // now (the mutable script only runs cron and queue events). A project
-    // with no production deployment falls back to the mutable script.
+    // varies by dataset (it works here; see productionScriptNames). If it
+    // refuses the list, fall back to one script: the current production
+    // deployment's, which serves production now. A project with no production
+    // deployment falls back to the mutable script.
     if (Array.isArray(data?.errors) && data.errors.length > 0) {
       const fallback = project.productionDeploymentId
         ? `${project.slug}-${shortDeployId(project.productionDeploymentId)}-${teamSlug}`
