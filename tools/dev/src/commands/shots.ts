@@ -55,7 +55,7 @@ type Page = {
     isVisible(): Promise<boolean>;
     click(): Promise<void>;
     first(): { getAttribute(name: string): Promise<string | null> };
-    waitFor(opts: { state: string }): Promise<void>;
+    waitFor(opts: { state: string; timeout?: number }): Promise<void>;
   };
   on(event: "console", fn: (m: { type(): string; text(): string }) => void): void;
   on(event: "pageerror", fn: (e: Error) => void): void;
@@ -191,6 +191,11 @@ async function tour(
   await page.fill('input[type="password"]', stack.account?.password ?? "");
   await page.click('button[type="submit"]');
   await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 15_000 });
+  // Leaving /login is not yet being signed in: the app is still redirecting
+  // (/ to /projects) and settling its session, and a goto now can collide
+  // with that redirect or land back on /login. The header's breadcrumb renders
+  // only on a signed-in page: wait for it.
+  await page.locator('nav[aria-label="breadcrumb"]').waitFor({ state: "visible", timeout: 15_000 });
 
   await visit("/projects", "02-projects");
   if (viewport === "mobile") {
