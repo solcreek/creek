@@ -439,6 +439,7 @@ function ManagedSummary({
                   <MemberDrift
                     today={m.memberEmails}
                     applied={m.outOfSync.members ? m.appliedMemberEmails : null}
+                    listed={(e) => listedByRule(e, m.emails, m.emailDomains)}
                   />
                 </li>
               )}
@@ -516,16 +517,35 @@ function RevokeHint({ accountId }: { accountId: string }) {
   );
 }
 
+/** Whether an email or email-domain rule lets this address in, as the dispatch worker matches it. */
+function listedByRule(email: string, emails: string[], domains: string[]): boolean {
+  const e = email.trim().toLowerCase();
+  const domain = e.slice(e.lastIndexOf("@") + 1);
+  return (
+    emails.some((x) => x.trim().toLowerCase() === e) ||
+    domains.some((d) => d.trim().toLowerCase() === domain)
+  );
+}
+
 /**
  * Until Cloudflare is updated, it signs in the members of the last sync: name
- * who is listed but cannot sign in yet, and who left and can still sign in to
- * Cloudflare, though the dispatch worker turns them away (it checks the team
- * as it is now, PR #184).
+ * who is a member but cannot sign in yet, and who left and can still sign in
+ * to Cloudflare, though the dispatch worker turns them away (it checks the
+ * team as it is now, cached 15 s, PR #184). Someone an email or domain rule
+ * names is let in either way, so neither line names them.
  */
-function MemberDrift({ today, applied }: { today: string[]; applied: string[] | null }) {
+function MemberDrift({
+  today,
+  applied,
+  listed,
+}: {
+  today: string[];
+  applied: string[] | null;
+  listed: (email: string) => boolean;
+}) {
   if (!applied) return null;
-  const notYet = today.filter((e) => !applied.includes(e));
-  const stillIn = applied.filter((e) => !today.includes(e));
+  const notYet = today.filter((e) => !applied.includes(e) && !listed(e));
+  const stillIn = applied.filter((e) => !today.includes(e) && !listed(e));
   return (
     <>
       {notYet.length > 0 && (
@@ -536,8 +556,9 @@ function MemberDrift({ today, applied }: { today: string[]; applied: string[] | 
       )}
       {stillIn.length > 0 && (
         <span className="block text-xs text-warning-foreground">
-          No longer on the team: Creek already turns them away, though Cloudflare still lets them
-          sign in until it is updated: <span className="font-mono">{stillIn.join(", ")}</span>
+          No longer on the team: Creek turns them away within 15 seconds, though Cloudflare still
+          lets them sign in until it is updated:{" "}
+          <span className="font-mono">{stillIn.join(", ")}</span>
         </span>
       )}
     </>

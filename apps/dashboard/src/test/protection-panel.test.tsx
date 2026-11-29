@@ -224,24 +224,42 @@ describe("ProtectionPanel", () => {
     });
   });
 
-  test("members out of sync: names who can't sign in yet, and who left but is already turned away", async () => {
+  test("members out of sync: names who can't sign in yet, and who left but is turned away", async () => {
     mock({
       ...MANAGED,
       managed: {
         ...(MANAGED as any).managed,
-        memberEmails: ["new@acme.com", "owner@acme.com"],
-        appliedMemberEmails: ["left@acme.com", "owner@acme.com"],
+        memberEmails: ["new@other.io", "owner@acme.com"],
+        appliedMemberEmails: ["left@other.io", "owner@acme.com"],
         outOfSync: { hostnames: false, members: true },
       },
     } as AccessStatus);
     const panel = await openPanel();
 
     const notYet = await panel.findByText(/Can't sign in until Cloudflare is updated/);
-    expect(notYet).toHaveTextContent("new@acme.com");
+    expect(notYet).toHaveTextContent("new@other.io");
     expect(notYet).not.toHaveTextContent("owner@acme.com");
-    const stillIn = panel.getByText(/No longer on the team: Creek already turns them away/);
-    expect(stillIn).toHaveTextContent("left@acme.com");
+    const stillIn = panel.getByText(/No longer on the team: Creek turns them away within 15/);
+    expect(stillIn).toHaveTextContent("left@other.io");
     expect(stillIn).not.toHaveTextContent("owner@acme.com");
+  });
+
+  test("members out of sync: someone an email or domain rule names is in neither line", async () => {
+    // MANAGED lists guest@partner.io and everyone @acme.com: they get in either way.
+    mock({
+      ...MANAGED,
+      managed: {
+        ...(MANAGED as any).managed,
+        memberEmails: ["new@acme.com", "owner@acme.com"],
+        appliedMemberEmails: ["Guest@Partner.io", "owner@acme.com"],
+        outOfSync: { hostnames: false, members: true },
+      },
+    } as AccessStatus);
+    const panel = await openPanel();
+
+    expect(await panel.findByText("Everyone on this team")).toBeInTheDocument();
+    expect(panel.queryByText(/Can't sign in until Cloudflare is updated/)).toBeNull();
+    expect(panel.queryByText(/No longer on the team/)).toBeNull();
   });
 
   test("a grant that may not free seats says so, and how to fix it", async () => {
