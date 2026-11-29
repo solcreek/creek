@@ -758,7 +758,8 @@ export async function teamSeats(
 /**
  * How many Zero Trust seats the customer's account has taken, or null when
  * the grant may not read its users or Cloudflare would not say. Seats are
- * per account, not per project.
+ * per account, not per project, and a person takes one seat whether they
+ * hold an Access seat, a Gateway seat (Cloudflare One client), or both.
  */
 export async function seatsInUse(
   token: string,
@@ -767,7 +768,8 @@ export async function seatsInUse(
 ): Promise<number | null> {
   if (!scopes.includes(USERS_READ_SCOPE)) return null;
   try {
-    return (await listAccessUsers(token, accountId)).filter((u) => u.accessSeat).length;
+    return (await listAccessUsers(token, accountId)).filter((u) => u.accessSeat || u.gatewaySeat)
+      .length;
   } catch (err) {
     console.error("[access] could not read Zero Trust seats:", err);
     return null;

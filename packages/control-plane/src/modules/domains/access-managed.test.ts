@@ -864,18 +864,19 @@ describe("GET /projects/:id/access on a managed project", () => {
   });
 
   test("reports the account's Zero Trust seats in use, when the grant may read them", async () => {
-    const seat = (uid: string, access: boolean) => ({
+    const seat = (uid: string, access: boolean, gateway = false) => ({
       seat_uid: uid,
       access_seat: access,
-      gateway_seat: false,
+      gateway_seat: gateway,
     });
     cf.users.set("a@x.io", seat("s-a", true));
-    cf.users.set("b@x.io", seat("s-b", true));
+    cf.users.set("b@x.io", seat("s-b", true, true)); // both: still one seat
+    cf.users.set("wrap@x.io", seat("s-w", false, true)); // client only: a seat too
     cf.users.set("gone@x.io", seat("s-c", false)); // seat given back: not counted
     await connect([...ALL_SCOPES, "access-users.read"]);
     await put({ emails: ["a@x.io"] });
 
-    expect((await get()).seats).toEqual({ used: 2, freePlanLimit: 50 });
+    expect((await get()).seats).toEqual({ used: 3, freePlanLimit: 50 });
   });
 
   test("a user list too long to read whole reports seats as unknown, not a partial count", async () => {
