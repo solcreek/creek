@@ -492,27 +492,6 @@ export const cloudflareOauthState = sqliteTable("cloudflare_oauth_state", {
   expiresAt: integer("expiresAt").notNull(),
 });
 
-// Superseded: a team's grant (tokens and status) now lives in its
-// CloudflareGrant Durable Object (modules/cloudflare-connection/grant-object.ts).
-// Unread; dropped by a later migration.
-export const cloudflareConnection = sqliteTable("cloudflare_connection", {
-  teamId: text("teamId")
-    .primaryKey()
-    .references(() => organization.id, { onDelete: "cascade" }),
-  connectedByUserId: text("connectedByUserId").references(() => user.id, {
-    onDelete: "set null",
-  }),
-  encryptedAccessToken: text("encryptedAccessToken").notNull(),
-  encryptedRefreshToken: text("encryptedRefreshToken"),
-  accessTokenExpiresAt: integer("accessTokenExpiresAt"),
-  // Space-separated scope ids the user actually granted.
-  grantedScopes: text("grantedScopes").notNull(),
-  // JSON [{ id, name }] — the Cloudflare accounts the grant covers.
-  accounts: text("accounts").notNull().default("[]"),
-  // Fresh random value on every write; fences refresh updates (see 0015).
-  generation: text("generation").notNull(),
-  refreshLeaseUntil: integer("refreshLeaseUntil"),
-  refreshLeaseOwner: text("refreshLeaseOwner"),
-  createdAt: integer("createdAt").notNull(),
-  updatedAt: integer("updatedAt").notNull(),
-});
+// The grant itself (tokens and status) lives in the team's CloudflareGrant
+// Durable Object (modules/cloudflare-connection/grant-object.ts); the
+// cloudflare_connection table that held it before is dropped by 0018.
