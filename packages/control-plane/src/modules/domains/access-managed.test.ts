@@ -82,6 +82,20 @@ function fakeCloudflare(method: string, path: string, body: any): Response {
   return fakeAccount(method, path, body);
 }
 
+/** An account that never set up Zero Trust, as Cloudflare answered on 2026-11-29. */
+function notEnabled(): Response {
+  return cfJson(403, {
+    success: false,
+    errors: [
+      {
+        code: 9999,
+        message:
+          "access.api.error.not_enabled: Access is not enabled. Visit the Access dashboard at https://dash.cloudflare.com/ and click the 'Enable Access' button.",
+      },
+    ],
+  });
+}
+
 function fakeAccount(method: string, path: string, body: any): Response {
   const base = `/client/v4/accounts/${ACCOUNT}/access`;
   if (!path.startsWith(base)) {
@@ -98,10 +112,7 @@ function fakeAccount(method: string, path: string, body: any): Response {
             success: true,
             result: { auth_domain: cf.org, name: "x" },
           })
-        : cfJson(404, {
-            success: false,
-            errors: [{ code: 12130, message: "not found" }],
-          });
+        : notEnabled();
     }
     cf.org = TEAM_DOMAIN;
     return cfJson(200, {
@@ -115,6 +126,7 @@ function fakeAccount(method: string, path: string, body: any): Response {
     return cfJson(200, { success: true, result: true });
   }
   if (rest === "/identity_providers") {
+    if (!cf.org) return notEnabled();
     if (method === "GET") {
       return cfJson(200, {
         success: true,
@@ -423,6 +435,20 @@ describe("PUT /projects/:id/access/managed", () => {
     expect(body.setupUrl).toBe(`https://dash.cloudflare.com/${ACCOUNT}/one/onboarding`);
     expect(mutations()).toEqual([]);
     expect(stored().accessAud).toBeNull();
+  });
+
+  test("a 403 that is a missing permission, not missing Zero Trust, is not taken for setup", async () => {
+    cf.fail = {
+      method: "GET",
+      path: /\/access\/organizations$/,
+      status: 403,
+      message: "Authentication error",
+    };
+    await connect();
+    const res = await put({ emails: ["a@example.com"] });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as any).error).toBe("cloudflare_forbidden");
+    expect(mutations()).toEqual([]);
   });
 
   test("without access-acct.write, no login method: 409 login_method_required", async () => {
