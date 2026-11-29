@@ -295,7 +295,15 @@ export async function listAccessUsers(token: string, accountId: string): Promise
       `${accountPath(accountId)}/access/users?per_page=${USERS_PAGE}&page=${page}`,
       "listing Zero Trust users",
     );
-    if (!Array.isArray(batch)) break;
+    // Not a list: the answer is malformed, and what was read so far is not
+    // known to be the whole list either.
+    if (!Array.isArray(batch)) {
+      throw new CloudflareApiError(
+        200,
+        [{ message: "the user list came back in an unexpected shape" }],
+        "listing Zero Trust users",
+      );
+    }
     for (const u of batch as Record<string, unknown>[]) {
       if (typeof u?.email !== "string" || typeof u.seat_uid !== "string") continue;
       users.push({

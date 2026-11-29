@@ -52,6 +52,8 @@ let cf: {
   users: Map<string, { seat_uid: string; access_seat: boolean; gateway_seat: boolean }>;
   /** Bodies of PATCH /access/seats. */
   seatPatches: unknown[];
+  /** Answer GET /access/users with a result that is not a list. */
+  usersMalformed?: boolean;
   /** Runs on every call before it is answered: lets a test act mid-request. */
   onCall?: (method: string, path: string) => void;
   /** Refuse matching calls; with `skip`, only after letting that many through. */
@@ -131,6 +133,7 @@ function fakeAccount(method: string, path: string, body: any): Response {
   }
   // Shapes as probed 2026-11-29 on a real account.
   if (rest === "/users" && method === "GET") {
+    if (cf.usersMalformed) return cfJson(200, { success: true, result: null });
     const result = [...cf.users].map(([email, u]) => ({ email, ...u }));
     return cfJson(200, { success: true, result });
   }
@@ -889,6 +892,17 @@ describe("GET /projects/:id/access on a managed project", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     expect((await get()).seats).toBeNull();
+  });
+
+  test("a user list in an unexpected shape reports seats as unknown, and says why", async () => {
+    cf.users.set("a@x.io", { seat_uid: "s-a", access_seat: true, gateway_seat: false });
+    cf.usersMalformed = true;
+    await connect([...ALL_SCOPES, "access-users.read"]);
+    await put({ emails: ["a@x.io"] });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect((await get()).seats).toBeNull();
+    expect(String(errors.mock.calls.at(-1)?.[1])).toMatch(/unexpected shape/);
   });
 
   test("seats are null without access-users.read, and nothing is asked", async () => {
