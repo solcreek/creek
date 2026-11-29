@@ -3,8 +3,8 @@
 // work (vitest, TLC, servers): they stop at help, argument checks, dry runs
 // and the commands' own state.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -225,6 +225,26 @@ describe("./dev contract", { timeout: 60_000 }, () => {
     assert.equal(r.code, 4, r.err);
     assert.match(json(r).error, /locked by another run/);
     assert.equal(existsSync(join(home, "state", "runs", "default")), false);
+  });
+
+  test.concurrent("an old lock is taken over only when the run that made it is gone", async () => {
+    // `up --seed` holds its lock for minutes: age alone must not free it.
+    const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+    for (const [owner, code] of [
+      [process.pid, 4],
+      [dead, 0],
+    ] as const) {
+      const home = sandbox();
+      const runs = join(home, "state", "runs");
+      mkdirSync(join(runs, "x"), { recursive: true });
+      mkdirSync(join(runs, "x.lock"));
+      writeFileSync(join(runs, "x.lock", `${owner}.abcd1234`), "");
+      const old = new Date(Date.now() - 60_000);
+      utimesSync(join(runs, "x.lock"), old, old);
+      const r = await run(["down", "x", "--yes", "--json"], { env: { CREEK_DEV_HOME: home } });
+      assert.equal(r.code, code, `owner ${owner === process.pid ? "alive" : "gone"}: ${r.err}`);
+      assert.equal(existsSync(join(runs, "x")), code !== 0);
+    }
   });
 
   test.concurrent("format refuses a path that is missing or outside the repository before running", async () => {

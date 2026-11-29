@@ -9,6 +9,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -145,8 +146,32 @@ export function ownDir(kind: "cache" | "state", ...parts: string[]): string {
 const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const STALE_MS = 10_000;
 
+// Whether the run that made a lock is still running: its owner file is named
+// PID.RANDOM. `up --seed` holds a lock for minutes (a build, a server start,
+// deploys), far past STALE_MS, so age alone must never let another run take
+// it over. A lock with no readable owner falls back to age.
+function ownerAlive(lock: string): boolean {
+  let names: string[];
+  try {
+    names = readdirSync(lock);
+  } catch {
+    return false;
+  }
+  return names.some((n) => {
+    const pid = Number(/^(\d+)\./.exec(n)?.[1]);
+    if (!pid) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (e) {
+      return (e as { code?: string }).code === "EPERM"; // alive, someone else's
+    }
+  });
+}
+
 // Run fn holding dir/name.lock (conventions: State): a directory made with
-// mkdir, taken over once older than STALE_MS; 2 s of waiting ends in Busy.
+// mkdir, taken over once older than STALE_MS and its owner is gone; 2 s of
+// waiting ends in Busy.
 export async function withLock<T>(dir: string, name: string, fn: () => T | Promise<T>): Promise<T> {
   const lock = inside(dir, `${name}.lock`);
   const token = `${process.pid}.${randomBytes(4).toString("hex")}`;
@@ -165,7 +190,7 @@ export async function withLock<T>(dir: string, name: string, fn: () => T | Promi
     } catch {
       continue; // released meanwhile
     }
-    if (Date.now() - judged.mtimeMs > STALE_MS) {
+    if (Date.now() - judged.mtimeMs > STALE_MS && !ownerAlive(lock)) {
       const away = `${lock}.stale.${token}`;
       try {
         renameSync(lock, away);
