@@ -508,15 +508,17 @@ function RevokeHint({ accountId }: { accountId: string }) {
       >
         Cloudflare
       </a>
-      : Zero Trust → Team &amp; Resources → Users, select them, then Action → Revoke. That signs them
-      out of every Access application in this account, not only this project's.
+      : Zero Trust → Team &amp; Resources → Users, select them, then Action → Revoke. That signs
+      them out of every Access application in this account, not only this project's.
     </p>
   );
 }
 
 /**
- * Until Cloudflare is updated, it lets in the members of the last sync: name
- * who is listed but cannot sign in yet, and who left but still can.
+ * Until Cloudflare is updated, it signs in the members of the last sync: name
+ * who is listed but cannot sign in yet, and who left and can still sign in to
+ * Cloudflare, though the dispatch worker turns them away (it checks the team
+ * as it is now, PR #184).
  */
 function MemberDrift({ today, applied }: { today: string[]; applied: string[] | null }) {
   if (!applied) return null;
@@ -532,8 +534,8 @@ function MemberDrift({ today, applied }: { today: string[]; applied: string[] | 
       )}
       {stillIn.length > 0 && (
         <span className="block text-xs text-warning-foreground">
-          No longer on the team, but can still sign in until Cloudflare is updated:{" "}
-          <span className="font-mono">{stillIn.join(", ")}</span>
+          No longer on the team: Creek already turns them away, though Cloudflare still lets them
+          sign in until it is updated: <span className="font-mono">{stillIn.join(", ")}</span>
         </span>
       )}
     </>

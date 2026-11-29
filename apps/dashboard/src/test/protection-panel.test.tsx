@@ -222,7 +222,7 @@ describe("ProtectionPanel", () => {
     });
   });
 
-  test("members out of sync: names who can't sign in yet and who still can", async () => {
+  test("members out of sync: names who can't sign in yet, and who left but is already turned away", async () => {
     mock({
       ...MANAGED,
       managed: {
@@ -237,8 +237,9 @@ describe("ProtectionPanel", () => {
     const notYet = await panel.findByText(/Can't sign in until Cloudflare is updated/);
     expect(notYet).toHaveTextContent("new@acme.com");
     expect(notYet).not.toHaveTextContent("owner@acme.com");
-    const stillIn = panel.getByText(/No longer on the team, but can still sign in/);
+    const stillIn = panel.getByText(/No longer on the team: Creek already turns them away/);
     expect(stillIn).toHaveTextContent("left@acme.com");
+    expect(stillIn).not.toHaveTextContent("owner@acme.com");
   });
 
   test("a grant that may not free seats says so, and how to fix it", async () => {
