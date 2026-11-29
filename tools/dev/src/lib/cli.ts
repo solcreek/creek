@@ -150,9 +150,14 @@ const STALE_MS = 10_000;
 
 // When a process started, as ps reports it: with the pid, it names one
 // process, even after the OS reuses the pid. "" when there is no such process.
+// LC_ALL=C: lstart follows the locale, and the value is compared across runs
+// that may have different ones (a lock's owner, a server's record).
 export function startedAt(pid: number): string {
   return (
-    spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8" }).stdout?.trim() ?? ""
+    spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], {
+      encoding: "utf8",
+      env: { ...process.env, LC_ALL: "C" },
+    }).stdout?.trim() ?? ""
   );
 }
 

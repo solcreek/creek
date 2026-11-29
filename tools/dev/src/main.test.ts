@@ -232,7 +232,10 @@ describe("./dev contract", { timeout: 60_000 }, () => {
     // a live pid with another start time is a crashed owner's pid reused: gone.
     const dead = spawnSync(process.execPath, ["-e", ""]).pid;
     const startOf = (pid: number) =>
-      spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
+      spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], {
+        encoding: "utf8",
+        env: { ...process.env, LC_ALL: "C" },
+      }).stdout.trim();
     for (const [owner, started, code, label] of [
       [process.pid, startOf(process.pid), 4, "alive"],
       [dead, "Thu Jan  1 00:00:00 1970", 0, "gone"],
