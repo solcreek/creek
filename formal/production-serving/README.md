@@ -36,7 +36,7 @@ Fixed outside this model: cron and queue events were never delivered. Cloudflare
 - The stale-deploy reaper (`sweepStaleDeployments`) fails only rows whose job died: the model assumes the heartbeat keeps a live job's row fresh.
 - Nothing deletes an immutable script. If a cleanup ever does, production of a project pointing at that deployment answers 404: add the deletion to the model.
 - Promote and rollback refuse a synthetic `rollback` row as a target (it has no script); the model has no such rows.
-- **Not modelled:** branch and preview scripts (not production); the route cache's 60 s lag; the queued-row sweep (it fails rows that never started); custom domains (they route like the default hostname); creekd and local deploy targets (`DEPLOY_TARGET`); Cloudflare applying a script upload partially; cron and queue (see above).
+- **Not modelled:** branch and preview scripts (not production); the route cache's 60 s lag; the queued-row sweep (it fails rows that never started); custom domains (they route like the default hostname); creekd and local deploy targets (`DEPLOY_TARGET`); Cloudflare applying a script upload partially; cron and queue (see above); Cloudflare Access on a protected project (`enforceAccess`: it decides whether a request is served at all, never which deployment serves it).
 - A pass covers this model within these bounds, not the whole system.
 
 ## Run
