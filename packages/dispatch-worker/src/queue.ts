@@ -1,4 +1,5 @@
 import {
+  QUEUE_ANSWER_HEADER,
   type QueueCallResult,
   type QueueWireMessage,
   queueProps,
@@ -47,6 +48,21 @@ const QUEUE_OWNER = `SELECT p.slug AS project, o.slug AS team, o.plan AS plan,
     JOIN organization o ON o.id = p.organizationId
     LEFT JOIN deployment d ON d.id = p.productionDeploymentId
    WHERE r.kind = 'queue' AND substr(r.id, 1, 8) = ?`;
+
+/** `value` as the entry's answer, or null when it is not one. */
+export function parseQueueAnswer(value: unknown): QueueCallResult | null {
+  if (!value || typeof value !== "object") return null;
+  const { results, error } = value as { results?: unknown; error?: unknown };
+  if (!Array.isArray(results)) return null;
+  if (error !== null && typeof error !== "string") return null;
+  for (const r of results) {
+    if (!r || typeof r !== "object") return null;
+    const { id, action, delaySeconds } = r as Record<string, unknown>;
+    if (typeof id !== "string" || (action !== "ack" && action !== "retry")) return null;
+    if (delaySeconds !== undefined && typeof delaySeconds !== "number") return null;
+  }
+  return { results: results as QueueCallResult["results"], error };
+}
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -106,7 +122,12 @@ export async function deliverQueueBatch(
   if (wire.length === 0) return undelivered("no message could be encoded");
 
   const scriptName = productionScriptName(owner.project, owner.team, owner.deploymentId);
-  let answer: QueueCallResult;
+  const notAnswered = (reason: string): DeliveryOutcome => {
+    for (const message of byId.values()) message.retry({ delaySeconds: UNDELIVERED_RETRY_SECONDS });
+    console.error(`[queue] ${scriptName} ${reason}`);
+    return { delivered: false, reason: `${scriptName} ${reason}` };
+  };
+  let answer: QueueCallResult | null;
   try {
     const worker = env.DISPATCHER.get(
       scriptName,
@@ -122,21 +143,25 @@ export async function deliverQueueBatch(
     );
     if (res.status !== 200) {
       const body = (await res.text()).slice(0, 500);
-      for (const message of byId.values())
-        message.retry({ delaySeconds: UNDELIVERED_RETRY_SECONDS });
       console.error(`[queue] ${scriptName} answered ${res.status}: ${body}`);
-      return { delivered: false, reason: `${scriptName} answered ${res.status}` };
+      return notAnswered(`answered ${res.status}`);
     }
-    answer = (await res.json()) as QueueCallResult;
+    // Without the header the call reached the project's own fetch: the
+    // deployment carries the cron-only entry that predates queue delivery.
+    if (res.headers.get(QUEUE_ANSWER_HEADER) !== "1") {
+      return notAnswered("answered without Creek's queue entry (it predates queue delivery)");
+    }
+    answer = parseQueueAnswer(await res.json());
   } catch (e: unknown) {
     for (const message of byId.values()) message.retry({ delaySeconds: UNDELIVERED_RETRY_SECONDS });
     console.error(`[queue] ${scriptName} failed: ${errorText(e)}`);
     return { delivered: false, reason: errorText(e) };
   }
+  if (!answer) return notAnswered("answered with a malformed queue result");
 
   let acked = 0;
   let retried = 0;
-  for (const result of answer.results ?? []) {
+  for (const result of answer.results) {
     const message = byId.get(result.id);
     if (!message) continue;
     byId.delete(result.id);
@@ -157,5 +182,5 @@ export async function deliverQueueBatch(
   }
   if (answer.error) console.error(`[queue] ${scriptName}: queue() failed: ${answer.error}`);
   console.log(`[queue] ${scriptName} ${batch.queue}: ${acked} acked, ${retried} retried`);
-  return { delivered: true, scriptName, acked, retried, error: answer.error ?? null };
+  return { delivered: true, scriptName, acked, retried, error: answer.error };
 }

@@ -320,6 +320,7 @@ export default {
     );
 
     expect(res.status).toBe(200);
+    expect(res.headers.get("creek-queue-answer")).toBe("1");
     expect(await res.json()).toEqual({
       results: [
         { id: "m1", action: "ack" },
@@ -395,10 +396,14 @@ export default {
         },
       };`,
     );
-    const res = await mod.default.fetch(call(wire({}, {}, {})), {}, {
-      props: QUEUE,
-      waitUntil: () => {},
-    });
+    const res = await mod.default.fetch(
+      call(wire({}, {}, {})),
+      {},
+      {
+        props: QUEUE,
+        waitUntil: () => {},
+      },
+    );
 
     expect((await res.json()).results).toEqual([
       { id: "m1", action: "retry", delaySeconds: 30 },
@@ -439,10 +444,14 @@ export default {
 };`,
     );
     const body = { $creekBytes: "Bwg=", encoding: "base64", job: "process" };
-    const res = await mod.default.fetch(call(wire(body, "Bwg=")), {}, {
-      props: QUEUE,
-      waitUntil: () => {},
-    });
+    const res = await mod.default.fetch(
+      call(wire(body, "Bwg=")),
+      {},
+      {
+        props: QUEUE,
+        waitUntil: () => {},
+      },
+    );
 
     expect(res.status).toBe(200);
     expect(mod.seen).toEqual([body, "Bwg="]);
@@ -466,8 +475,9 @@ export default {
 
   it("accepts plain values, null-prototype objects and Dates", () => {
     const bare = Object.assign(Object.create(null), { a: 1 });
-    expect(wire({ a: [1, "x", null, true] }, bare, { at: new Date(0) }, null).map((m) => m.body))
-      .toEqual([{ a: [1, "x", null, true] }, bare, { at: new Date(0) }, null]);
+    expect(
+      wire({ a: [1, "x", null, true] }, bare, { at: new Date(0) }, null).map((m) => m.body),
+    ).toEqual([{ a: [1, "x", null, true] }, bare, { at: new Date(0) }, null]);
   });
 
   it("waits for queue() waitUntil work, and counts it failing as the handler failing", async () => {

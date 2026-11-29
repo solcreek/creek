@@ -9,6 +9,11 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { CronEnv } from "./cron.js";
 import { UNDELIVERED_RETRY_SECONDS, deliverQueueBatch } from "./queue.js";
 
+/** The entry's answer: JSON with its marker header. */
+function entryAnswer(body: unknown): Response {
+  return Response.json(body, { headers: { "creek-queue-answer": "1" } });
+}
+
 const RESOURCE = "9e32b731-0000-4000-8000-000000000001";
 const QUEUE = "creek-q-9e32b731";
 const DEP_OLD = "1111aaaa-0000-4000-8000-000000000001";
@@ -109,7 +114,7 @@ beforeEach(() => {
   schema();
   calls = [];
   answer = (body) =>
-    Response.json({
+    entryAnswer({
       results: body.messages.map((m: { id: string }) => ({ id: m.id, action: "ack" })),
       error: null,
     });
@@ -121,7 +126,7 @@ describe("deliverQueueBatch", () => {
   test("delivers the batch to the production deployment's script and applies each decision", async () => {
     owner("app", DEP_NEW);
     answer = () =>
-      Response.json({
+      entryAnswer({
         results: [
           { id: "m1", action: "ack" },
           { id: "m2", action: "retry", delaySeconds: 30 },
@@ -175,7 +180,7 @@ describe("deliverQueueBatch", () => {
 
   test("retries a message the answer left out", async () => {
     owner("app", DEP_NEW);
-    answer = () => Response.json({ results: [{ id: "m1", action: "ack" }], error: "boom" });
+    answer = () => entryAnswer({ results: [{ id: "m1", action: "ack" }], error: "boom" });
     const b = batch(QUEUE, {}, {});
 
     const outcome = await deliverQueueBatch(env(), b);
@@ -220,6 +225,33 @@ describe("deliverQueueBatch", () => {
       expect(m.ack).not.toHaveBeenCalled();
     }
     expect(outcome).toEqual({ delivered: false, reason: "app-2222bbbb-acme answered 501" });
+  });
+
+  test.each([
+    [
+      "a 200 without the entry's header (the cron-only entry passed it to fetch)",
+      () => Response.json({ results: [], error: null }),
+    ],
+    ["a non-JSON answer", () => new Response("<html>", { headers: { "creek-queue-answer": "1" } })],
+    ["null", () => entryAnswer(null)],
+    ["{} with no results", () => entryAnswer({})],
+    ["a malformed result entry", () => entryAnswer({ results: [null], error: null })],
+    [
+      "an unknown action",
+      () => entryAnswer({ results: [{ id: "m1", action: "drop" }], error: null }),
+    ],
+  ])("retries every message after the delay for %s", async (_label, make) => {
+    owner("app", DEP_NEW);
+    answer = make;
+    const b = batch(QUEUE, {}, {});
+
+    const outcome = await deliverQueueBatch(env(), b);
+
+    for (const m of b.messages) {
+      expect(m.retry).toHaveBeenCalledWith({ delaySeconds: UNDELIVERED_RETRY_SECONDS });
+      expect(m.ack).not.toHaveBeenCalled();
+    }
+    expect(outcome.delivered).toBe(false);
   });
 
   test("retries every message when dispatching throws", async () => {

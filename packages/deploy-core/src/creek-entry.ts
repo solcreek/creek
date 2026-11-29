@@ -75,6 +75,13 @@ export interface QueueMessageResult {
   delaySeconds?: number;
 }
 
+/**
+ * Header on the entry's queue answer. The cron-only entry of earlier
+ * deployments (also `scheduledEntry = 1`) passes a queue call to the project's
+ * own fetch, whose 200 must not be taken for an answer.
+ */
+export const QUEUE_ANSWER_HEADER = "creek-queue-answer";
+
 /** The entry's answer to a queue call (HTTP 200). */
 export interface QueueCallResult {
   results: QueueMessageResult[];
@@ -197,6 +204,7 @@ export * from ${specifier};
 
 const target = mod.default;
 const KEY = ${JSON.stringify(CREEK_PROPS_KEY)};
+const ANSWER_HEADER = ${JSON.stringify(QUEUE_ANSWER_HEADER)};
 const HANDLERS = ["scheduled", "queue", "email", "tail", "tailStream", "trace"];
 
 function creekEvent(props) {
@@ -309,7 +317,10 @@ async function answerQueue(call, event, request, ctx) {
   const { failed, failure } = await settle((tracked) => call(batch, tracked), ctx);
   const fallback = decision(failed ? "retry" : "ack");
   const results = wire.map((m) => ({ id: m.id, ...(decided.get(m.id) || batchDecision || fallback) }));
-  return Response.json({ results, error: failed ? errorText(failure) : null });
+  return Response.json(
+    { results, error: failed ? errorText(failure) : null },
+    { headers: { [ANSWER_HEADER]: "1" } },
+  );
 }
 
 async function answer(event, handler, call, request, ctx) {
