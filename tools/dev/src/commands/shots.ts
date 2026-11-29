@@ -219,10 +219,13 @@ async function tour(
   // /resources only redirects to /resources/database.
   await visit("/resources/database", "09-resources-database");
   await visit("/resources/storage", "10-resources-storage");
-  await visit("/resources/ai", "11-resources-ai");
-  await visit("/settings", "12-settings");
-  await visit("/api-keys", "13-api-keys");
-  await visit("/new", "14-new");
+  await visit("/resources/cache", "11-resources-cache");
+  await visit("/resources/ai", "12-resources-ai");
+  // Not /resources/$resourceId: a resource needs Cloudflare to create, so
+  // there is none locally to open.
+  await visit("/settings", "13-settings");
+  await visit("/api-keys", "14-api-keys");
+  await visit("/new", "15-new");
   await context.close();
 }
 
