@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button } from "@solcreek/ui/components/button";
 import { Input } from "@solcreek/ui/components/input";
 import { Search, Lock, Globe, ArrowRight } from "lucide-react";
+import { formatTimeAgo } from "@/lib/format";
 
 interface RepoScan {
   framework: string | null;
@@ -99,7 +100,7 @@ export function RepoPicker({ repos, installationId, onImport }: RepoPickerProps)
                     {/* Time ago */}
                     {repo.pushed_at && (
                       <span className="text-xs text-muted-foreground">
-                        {timeAgo(new Date(repo.pushed_at))}
+                        {formatTimeAgo(repo.pushed_at)}
                       </span>
                     )}
                   </div>
@@ -121,16 +122,4 @@ export function RepoPicker({ repos, installationId, onImport }: RepoPickerProps)
       </div>
     </div>
   );
-}
-
-function timeAgo(date: Date): string {
-  const seconds = Math.floor((Date.now() - date.getTime()) / 1000);
-  if (seconds < 60) return "just now";
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d ago`;
-  return date.toLocaleDateString();
 }

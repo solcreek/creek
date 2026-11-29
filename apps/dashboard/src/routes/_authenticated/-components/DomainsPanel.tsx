@@ -531,7 +531,6 @@ function DnsRecords({
   domain: CustomDomain;
 }) {
   const queryClient = useQueryClient();
-  const listKey = domainsKey(team, projectId);
   const detail = useQuery({
     queryKey: queryKeys.domains.one(team.id, projectId, domain.id),
     queryFn: () =>

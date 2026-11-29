@@ -38,6 +38,8 @@ import { BuildLogPanel } from "./-components/BuildLogPanel";
 import { ConnectionError } from "@/components/connection-error";
 import { EmptyFrame, LoadingRows, LoadingState } from "@/components/states";
 import { queryKeys } from "@/lib/query-keys";
+import { formatBytes, formatTimeAgo, formatUptime } from "@/lib/format";
+import { statusBadge, statusDot } from "@/lib/status";
 
 export const Route = createFileRoute("/_authenticated/projects/$projectId/")({
   component: ProjectIndexTab,
@@ -63,16 +65,6 @@ interface Deployment {
   productionDeploymentId?: string;
   url: string | null;
 }
-
-const STATUS_COLORS: Record<string, string> = {
-  active: "bg-success",
-  queued: "bg-warning",
-  uploading: "bg-info",
-  provisioning: "bg-info",
-  deploying: "bg-info",
-  failed: "bg-destructive",
-  cancelled: "bg-gray-500",
-};
 
 // Statuses that indicate a deployment is still in flight and should trigger
 // polling so the dashboard reflects progress without a manual refresh.
@@ -235,9 +227,7 @@ function DeploymentsTab() {
                 line, indented to line up with the text after the status dot. */}
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex min-w-0 items-center gap-3">
-                <span
-                  className={`size-2.5 shrink-0 rounded-full ${STATUS_COLORS[d.status] ?? "bg-gray-400"}`}
-                />
+                <span className={`size-2.5 shrink-0 rounded-full ${statusDot(d.status)}`} />
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium">
                     v{d.version}
@@ -358,32 +348,6 @@ function DeploymentsTab() {
 
 // --- creekd mode: App Overview ---
 
-function fmtBytes(bytes: number): string {
-  if (bytes < 1024) return bytes + "B";
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + "K";
-  if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + "M";
-  return (bytes / (1024 * 1024 * 1024)).toFixed(1) + "G";
-}
-
-function fmtDuration(ms: number): string {
-  if (ms < 1000) return "—";
-  const s = Math.floor(ms / 1000);
-  if (s < 60) return s + "s";
-  const m = Math.floor(s / 60);
-  if (m < 60) return m + "m " + (s % 60) + "s";
-  const h = Math.floor(m / 60);
-  if (h < 24) return h + "h " + (m % 60) + "m";
-  return Math.floor(h / 24) + "d " + (h % 24) + "h";
-}
-
-const STATUS_BADGE: Record<string, string> = {
-  running: "bg-success/10 text-success-foreground border-success/30",
-  starting: "bg-warning/10 text-warning-foreground border-warning/30",
-  crash_loop: "bg-destructive/10 text-destructive-foreground border-destructive/30",
-  stopping: "bg-warning/10 text-warning-foreground border-warning/30",
-  stopped: "bg-gray-500/10 text-gray-400 border-gray-500/30",
-};
-
 function AppOverviewTab() {
   const { projectId } = Route.useParams();
   const queryClient = useQueryClient();
@@ -438,9 +402,7 @@ function AppOverviewTab() {
       {/* Status + Actions */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <span
-            className={`rounded border px-2 py-0.5 text-xs font-medium ${STATUS_BADGE[status] ?? ""}`}
-          >
+          <span className={`rounded border px-2 py-0.5 text-xs font-medium ${statusBadge(status)}`}>
             {status.replace("_", " ")}
           </span>
           <span className="text-sm text-muted-foreground">
@@ -482,7 +444,7 @@ function AppOverviewTab() {
 
       {/* Info grid */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <StatCard label="Uptime" value={fmtDuration(app.uptime_ms)} />
+        <StatCard label="Uptime" value={formatUptime(app.uptime_ms)} />
         <StatCard
           label="Restarts"
           value={String(app.restart_count)}
@@ -501,10 +463,12 @@ function AppOverviewTab() {
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <StatCard
             label="Memory"
-            value={stats.memory_current_bytes != null ? fmtBytes(stats.memory_current_bytes) : "—"}
+            value={
+              stats.memory_current_bytes != null ? formatBytes(stats.memory_current_bytes) : "—"
+            }
             sub={
               stats.memory_max_bytes != null && stats.memory_max_bytes > 0
-                ? `/ ${fmtBytes(stats.memory_max_bytes)}`
+                ? `/ ${formatBytes(stats.memory_max_bytes)}`
                 : undefined
             }
           />
@@ -535,9 +499,12 @@ function AppOverviewTab() {
             <div className="mb-1 flex items-center justify-between">
               <p className="text-xs text-muted-foreground">Memory</p>
               <p className="text-xs font-mono text-muted-foreground">
-                {fmtBytes(statsHistory[statsHistory.length - 1].memoryBytes)}
+                {formatBytes(statsHistory[statsHistory.length - 1].memoryBytes)}
                 {statsHistory[statsHistory.length - 1].memoryMaxBytes > 0 && (
-                  <span> / {fmtBytes(statsHistory[statsHistory.length - 1].memoryMaxBytes)}</span>
+                  <span>
+                    {" "}
+                    / {formatBytes(statsHistory[statsHistory.length - 1].memoryMaxBytes)}
+                  </span>
                 )}
               </p>
             </div>
@@ -607,7 +574,7 @@ function ConditionsPanel({ conditions }: { conditions: Condition[] }) {
           const icon =
             CONDITION_ICON[c.type]?.[c.status.toLowerCase() as "true" | "false" | "unknown"] ?? "—";
           const rowStyle = CONDITION_ROW_STYLE[c.type]?.[c.status] ?? "";
-          const timeAgo = c.lastTransitionTime ? fmtTimeAgo(c.lastTransitionTime) : "";
+          const timeAgo = c.lastTransitionTime ? formatTimeAgo(c.lastTransitionTime) : "";
 
           return (
             <div key={c.type} className={`flex items-center gap-3 px-3 py-2 text-xs ${rowStyle}`}>
@@ -639,18 +606,6 @@ function ConditionsPanel({ conditions }: { conditions: Condition[] }) {
       </div>
     </div>
   );
-}
-
-function fmtTimeAgo(iso: string): string {
-  const ms = Date.now() - new Date(iso).getTime();
-  if (ms < 0) return "";
-  const s = Math.floor(ms / 1000);
-  if (s < 60) return s + "s ago";
-  const m = Math.floor(s / 60);
-  if (m < 60) return m + "m ago";
-  const h = Math.floor(m / 60);
-  if (h < 24) return h + "h ago";
-  return Math.floor(h / 24) + "d ago";
 }
 
 function StatCard({

@@ -11,6 +11,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useMemo, useState } from "react";
 import { queryKeys } from "@/lib/query-keys";
+import { formatBytes, formatDuration } from "@/lib/format";
 
 type Step =
   | "clone"
@@ -394,18 +395,6 @@ function stepStatus(
     return { status: "running", duration, errorCode: null };
   }
   return { status: "success", duration, errorCode: null };
-}
-
-function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-  return `${Math.floor(ms / 60_000)}m ${Math.floor((ms % 60_000) / 1000)}s`;
-}
-
-function formatBytes(n: number): string {
-  if (n < 1024) return `${n}B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)}KB`;
-  return `${(n / 1024 / 1024).toFixed(1)}MB`;
 }
 
 function formatTs(ms: number): string {
