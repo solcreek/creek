@@ -280,6 +280,15 @@ describe("parseAllowList / allowedBy", () => {
     expect(allowedBy(list, "b@x.io")).toBeNull();
   });
 
+  test("the custom domains of the last sync, any case; null when never recorded", () => {
+    expect(parseAllowList(managed({ appliedHostnames: ["App.Customer.com"] }))!.hostnames).toEqual([
+      "app.customer.com",
+    ]);
+    expect(parseAllowList(managed({}))!.hostnames).toBeNull();
+    // Recorded but unreadable: no domain is covered.
+    expect(parseAllowList(managed({ appliedHostnames: [1] }))!.hostnames).toEqual([]);
+  });
+
   test("members never recorded cannot be checked: no list", () => {
     expect(parseAllowList(managed({ teamMembers: true }))).toBeNull();
   });
@@ -287,7 +296,12 @@ describe("parseAllowList / allowedBy", () => {
   test.each([["{not json"], ["[]"], ['{"emails":"a@x.io","emailDomains":[]}'], ["null"]])(
     "unreadable settings %s: nobody",
     (value) => {
-      expect(parseAllowList(value)).toEqual({ emails: [], emailDomains: [], members: [] });
+      expect(parseAllowList(value)).toEqual({
+        emails: [],
+        emailDomains: [],
+        members: [],
+        hostnames: [],
+      });
     },
   );
 });

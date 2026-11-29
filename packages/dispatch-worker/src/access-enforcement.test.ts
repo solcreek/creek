@@ -405,6 +405,53 @@ describe("Creek-managed allow-list", () => {
     expect(dispatched).toEqual([]);
   });
 
+  describe("custom domains the application covers", () => {
+    const COVERING = (hostnames: string[] | null) => ({
+      ...MANAGED,
+      accessManaged: JSON.stringify({
+        ...JSON.parse(MANAGED.accessManaged!),
+        appliedHostnames: hostnames,
+      }),
+    });
+
+    test("a domain added since the last sync refuses even a valid token, without fetching keys", async () => {
+      // other.customer.com is the project's, but the application does not list
+      // it yet: no Access in front, so the token may be one Cloudflare revoked.
+      const res = await worker.fetch(
+        get("https://other.customer.com/", await tokenFor("guest@partner.io")),
+        makeEnv({ access: COVERING(["app.customer.com"]) }),
+      );
+      expect(res.status).toBe(403);
+      expect(await res.text()).toContain("not behind its Access application");
+      expect(dispatched).toEqual([]);
+      expect(certFetches).toEqual([]);
+    });
+
+    test("a covered domain lets the same token through", async () => {
+      const res = await worker.fetch(
+        get("https://app.customer.com/", await tokenFor("guest@partner.io")),
+        makeEnv({ access: COVERING(["app.customer.com"]) }),
+      );
+      expect(res.status).toBe(200);
+    });
+
+    test("bypass paths stay public on an uncovered domain", async () => {
+      const res = await worker.fetch(
+        get("https://other.customer.com/health"),
+        makeEnv({ access: COVERING(["app.customer.com"]) }),
+      );
+      expect(res.status).toBe(200);
+    });
+
+    test("a row that never recorded its domains is not checked by domain", async () => {
+      const res = await worker.fetch(
+        get("https://other.customer.com/", await tokenFor("guest@partner.io")),
+        makeEnv({ access: COVERING(null) }),
+      );
+      expect(res.status).toBe(200);
+    });
+  });
+
   test("a token with no email (a service token) is refused", async () => {
     const { email: _, ...claims } = validClaims();
     const res = await worker.fetch(

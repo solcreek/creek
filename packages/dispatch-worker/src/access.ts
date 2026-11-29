@@ -9,6 +9,9 @@
  * Access never passes through it, so the header is the only proof a request
  * was let in, and it is checked on every custom domain.
  *
+ * A Creek-managed application records which custom domains it covers; one
+ * added since its last sync is refused outright until the sync lands.
+ *
  * Creek's own hostnames (`{project}-{team}.bycreek.com`, branch and
  * deployment previews) serve only bypass paths, even with a valid token:
  * nobody can sign in there, so a token on them was copied from the custom
@@ -49,6 +52,13 @@ export interface AllowList {
    * refused at once, not when the sync that drops them runs (up to minutes).
    */
   members: string[];
+  /**
+   * The custom domains the application covered at the last sync, or null
+   * when the row predates Creek recording them (the next cron sync records
+   * them). A custom domain outside it has no Access in front, so a token
+   * there may be one Cloudflare has revoked: it is refused.
+   */
+  hostnames: string[] | null;
 }
 
 /**
@@ -98,14 +108,14 @@ export function createMembershipLookup(now: () => number = Date.now) {
 
 /**
  * The allow-list in project.accessManaged (written by the control plane's
- * access-managed.ts): listed emails, members as of the last sync, and email
- * domains. Unreadable means nobody: a managed project must not fall back to
+ * access-managed.ts): listed emails, members as of the last sync, email
+ * domains, and the custom domains the application covers. Unreadable means nobody: a managed project must not fall back to
  * "any token from the team". Members never recorded (a row from before the
  * control plane recorded them) cannot be checked, so the list is not used.
  */
 export function parseAllowList(accessManaged: string | null | undefined): AllowList | null {
   if (accessManaged == null) return null;
-  const nobody: AllowList = { emails: [], emailDomains: [], members: [] };
+  const nobody: AllowList = { emails: [], emailDomains: [], members: [], hostnames: [] };
   let m: Record<string, unknown>;
   try {
     const parsed: unknown = JSON.parse(accessManaged);
@@ -119,7 +129,8 @@ export function parseAllowList(accessManaged: string | null | undefined): AllowL
   if (!emails || !emailDomains) return nobody;
   const members = m.teamMembers === true ? strings(m.appliedMemberEmails) : [];
   if (members === null) return null;
-  return { emails, emailDomains, members };
+  const hostnames = m.appliedHostnames == null ? null : (strings(m.appliedHostnames) ?? []);
+  return { emails, emailDomains, members, hostnames };
 }
 
 export const ACCESS_JWT_HEADER = "cf-access-jwt-assertion";
