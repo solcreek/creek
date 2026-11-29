@@ -77,6 +77,9 @@ describe("dashboard shell interactions", () => {
     const user = userEvent.setup();
     renderDashboardApp("/projects/proj-1/settings");
     expect(await screen.findByRole("heading", { name: "proj-1" })).toBeInTheDocument();
+    // The sidebar's project switcher has the list cached already.
+    await waitFor(() => expect(projectListTeams.length).toBeGreaterThan(0));
+    const before = projectListTeams.length;
 
     await user.click(await screen.findByRole("button", { name: /Test Team/i }));
     await user.click(within(await screen.findByRole("menu")).getByText("Second Team"));
@@ -85,7 +88,41 @@ describe("dashboard shell interactions", () => {
     // than served from the old team's cache.
     expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "proj-1" })).toBeNull();
-    await waitFor(() => expect(projectListTeams.length).toBeGreaterThan(0));
+    await waitFor(() => expect(projectListTeams.length).toBeGreaterThan(before));
+  });
+
+  test("switching teams on the project list fetches the list again for the new team", async () => {
+    let active = { id: "org-1", name: "Test Team", slug: "test-team" };
+    let listed = 0;
+    server.use(
+      http.get(`${API_URL}/api/auth/organization/get-full-organization`, () =>
+        HttpResponse.json(active),
+      ),
+      http.post(`${API_URL}/api/auth/organization/set-active`, () => {
+        active = { id: "org-2", name: "Second Team", slug: "second-team" };
+        return HttpResponse.json(active);
+      }),
+      http.get(`${API_URL}/projects`, () => {
+        listed++;
+        return HttpResponse.json(
+          active.id === "org-1"
+            ? [{ id: "p1", slug: "old-team-app", organizationId: "org-1" }]
+            : [],
+        );
+      }),
+    );
+    await resetAuthStores();
+    const user = userEvent.setup();
+    renderDashboardApp("/projects");
+    expect((await screen.findAllByText("old-team-app")).length).toBeGreaterThan(0);
+    const before = listed;
+
+    // The list stays mounted: no navigation happens here.
+    await user.click(await screen.findByRole("button", { name: /Test Team/i }));
+    await user.click(within(await screen.findByRole("menu")).getByText("Second Team"));
+
+    await waitFor(() => expect(listed).toBeGreaterThan(before));
+    await waitFor(() => expect(screen.queryByText("old-team-app")).toBeNull());
   });
 
   test("opens UserFooter dropdown and navigates via menu item", async () => {

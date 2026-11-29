@@ -252,12 +252,15 @@ function TeamSwitcher() {
   // Everything cached belongs to the team being left: most queries are keyed
   // by path alone, so they would keep showing its projects and resources. A
   // project page names one of its projects, which the new team does not have:
-  // go to the project list instead of showing it.
+  // go to the project list instead of showing it. Then drop what nothing shows
+  // and reset what is on screen, which refetches it for the new team (clear()
+  // alone would leave mounted components holding the old team's answers).
   const switchTeam = async (organizationId: string) => {
     if (organizationId === activeOrg?.id) return;
     await authClient.organization.setActive({ organizationId });
-    queryClient.clear();
     if (location.pathname.startsWith("/projects/")) await navigate({ to: "/projects" });
+    queryClient.removeQueries({ type: "inactive" });
+    await queryClient.resetQueries();
   };
 
   return (
