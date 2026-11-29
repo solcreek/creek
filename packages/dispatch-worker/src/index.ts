@@ -608,9 +608,13 @@ function memberQuery(db: D1Database) {
  * The response refusing this request, or null to let it through. Runs on
  * every hostname of a protected project.
  *
- * Only a custom domain takes a token. Cloudflare Access stands in front of
- * it, so a session the customer revoked in Cloudflare, or one their policy
- * no longer allows, never gets this far. Creek's own hostnames (the default
+ * Only a custom domain takes a token. On one the Access application covers,
+ * Cloudflare Access stands in front, so a session the customer revoked in
+ * Cloudflare, or one their policy no longer allows, never gets this far. A
+ * custom domain the customer left outside their application has only the
+ * offline check, so a copied token works there until it expires; Creek
+ * cannot tell the two apart (a Creek-managed application covers every
+ * custom domain of the project). Creek's own hostnames (the default
  * one, branch and deployment previews) have no Access in front: a token
  * there could only be replayed, and checking it offline cannot see that it
  * was revoked. So they serve bypass paths and nothing else, whoever made
