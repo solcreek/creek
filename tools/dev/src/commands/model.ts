@@ -3,7 +3,9 @@
 // scenario still has its expected outcome (run.sh). Out of step counts as
 // failing: run.sh's verdict is not to be trusted until the changed files
 // are reread against the model (the verify-production-serving skill).
-import { EXIT, emit, Failure, note, printable, type Values } from "../lib/cli.ts";
+import { mkdtempSync } from "node:fs";
+import { join } from "node:path";
+import { EXIT, emit, Failure, note, ownDir, printable, type Values } from "../lib/cli.ts";
 import { REPO, run, tail } from "../lib/proc.ts";
 
 const DIR = "formal/production-serving";
@@ -21,7 +23,15 @@ export async function model(values: Values): Promise<number> {
         .map((l) => l.trim());
 
   note(`» model-checking every scenario in ${DIR}/cfg (TLC)`);
-  const r = await run("bash", [`${DIR}/run.sh`], { mode: "stream", cwd: REPO });
+  // Its traces in a directory of this run's own, under this tool's cache (so
+  // CREEK_DEV_HOME moves them, and two runs in one second never share one).
+  // The tla2tools.jar download stays in run.sh's shared, checksum-pinned cache.
+  const out = mkdtempSync(join(ownDir("cache", "model"), `${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}-`));
+  const r = await run("bash", [`${DIR}/run.sh`], {
+    mode: "stream",
+    cwd: REPO,
+    env: { ...process.env, OUT: out },
+  });
   // run.sh: 0 every outcome matches, 1 one differs, 2 could not run.
   if (r.code !== 0 && r.code !== 1)
     throw new Failure(`${DIR}/run.sh could not run (exit ${r.code}):\n${tail(r.err || r.out)}`);
