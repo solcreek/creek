@@ -18,6 +18,26 @@ export const ACCOUNT = { email: "dev@example.test", password: "dev-local-passwor
 const DASHBOARD_PORTS = [3000, 3001, 5173];
 const CLI = join(REPO, "packages", "creek", "bin.js");
 
+// The environment the creek CLI runs with against a local run. Every CREEK*
+// variable the caller has (CREEK_TOKEN, CREEKD_URL, CREEKD_TOKEN,
+// CREEKCTL_SERVER, CREEK_HOSTS_PATH, …) is dropped, so neither a real key nor
+// another server's address leaks in; then the run's own are set. CREEK_TOKEN
+// is always set, empty when the run has no account: the CLI prefers it over
+// anything saved, even when empty. HOME is the run's, so ~/.creek (its config
+// and hosts registry) is the run's too.
+export function cliEnv(home: string, api: string, token: string): NodeJS.ProcessEnv {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !/^CREEK/.test(k)),
+  ) as NodeJS.ProcessEnv;
+  return {
+    ...env,
+    HOME: home,
+    CREEK_API_URL: api,
+    CREEK_SANDBOX_API_URL: api,
+    CREEK_TOKEN: token,
+  };
+}
+
 // A process this tool started: its pid and the start time ps reports, so a
 // pid the OS has since reused is never mistaken for it.
 export type Proc = {
@@ -242,7 +262,7 @@ export async function seed(api: string, token: string, dir: string): Promise<str
   const creek = async (cwd: string, args: string[], ok = [0]) => {
     const r = await run(process.execPath, [CLI, ...args, "--json"], {
       cwd,
-      env: { ...process.env, HOME: home, CREEK_API_URL: api, CREEK_TOKEN: token, NO_COLOR: "1" },
+      env: { ...cliEnv(home, api, token), NO_COLOR: "1" },
       mode: "capture",
     });
     writeFileSync(log, `$ creek ${args.join(" ")}\n${r.out}${r.err}\n`, { flag: "a" });

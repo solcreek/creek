@@ -18,7 +18,7 @@ import {
   type Values,
   withLock,
 } from "../lib/cli.ts";
-import { alive, type Stack, startStack, stop } from "../lib/stack.ts";
+import { alive, cliEnv, type Stack, startStack, stop } from "../lib/stack.ts";
 
 type Run = Stack & { name: string; startedAt: string };
 
@@ -196,13 +196,7 @@ export async function cli(values: Values, args: string[]): Promise<number> {
   return new Promise((done, fail) => {
     const child = spawn(process.execPath, [join(REPO, "packages", "creek", "bin.js"), ...args], {
       stdio: ["inherit", "inherit", "inherit"],
-      env: {
-        ...process.env,
-        HOME: join(r.dir, "home"),
-        CREEK_API_URL: r.api,
-        CREEK_SANDBOX_API_URL: r.api,
-        ...(token ? { CREEK_TOKEN: token } : {}),
-      },
+      env: cliEnv(join(r.dir, "home"), r.api, token),
     });
     child.on("error", fail);
     child.on("close", (code) => done(code ?? 1));
