@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { RepoPicker } from "@/components/repo-picker";
 import { Loader2 } from "lucide-react";
 import { Page, PageHeader } from "@/components/page";
+import { queryKeys } from "@/lib/query-keys";
 
 export const Route = createFileRoute("/_authenticated/github/setup")({
   component: GitHubSetupPage,
@@ -39,7 +40,7 @@ function GitHubSetupPage() {
 
   // Fetch repos once claimed
   const { data: repos, isLoading } = useQuery({
-    queryKey: ["github-repos", installation_id],
+    queryKey: queryKeys.github.repos(installation_id),
     queryFn: () => api<any[]>(`/github/installations/${installation_id}/repos`),
     enabled: claimed,
   });

@@ -18,6 +18,7 @@ import { ConnectionError } from "@/components/connection-error";
 import { ConfirmAction } from "@/components/confirm-action";
 import { PageSection } from "@/components/page";
 import { EmptyFrame, LoadingState } from "@/components/states";
+import { queryKeys } from "@/lib/query-keys";
 
 interface Resource {
   id: string;
@@ -45,7 +46,7 @@ export function BindingsPanel({ projectId }: { projectId: string }) {
   const [attachError, setAttachError] = useState<string | null>(null);
 
   const { data: resources } = useQuery({
-    queryKey: ["resources"],
+    queryKey: queryKeys.resources.all,
     queryFn: () => api<{ resources: Resource[] }>("/resources"),
   });
 
@@ -55,7 +56,7 @@ export function BindingsPanel({ projectId }: { projectId: string }) {
     error: bindingsError,
     refetch: refetchBindings,
   } = useQuery({
-    queryKey: ["bindings", projectId],
+    queryKey: queryKeys.bindings(projectId),
     queryFn: () => api<{ bindings: Binding[] }>(`/projects/${projectId}/bindings`),
   });
 
@@ -70,7 +71,7 @@ export function BindingsPanel({ projectId }: { projectId: string }) {
       setSelectedResourceId("");
       setBindingName("DB");
       setAttachError(null);
-      qc.invalidateQueries({ queryKey: ["bindings", projectId] });
+      qc.invalidateQueries({ queryKey: queryKeys.bindings(projectId) });
     },
     onError: (err) => setAttachError((err as Error).message),
   });
@@ -78,7 +79,7 @@ export function BindingsPanel({ projectId }: { projectId: string }) {
   const detach = useMutation({
     mutationFn: (name: string) =>
       api(`/projects/${projectId}/bindings/${name}`, { method: "DELETE" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["bindings", projectId] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.bindings(projectId) }),
   });
 
   // Don't show resources that are already bound under any name — users

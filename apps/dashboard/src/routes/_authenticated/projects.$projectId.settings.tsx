@@ -13,6 +13,7 @@ import { useFeatures } from "@/lib/api-context";
 import { useCurrentTeam } from "@/lib/auth";
 import { PageSection } from "@/components/page";
 import { LoadingState } from "@/components/states";
+import { queryKeys } from "@/lib/query-keys";
 
 function GithubIcon({ className }: { className?: string }) {
   return (
@@ -62,7 +63,7 @@ interface GitHubConnection {
 function GitHubConnectionSection({ projectId }: { projectId: string }) {
   const queryClient = useQueryClient();
   const { data, isLoading } = useQuery({
-    queryKey: ["project", projectId, "github-connection"],
+    queryKey: queryKeys.project.githubConnection(projectId),
     queryFn: () =>
       api<{ connection: GitHubConnection | null }>(`/github/connections/by-project/${projectId}`),
   });
@@ -71,8 +72,8 @@ function GitHubConnectionSection({ projectId }: { projectId: string }) {
     mutationFn: (connectionId: string) =>
       api(`/github/connections/${connectionId}`, { method: "DELETE" }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["project", projectId, "github-connection"] });
-      queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.project.githubConnection(projectId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.project.detail(projectId) });
     },
   });
 
@@ -118,7 +119,7 @@ function ConnectPicker({ projectId }: { projectId: string }) {
   const [connectError, setConnectError] = useState<string | null>(null);
 
   const { data: installations } = useQuery({
-    queryKey: ["github-installations"],
+    queryKey: queryKeys.github.installations(),
     queryFn: () => api<InstallationRow[]>("/github/installations"),
     enabled: expanded,
   });
@@ -129,7 +130,7 @@ function ConnectPicker({ projectId }: { projectId: string }) {
   }
 
   const { data: repoRows } = useQuery({
-    queryKey: ["github-installation-repos", selectedInstallId],
+    queryKey: queryKeys.github.installationRepos(selectedInstallId),
     queryFn: () => api<InstallationRepo[]>(`/github/installations/${selectedInstallId}/repos`),
     enabled: selectedInstallId !== null,
   });
@@ -148,8 +149,8 @@ function ConnectPicker({ projectId }: { projectId: string }) {
       }),
     onSuccess: () => {
       setConnectError(null);
-      queryClient.invalidateQueries({ queryKey: ["project", projectId, "github-connection"] });
-      queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.project.githubConnection(projectId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.project.detail(projectId) });
     },
     onError: (err: Error) => {
       setConnectError(err.message);
@@ -358,7 +359,7 @@ function EmptyConnection() {
 function TriggersSection({ projectId }: { projectId: string }) {
   const queryClient = useQueryClient();
   const { data: project } = useQuery({
-    queryKey: ["project", projectId],
+    queryKey: queryKeys.project.detail(projectId),
     queryFn: () => api<{ triggers: string | null }>(`/projects/${projectId}`),
   });
 
@@ -400,7 +401,7 @@ function TriggersSection({ projectId }: { projectId: string }) {
         body: JSON.stringify(patch),
       }),
     onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.project.detail(projectId) });
       setEditing(false);
       setNewSchedule("");
       setError(null);
@@ -596,7 +597,7 @@ function TriggersSection({ projectId }: { projectId: string }) {
 
 function GeneralSettings({ projectId }: { projectId: string }) {
   const { data: project } = useQuery({
-    queryKey: ["project", projectId],
+    queryKey: queryKeys.project.detail(projectId),
     queryFn: () => api<{ slug: string; productionBranch: string }>(`/projects/${projectId}`),
   });
 
@@ -628,7 +629,7 @@ function DangerZone({ projectId }: { projectId: string }) {
   const deleteProject = useMutation({
     mutationFn: () => api(`/projects/${projectId}`, { method: "DELETE" }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       navigate({ to: "/projects" });
     },
   });

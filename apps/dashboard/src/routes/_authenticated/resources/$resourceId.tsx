@@ -10,6 +10,7 @@ import { EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
 import { ConfirmAction } from "@/components/confirm-action";
 import { backLinkClass, Page, PageHeader, PageSection } from "@/components/page";
 import { EmptyFrame, LoadingState } from "@/components/states";
+import { queryKeys } from "@/lib/query-keys";
 
 interface ResourceDetail {
   id: string;
@@ -48,7 +49,7 @@ function ResourceDetailPage() {
   const qc = useQueryClient();
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ["resource", resourceId],
+    queryKey: queryKeys.resources.detail(resourceId),
     queryFn: () => api<ResourceDetail>(`/resources/${resourceId}`),
   });
 
@@ -151,7 +152,7 @@ function MetadataSection({ resource }: { resource: ResourceDetail }) {
 
 function MetricsSection({ resourceId, kind }: { resourceId: string; kind: string }) {
   const { data, isLoading, error } = useQuery({
-    queryKey: ["resource-metrics", resourceId],
+    queryKey: queryKeys.resources.metrics(resourceId),
     queryFn: () => api<Record<string, unknown>>(`/resources/${resourceId}/metrics`),
     refetchInterval: 60_000, // refresh every minute
   });
@@ -223,7 +224,7 @@ function BindingsSection({ resource }: { resource: ResourceDetail }) {
   const BINDING_NAME_RE = /^[A-Z][A-Z0-9_]{0,62}$/;
 
   const { data: projects } = useQuery({
-    queryKey: ["projects"],
+    queryKey: queryKeys.projects.list(),
     queryFn: () => api<Array<{ id: string; slug: string }>>("/projects"),
     enabled: attaching,
   });
@@ -242,7 +243,7 @@ function BindingsSection({ resource }: { resource: ResourceDetail }) {
       setAttaching(false);
       setSelectedProject("");
       setAttachError(null);
-      qc.invalidateQueries({ queryKey: ["resource", resource.id] });
+      qc.invalidateQueries({ queryKey: queryKeys.resources.detail(resource.id) });
     },
     onError: (err) => setAttachError((err as Error).message),
   });
@@ -251,7 +252,7 @@ function BindingsSection({ resource }: { resource: ResourceDetail }) {
     mutationFn: (input: { projectSlug: string; bindingName: string }) =>
       api(`/projects/${input.projectSlug}/bindings/${input.bindingName}`, { method: "DELETE" }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["resource", resource.id] });
+      qc.invalidateQueries({ queryKey: queryKeys.resources.detail(resource.id) });
     },
   });
 
@@ -392,8 +393,8 @@ function RenameSection({ resource }: { resource: ResourceDetail }) {
       }),
     onSuccess: () => {
       setEditing(false);
-      qc.invalidateQueries({ queryKey: ["resource", resource.id] });
-      qc.invalidateQueries({ queryKey: ["resources"] });
+      qc.invalidateQueries({ queryKey: queryKeys.resources.detail(resource.id) });
+      qc.invalidateQueries({ queryKey: queryKeys.resources.all });
     },
   });
 
@@ -459,7 +460,7 @@ function DeleteSection({ resource }: { resource: ResourceDetail }) {
   const del = useMutation({
     mutationFn: () => api(`/resources/${resource.id}`, { method: "DELETE" }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["resources"] });
+      qc.invalidateQueries({ queryKey: queryKeys.resources.all });
       window.location.href = `/resources/${resource.kind}`;
     },
   });

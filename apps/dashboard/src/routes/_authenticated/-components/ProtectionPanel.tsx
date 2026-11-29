@@ -8,6 +8,7 @@ import { api, ApiError } from "@/lib/api";
 import type { CloudflareStatus, CloudflareTeam } from "./CloudflarePanel";
 import { PageSection } from "@/components/page";
 import { LoadingState } from "@/components/states";
+import { queryKeys } from "@/lib/query-keys";
 
 /** The scopes that let Creek count Zero Trust seats and give them back. */
 const USERS_READ_SCOPE = "access-users.read";
@@ -124,7 +125,7 @@ export function ProtectionPanel({
   projectId: string;
 }) {
   const queryClient = useQueryClient();
-  const accessKey = ["project", projectId, "access", team.id];
+  const accessKey = queryKeys.project.access(projectId, team);
   const [editing, setEditing] = useState(false);
   const [confirmingOff, setConfirmingOff] = useState(false);
 
@@ -134,7 +135,7 @@ export function ProtectionPanel({
   });
   // Shares CloudflarePanel's cache entry for this team.
   const cloudflare = useQuery({
-    queryKey: ["integrations", "cloudflare", team.id],
+    queryKey: queryKeys.cloudflare.status(team),
     queryFn: () => api<CloudflareStatus>("/integrations/cloudflare", { team: team.slug }),
   });
 

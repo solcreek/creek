@@ -37,6 +37,7 @@ import {
 import { BuildLogPanel } from "./-components/BuildLogPanel";
 import { ConnectionError } from "@/components/connection-error";
 import { EmptyFrame, LoadingRows, LoadingState } from "@/components/states";
+import { queryKeys } from "@/lib/query-keys";
 
 export const Route = createFileRoute("/_authenticated/projects/$projectId/")({
   component: ProjectIndexTab,
@@ -103,7 +104,7 @@ function DeploymentsTab() {
   );
 
   const { data: deployments, isLoading } = useQuery({
-    queryKey: ["deployments", projectId],
+    queryKey: queryKeys.deployments(projectId),
     queryFn: () => api<Deployment[]>(`/projects/${projectId}/deployments`),
     // Poll every 2s while any deployment is in flight OR while we're in the
     // post-deploy grace window. Stop otherwise so idle tabs don't burn CPU.
@@ -115,7 +116,7 @@ function DeploymentsTab() {
   });
 
   const { data: project } = useQuery({
-    queryKey: ["project", projectId],
+    queryKey: queryKeys.project.detail(projectId),
     queryFn: () =>
       api<{ productionDeploymentId: string | null; githubRepo: string | null }>(
         `/projects/${projectId}`,
@@ -128,8 +129,8 @@ function DeploymentsTab() {
         method: "POST",
       }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["deployments", projectId] });
-      queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.deployments(projectId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.project.detail(projectId) });
     },
   });
 
@@ -147,7 +148,7 @@ function DeploymentsTab() {
       if (forcePollTimeout.current) clearTimeout(forcePollTimeout.current);
       setForcePoll(true);
       forcePollTimeout.current = setTimeout(() => setForcePoll(false), 15_000);
-      queryClient.invalidateQueries({ queryKey: ["deployments", projectId] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.deployments(projectId) });
     },
   });
 
@@ -393,7 +394,7 @@ function AppOverviewTab() {
     refetch,
     isLoading: appLoading,
   } = useQuery({
-    queryKey: ["app", projectId],
+    queryKey: queryKeys.app(projectId),
     queryFn: () => getApp(projectId),
     refetchInterval: 2000,
     retry: 1,
@@ -401,7 +402,7 @@ function AppOverviewTab() {
   });
 
   const { data: stats } = useQuery({
-    queryKey: ["app-stats", projectId],
+    queryKey: queryKeys.appStats(projectId),
     queryFn: () => getAppStats(projectId),
     refetchInterval: 2000,
     retry: 1,
@@ -414,15 +415,15 @@ function AppOverviewTab() {
   const restart = useMutation({
     mutationFn: () => restartApp(projectId),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["app", projectId] });
-      queryClient.invalidateQueries({ queryKey: ["app-stats", projectId] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.app(projectId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.appStats(projectId) });
     },
   });
 
   const stop = useMutation({
     mutationFn: () => stopApp(projectId),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["app", projectId] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.app(projectId) });
     },
   });
 

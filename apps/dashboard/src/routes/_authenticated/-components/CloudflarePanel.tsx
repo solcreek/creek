@@ -6,6 +6,7 @@ import { CheckCircle2, AlertTriangle } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { PageSection } from "@/components/page";
 import { LoadingState } from "@/components/states";
+import { queryKeys } from "@/lib/query-keys";
 
 interface CloudflareAccount {
   id: string;
@@ -49,8 +50,6 @@ const CALLBACK_ERRORS: Record<string, string> = {
   storage_failed: "Creek could not save the connection. Start again.",
 };
 
-const STATUS_KEY = ["integrations", "cloudflare"] as const;
-
 export interface CloudflareTeam {
   id: string;
   slug: string;
@@ -92,7 +91,7 @@ export function CloudflarePanel({
 }) {
   const queryClient = useQueryClient();
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
-  const statusKey = [...STATUS_KEY, team.id];
+  const statusKey = queryKeys.cloudflare.status(team);
 
   const status = useQuery({
     queryKey: statusKey,

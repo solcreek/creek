@@ -7,6 +7,7 @@ import { Card, CardPanel } from "@solcreek/ui/components/card";
 import { EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
 import { ConnectionError } from "@/components/connection-error";
 import { EmptyFrame, LoadingState } from "@/components/states";
+import { queryKeys } from "@/lib/query-keys";
 
 export const Route = createFileRoute("/_authenticated/projects/$projectId/analytics")({
   component: AnalyticsTab,
@@ -53,7 +54,7 @@ function AnalyticsTab() {
   // Traffic = AE (our tail-worker dataset — covers prod + branch + preview,
   // richer breakdowns). Primary source for requests / errors / time series.
   const traffic = useQuery({
-    queryKey: ["traffic", projectId, period],
+    queryKey: queryKeys.traffic(projectId, period),
     queryFn: () => api<TrafficResponse>(`/projects/${projectId}/metrics?period=${period}`),
     refetchInterval: 60_000,
   });
@@ -61,14 +62,14 @@ function AnalyticsTab() {
   // Performance = CF GraphQL (production scriptName only — but gives
   // CPU p50/p99 quantiles and subrequest counts that AE doesn't track).
   const performance = useQuery({
-    queryKey: ["performance", projectId, period],
+    queryKey: queryKeys.performance(projectId, period),
     queryFn: () => api<PerformanceResponse>(`/projects/${projectId}/analytics?period=${period}`),
     refetchInterval: 60_000,
   });
 
   // Cron invocation log (only if project has cron triggers)
   const { data: project } = useQuery({
-    queryKey: ["project", projectId],
+    queryKey: queryKeys.project.detail(projectId),
     queryFn: () => api<{ triggers: string | null }>(`/projects/${projectId}`),
   });
 
@@ -354,7 +355,7 @@ interface CronInvocation {
 
 function CronLogsPanel({ projectId }: { projectId: string }) {
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["cron-logs", projectId],
+    queryKey: queryKeys.cronLogs(projectId),
     queryFn: () => api<{ invocations: CronInvocation[] }>(`/projects/${projectId}/cron-logs`),
     refetchInterval: 60_000,
   });

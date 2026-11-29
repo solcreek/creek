@@ -20,6 +20,7 @@ import { EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
 import { ConfirmAction } from "@/components/confirm-action";
 import { Page, PageHeader } from "@/components/page";
 import { EmptyFrame, LoadingState } from "@/components/states";
+import { queryKeys } from "@/lib/query-keys";
 
 interface Resource {
   id: string;
@@ -67,7 +68,7 @@ export function ResourcesPanel({ kind }: { kind?: string } = {}) {
   const [createError, setCreateError] = useState<string | null>(null);
 
   const { data, isLoading } = useQuery({
-    queryKey: ["resources"],
+    queryKey: queryKeys.resources.all,
     queryFn: () => api<{ resources: Resource[] }>("/resources"),
   });
 
@@ -78,7 +79,7 @@ export function ResourcesPanel({ kind }: { kind?: string } = {}) {
       setShowCreate(false);
       setNewName("");
       setCreateError(null);
-      qc.invalidateQueries({ queryKey: ["resources"] });
+      qc.invalidateQueries({ queryKey: queryKeys.resources.all });
     },
     onError: (err) => setCreateError((err as Error).message),
   });
@@ -188,7 +189,7 @@ function ResourceRow({ resource, showKind = true }: { resource: Resource; showKi
   const [newName, setNewName] = useState(resource.name);
 
   const { data: detail } = useQuery({
-    queryKey: ["resource", resource.id],
+    queryKey: queryKeys.resources.detail(resource.id),
     queryFn: () => api<ResourceDetail>(`/resources/${resource.id}`),
   });
 
@@ -200,14 +201,14 @@ function ResourceRow({ resource, showKind = true }: { resource: Resource; showKi
       }),
     onSuccess: () => {
       setRenaming(false);
-      qc.invalidateQueries({ queryKey: ["resources"] });
-      qc.invalidateQueries({ queryKey: ["resource", resource.id] });
+      qc.invalidateQueries({ queryKey: queryKeys.resources.all });
+      qc.invalidateQueries({ queryKey: queryKeys.resources.detail(resource.id) });
     },
   });
 
   const del = useMutation({
     mutationFn: () => api(`/resources/${resource.id}`, { method: "DELETE" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["resources"] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.resources.all }),
   });
 
   const attachedTo = detail?.bindings ?? [];
