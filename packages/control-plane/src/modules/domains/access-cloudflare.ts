@@ -78,9 +78,24 @@ export async function getTeamDomain(token: string, accountId: string): Promise<s
     );
     return typeof org?.auth_domain === "string" && org.auth_domain ? org.auth_domain : null;
   } catch (err) {
-    if (err instanceof CloudflareApiError && err.status === 404) return null;
+    if (err instanceof CloudflareApiError && (err.status === 404 || isAccessNotEnabled(err))) {
+      return null;
+    }
     throw err;
   }
+}
+
+/**
+ * Cloudflare's answer on an account that never set up Zero Trust: 403 with
+ * code 9999 and "access.api.error.not_enabled" (verified 2026-11-29 on a
+ * fresh account), not a 404. It is not a missing permission: creating the
+ * organization works from there.
+ */
+export function isAccessNotEnabled(err: CloudflareApiError): boolean {
+  return (
+    err.status === 403 &&
+    err.errors.some((e) => /access\.api\.error\.not_enabled/.test(e.message ?? ""))
+  );
 }
 
 /** Set up Zero Trust with a generated team domain; returns it. */
