@@ -292,7 +292,12 @@ id = "x"
   });
 });
 
-describe("buildAndBundle — [release] migrations (#57)", () => {
+// buildAndBundle clones, installs and builds in real subprocesses (git, the
+// package manager, node). Alone a run takes about a second; under the full
+// parallel suite it took 5-10 s, past vitest's default 5 s timeout.
+const BUILD_TIMEOUT_MS = 60_000;
+
+describe("buildAndBundle — [release] migrations (#57)", { timeout: BUILD_TIMEOUT_MS }, () => {
   // A dependency-free static project in a local git repo, so clone, install
   // and build all run without network.
   function makeRepo(creekToml: string, migrations: Record<string, string>) {
@@ -401,7 +406,7 @@ describe("workerFirst", () => {
   });
 });
 
-describe("buildAndBundle — vinext Build Output", () => {
+describe("buildAndBundle — vinext Build Output", { timeout: BUILD_TIMEOUT_MS }, () => {
   // A dependency-free project in a local git repo, so clone, install and build
   // run without network. creek.toml pins the framework (no vinext dependency to
   // install); the committed Build Output is the captured create-vinext-app
