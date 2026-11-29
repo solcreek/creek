@@ -1,5 +1,5 @@
 import { describe, test, expect } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { renderDashboardApp } from "./render.js";
@@ -490,6 +490,35 @@ describe("ProtectionPanel: how people sign in", () => {
     await waitFor(() => expect(sent).not.toBeNull());
     return sent;
   }
+
+  test("a list that becomes readable while editing changes nothing the save sends", async () => {
+    mock(withMethods([GOOGLE.id], null));
+    let sent: any = null;
+    server.use(
+      http.put(`${ACCESS_URL}/managed`, async ({ request }) => {
+        sent = await request.json();
+        return HttpResponse.json({ ok: true });
+      }),
+    );
+    const { queryClient } = renderDashboardApp("/projects/proj-1/settings");
+    const heading = await screen.findByRole("heading", { name: "Protection" });
+    const panel = within(heading.closest("section")!);
+    await userEvent.click(await panel.findByRole("button", { name: "Edit" }));
+    expect(panel.queryByText("How people sign in")).toBeNull();
+
+    // The list comes back on a background refresh, the form still open.
+    server.use(http.get(ACCESS_URL, () => HttpResponse.json(withMethods([GOOGLE.id]))));
+    const isAccess = (q: { queryKey: readonly unknown[] }) => q.queryKey[2] === "access";
+    await act(() => queryClient.refetchQueries({ predicate: isAccess }));
+    // The panel has the readable list now; the open form must not take it up.
+    const cached = queryClient.getQueriesData<any>({ predicate: isAccess })[0]![1];
+    expect(cached.accountLoginMethods).toHaveLength(2);
+
+    expect(panel.queryByText("How people sign in")).toBeNull();
+    await userEvent.click(panel.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sent).not.toBeNull());
+    expect(sent).not.toHaveProperty("loginMethods");
+  });
 
   test("with one login method there is nothing to choose, and the save keeps what is saved", async () => {
     expect(await saveWithoutChoosing([OTP])).not.toHaveProperty("loginMethods");

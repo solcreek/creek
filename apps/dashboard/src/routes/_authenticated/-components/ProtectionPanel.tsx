@@ -670,8 +670,10 @@ function ProtectionForm({
   const [paths, setPaths] = useState(bypassPaths.join("\n"));
   const [accountId, setAccountId] = useState(m?.accountId ?? accounts[0]?.id ?? "");
   // Choosing needs the account's list, known once a setup exists and Creek
-  // may read it; until then the sign-in page offers all of them.
-  const methods = initial?.accountLoginMethods ?? [];
+  // may read it; until then the sign-in page offers all of them. Taken once,
+  // with the selection: a refresh while editing must not show a chooser the
+  // selection was not made from (an untouched save would then offer all).
+  const [methods] = useState(() => initial?.accountLoginMethods ?? []);
   const [loginMethods, setLoginMethods] = useState<string[]>(
     (m?.loginMethods ?? []).filter((id) => methods.some((x) => x.id === id)),
   );
