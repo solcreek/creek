@@ -6,7 +6,6 @@ import { NewProjectDialog } from "@/components/new-project-dialog";
 import { Folder, RotateCw, Square, Loader2 } from "lucide-react";
 import { Button } from "@solcreek/ui/components/button";
 import {
-  Empty,
   EmptyContent,
   EmptyDescription,
   EmptyHeader,
@@ -15,6 +14,7 @@ import {
 } from "@solcreek/ui/components/empty";
 import { ConnectionError } from "@/components/connection-error";
 import { Page, PageHeader } from "@/components/page";
+import { EmptyFrame, LoadingRows } from "@/components/states";
 
 export const Route = createFileRoute("/_authenticated/projects/")({
   component: ProjectsListPage,
@@ -59,7 +59,7 @@ function ProjectsListPage() {
       {!isLoading && error && !apps ? (
         <ConnectionError error={error} onRetry={() => refetch()} />
       ) : isLoading && !apps ? (
-        <p className="text-muted-foreground">Loading...</p>
+        <LoadingRows />
       ) : !apps?.length ? (
         <EmptyState mode={mode} />
       ) : (
@@ -83,7 +83,7 @@ function ProjectsListPage() {
 
 function EmptyState({ mode }: { mode: string }) {
   return (
-    <Empty className="gap-4 rounded-xl border border-dashed">
+    <EmptyFrame>
       <EmptyHeader>
         <EmptyMedia variant="icon">
           <Folder />
@@ -103,7 +103,7 @@ function EmptyState({ mode }: { mode: string }) {
           {mode === "creekd" ? "creek deploy --server <url>" : "npx creek deploy"}
         </div>
       </EmptyContent>
-    </Empty>
+    </EmptyFrame>
   );
 }
 

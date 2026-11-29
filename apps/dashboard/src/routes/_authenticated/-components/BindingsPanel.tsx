@@ -13,10 +13,11 @@ import { Button } from "@solcreek/ui/components/button";
 import { Badge } from "@solcreek/ui/components/badge";
 import { Input } from "@solcreek/ui/components/input";
 import { Card, CardPanel } from "@solcreek/ui/components/card";
-import { Empty, EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
+import { EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
 import { ConnectionError } from "@/components/connection-error";
 import { ConfirmAction } from "@/components/confirm-action";
 import { PageSection } from "@/components/page";
+import { EmptyFrame, LoadingState } from "@/components/states";
 
 interface Resource {
   id: string;
@@ -161,17 +162,17 @@ export function BindingsPanel({ projectId }: { projectId: string }) {
         )}
 
         {isLoading ? (
-          <p className="text-xs text-muted-foreground">Loading…</p>
+          <LoadingState />
         ) : bindingsError ? (
           <ConnectionError error={bindingsError} onRetry={() => refetchBindings()} />
         ) : !bindings?.bindings?.length ? (
-          <Empty className="rounded-xl border border-dashed py-6 md:py-8">
+          <EmptyFrame>
             <EmptyHeader>
               <EmptyDescription>
                 No resources attached. Create one in team Settings → Resources, then attach it here.
               </EmptyDescription>
             </EmptyHeader>
-          </Empty>
+          </EmptyFrame>
         ) : (
           <Card render={<ul />} className="divide-y divide-border">
             {bindings.bindings.map((b) => (

@@ -2,9 +2,10 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@solcreek/ui/components/button";
 import { Card, CardPanel } from "@solcreek/ui/components/card";
-import { CheckCircle2, AlertTriangle, Loader2 } from "lucide-react";
+import { CheckCircle2, AlertTriangle } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { PageSection } from "@/components/page";
+import { LoadingState } from "@/components/states";
 
 interface CloudflareAccount {
   id: string;
@@ -157,9 +158,7 @@ export function CloudflarePanel({
           )}
 
           {status.isLoading ? (
-            <p className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" /> Loading…
-            </p>
+            <LoadingState />
           ) : status.error ? (
             <p className="text-sm text-destructive">
               Could not load the Cloudflare connection: {errorMessage(status.error)}

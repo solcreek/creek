@@ -6,7 +6,8 @@ import { getAppLogs } from "@/lib/adapter";
 import { useApiMode } from "@/lib/api-context";
 import { ConnectionError } from "@/components/connection-error";
 import { Button } from "@solcreek/ui/components/button";
-import { Empty, EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
+import { EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
+import { EmptyFrame, LoadingState } from "@/components/states";
 
 /**
  * Logs tab — read the R2-archived per-tenant log stream + optional
@@ -120,13 +121,13 @@ function CreekdLogsTab() {
       </div>
 
       {isLoading && !logs ? (
-        <p className="text-sm text-muted-foreground">Loading...</p>
+        <LoadingState />
       ) : parsed.length === 0 ? (
-        <Empty className="rounded-xl border border-dashed py-8 md:py-10">
+        <EmptyFrame>
           <EmptyHeader>
             <EmptyDescription>No log output yet.</EmptyDescription>
           </EmptyHeader>
-        </Empty>
+        </EmptyFrame>
       ) : showRaw ? (
         <pre className="max-h-[600px] overflow-auto rounded-md bg-code-bg p-4 font-mono text-xs leading-relaxed">
           {logs}
@@ -302,17 +303,17 @@ function LogsTab() {
       )}
 
       {historical.isLoading && !historical.data ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <LoadingState />
       ) : historical.error && merged.length === 0 ? (
         <ConnectionError error={historical.error} onRetry={() => historical.refetch()} />
       ) : merged.length === 0 ? (
-        <Empty className="rounded-xl border border-dashed py-8 md:py-10">
+        <EmptyFrame>
           <EmptyHeader>
             <EmptyDescription>
               No log entries match. Try widening the range or clearing filters.
             </EmptyDescription>
           </EmptyHeader>
-        </Empty>
+        </EmptyFrame>
       ) : (
         <div className="space-y-1">
           {merged.map((entry, i) => (

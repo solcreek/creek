@@ -19,7 +19,6 @@ import { Menu, MenuPopup, MenuItem, MenuTrigger } from "@solcreek/ui/components/
 import { Button } from "@solcreek/ui/components/button";
 import { Badge } from "@solcreek/ui/components/badge";
 import {
-  Empty,
   EmptyContent,
   EmptyDescription,
   EmptyHeader,
@@ -37,6 +36,7 @@ import {
 } from "lucide-react";
 import { BuildLogPanel } from "./-components/BuildLogPanel";
 import { ConnectionError } from "@/components/connection-error";
+import { EmptyFrame, LoadingRows, LoadingState } from "@/components/states";
 
 export const Route = createFileRoute("/_authenticated/projects/$projectId/")({
   component: ProjectIndexTab,
@@ -176,7 +176,7 @@ function DeploymentsTab() {
   );
 
   if (isLoading) {
-    return <p className="text-muted-foreground">Loading...</p>;
+    return <LoadingRows />;
   }
 
   if (!deployments?.length) {
@@ -187,7 +187,7 @@ function DeploymentsTab() {
           {deployButton}
         </div>
         {deployError && <p className="text-sm text-destructive">Deploy failed: {deployError}</p>}
-        <Empty className="gap-4 rounded-xl border border-dashed">
+        <EmptyFrame>
           <EmptyHeader>
             <EmptyTitle role="heading" aria-level={3}>
               No deployments yet
@@ -205,7 +205,7 @@ function DeploymentsTab() {
               </div>
             </EmptyContent>
           )}
-        </Empty>
+        </EmptyFrame>
       </div>
     );
   }
@@ -428,7 +428,7 @@ function AppOverviewTab() {
 
   if (!appLoading && error && !app)
     return <ConnectionError error={error} onRetry={() => refetch()} />;
-  if (!app) return <p className="text-muted-foreground">Loading...</p>;
+  if (!app) return <LoadingState />;
 
   const status = String(app.status);
 

@@ -12,6 +12,7 @@ import { ProtectionPanel } from "./-components/ProtectionPanel";
 import { useFeatures } from "@/lib/api-context";
 import { useCurrentTeam } from "@/lib/auth";
 import { PageSection } from "@/components/page";
+import { LoadingState } from "@/components/states";
 
 function GithubIcon({ className }: { className?: string }) {
   return (
@@ -80,7 +81,7 @@ function GitHubConnectionSection({ projectId }: { projectId: string }) {
       <Card>
         <CardPanel>
           {isLoading ? (
-            <p className="text-sm text-muted-foreground">Loading…</p>
+            <LoadingState />
           ) : data?.connection ? (
             <ConnectionDetails
               connection={data.connection}

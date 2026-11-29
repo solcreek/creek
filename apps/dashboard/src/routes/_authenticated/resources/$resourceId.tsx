@@ -6,9 +6,10 @@ import { Button } from "@solcreek/ui/components/button";
 import { Badge } from "@solcreek/ui/components/badge";
 import { Input } from "@solcreek/ui/components/input";
 import { Card, CardPanel } from "@solcreek/ui/components/card";
-import { Empty, EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
+import { EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
 import { ConfirmAction } from "@/components/confirm-action";
 import { backLinkClass, Page, PageHeader, PageSection } from "@/components/page";
+import { EmptyFrame, LoadingState } from "@/components/states";
 
 interface ResourceDetail {
   id: string;
@@ -54,7 +55,7 @@ function ResourceDetailPage() {
   if (isLoading) {
     return (
       <Page width="narrow">
-        <p className="text-sm text-muted-foreground">Loading...</p>
+        <LoadingState />
       </Page>
     );
   }
@@ -324,7 +325,7 @@ function BindingsSection({ resource }: { resource: ResourceDetail }) {
       )}
 
       {resource.bindings.length === 0 ? (
-        <Empty className="rounded-xl border border-dashed py-6 md:py-8">
+        <EmptyFrame>
           <EmptyHeader>
             <EmptyDescription>
               Not attached to any project. Click Attach above or use{" "}
@@ -334,7 +335,7 @@ function BindingsSection({ resource }: { resource: ResourceDetail }) {
               .
             </EmptyDescription>
           </EmptyHeader>
-        </Empty>
+        </EmptyFrame>
       ) : (
         <Card className="divide-y divide-border">
           {resource.bindings.map((b) => (

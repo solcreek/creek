@@ -9,6 +9,7 @@ import { Card, CardPanel } from "@solcreek/ui/components/card";
 import { useFeatures } from "@/lib/api-context";
 import { CloudflarePanel } from "./-components/CloudflarePanel";
 import { Page, PageHeader, PageSection } from "@/components/page";
+import { LoadingState } from "@/components/states";
 
 // The Cloudflare OAuth callback returns here with ?cloudflare=connected or ?cloudflare_error=<code>.
 interface SettingsSearch {
@@ -137,7 +138,7 @@ function MembersList() {
     <PageSection title="Members">
       <Card>
         {members === null ? (
-          <p className="p-4 text-sm text-muted-foreground">Loading…</p>
+          <LoadingState className="p-4" />
         ) : members.length === 0 ? (
           <p className="p-4 text-sm text-muted-foreground">No members found.</p>
         ) : (
