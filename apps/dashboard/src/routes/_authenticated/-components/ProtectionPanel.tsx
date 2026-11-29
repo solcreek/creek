@@ -387,6 +387,8 @@ function ManagedSummary({
             The project's {changed.join(" and ")} changed since Cloudflare was last updated, so
             Access still uses the old list. Creek updates it within a few minutes; if this stays,
             update it now to see what is in the way.
+            {m.outOfSync.hostnames &&
+              " Until then, a custom domain Access does not cover yet is closed to everyone."}
           </p>
           <Button size="sm" variant="outline" className="mt-2" onClick={onSync} disabled={syncing}>
             {syncing ? "Updating…" : "Update Cloudflare"}
