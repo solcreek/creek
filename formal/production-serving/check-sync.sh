@@ -6,7 +6,7 @@
 set -euo pipefail
 
 # Move this forward only after confirming the model describes the code at the new commit.
-SYNC_COMMIT="7cdce7d3f14dd212417c24f3349aa24c7962c035"
+SYNC_COMMIT="580fca40d3fef05415f533c89f2e140231697cb7"
 
 # Every file an action or comment in ProductionServing.tla points to.
 COVERED=(
