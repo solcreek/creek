@@ -7,6 +7,7 @@ import {
   productionScriptName,
 } from "./parse.js";
 import { runCronTick } from "./cron.js";
+import { deliverQueueBatch } from "./queue.js";
 import { inferContentType } from "@solcreek/deploy-core/content-type";
 import {
   ACCESS_JWT_HEADER,
@@ -777,5 +778,10 @@ export default {
   /** Every minute (wrangler.toml): fire the projects' cron schedules due now. */
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {
     await runCronTick(env, controller.scheduledTime);
+  },
+
+  /** A batch of a project queue this worker consumes (queue.ts). */
+  async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+    await deliverQueueBatch(env, batch);
   },
 };
