@@ -275,7 +275,11 @@ export interface AccessUser {
 }
 
 const USERS_PAGE = 100;
-/** More users than this is far past any plan Creek's customers are on; stop reading. */
+/**
+ * Read at most this many pages. Users stay listed after their seat is freed,
+ * so an old account can have far more users than seats; past this the list is
+ * reported as unreadable rather than read without end.
+ */
 const USERS_MAX_PAGES = 50;
 
 /**
@@ -301,9 +305,15 @@ export async function listAccessUsers(token: string, accountId: string): Promise
         gatewaySeat: u.gateway_seat === true,
       });
     }
-    if (batch.length < USERS_PAGE) break;
+    if (batch.length < USERS_PAGE) return users;
   }
-  return users;
+  // Every page was full: there may be more. A partial list must not pass for
+  // the whole one (it would undercount seats and miss some to free).
+  throw new CloudflareApiError(
+    200,
+    [{ message: `more than ${USERS_PAGE * USERS_MAX_PAGES} users; read stopped` }],
+    "listing Zero Trust users",
+  );
 }
 
 /**

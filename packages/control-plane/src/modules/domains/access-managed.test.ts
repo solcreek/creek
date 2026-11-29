@@ -876,6 +876,18 @@ describe("GET /projects/:id/access on a managed project", () => {
     expect((await get()).seats).toEqual({ used: 2, freePlanLimit: 50 });
   });
 
+  test("a user list too long to read whole reports seats as unknown, not a partial count", async () => {
+    // The fake answers every page with the same 100 users: the list never ends.
+    for (let i = 0; i < 100; i++) {
+      cf.users.set(`u${i}@x.io`, { seat_uid: `s${i}`, access_seat: true, gateway_seat: false });
+    }
+    await connect([...ALL_SCOPES, "access-users.read"]);
+    await put({ emails: ["a@x.io"] });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect((await get()).seats).toBeNull();
+  });
+
   test("seats are null without access-users.read, and nothing is asked", async () => {
     await connect();
     await put({ emails: ["a@x.io"] });
