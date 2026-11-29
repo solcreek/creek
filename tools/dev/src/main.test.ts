@@ -1,0 +1,289 @@
+// The CLI rubric's rules, as tests of ./dev. Every case spawns the tool with
+// stdin at EOF, a timeout and its own CREEK_DEV_HOME. None starts the heavy
+// work (vitest, TLC, servers): they stop at help, argument checks, dry runs
+// and the commands' own state.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, describe, test } from "vitest";
+
+const bin = fileURLToPath(new URL("../bin/dev", import.meta.url));
+type Result = { out: string; err: string; code: number | null };
+type Opts = { cwd?: string; env?: Record<string, string> };
+
+const sandboxes: string[] = [];
+const sandbox = () => {
+  const d = mkdtempSync(join(tmpdir(), "creek-dev-test-"));
+  sandboxes.push(d);
+  return d;
+};
+afterAll(() => {
+  for (const d of sandboxes) rmSync(d, { recursive: true, force: true });
+});
+
+function run(args: string[], opts: Opts = {}): Promise<Result> {
+  return new Promise((done, fail) => {
+    const child = spawn(process.execPath, ["--no-warnings", bin, ...args], {
+      cwd: opts.cwd ?? sandbox(),
+      env: { ...process.env, NO_COLOR: "1", CREEK_DEV_HOME: sandbox(), ...opts.env },
+    });
+    let out = "";
+    let err = "";
+    child.stdout.setEncoding("utf8").on("data", (d) => (out += d));
+    child.stderr.setEncoding("utf8").on("data", (d) => (err += d));
+    child.stdin.end();
+    const timer = setTimeout(() => child.kill("SIGKILL"), 20_000);
+    child.on("error", fail);
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      done({ out, err, code });
+    });
+  });
+}
+const runAll = (cases: string[][], opts?: Opts) => Promise.all(cases.map((a) => run(a, opts)));
+const json = (r: Result) => JSON.parse(r.out);
+
+const COMMANDS = [
+  "doctor",
+  "test",
+  "check",
+  "format",
+  "shots",
+  "model",
+  "up",
+  "down",
+  "cli",
+  "status",
+  "describe",
+];
+const MUTATING = ["format", "up", "down"];
+
+describe("./dev contract", { timeout: 60_000 }, () => {
+  test.concurrent("help goes to stdout and exits 0, before any action", async () => {
+    const cases = [
+      ["--help"],
+      ["-h"],
+      ["help"],
+      ["help", "up"],
+      ...COMMANDS.map((c) => [c, "--help"]),
+      ["up", "-h"],
+    ];
+    for (const [i, r] of (await runAll(cases)).entries()) {
+      const what = cases[i].join(" ");
+      assert.equal(r.code, 0, what);
+      assert.match(r.out, /Usage:/, what);
+      assert.equal(r.err, "", what);
+      for (const line of r.out.split("\n")) assert.ok(line.length <= 100, `${what}: ${line}`);
+    }
+  });
+
+  test.concurrent("help on a mutating command needs no --yes and changes nothing", async () => {
+    const home = sandbox();
+    for (const c of MUTATING)
+      assert.equal((await run([c, "--help"], { env: { CREEK_DEV_HOME: home } })).code, 0);
+    assert.equal(existsSync(join(home, "state")), false); // cache: Node's compile cache only
+  });
+
+  test.concurrent("usage errors exit 2 with a short message on stderr", async () => {
+    const cases = [
+      ["--zz"],
+      ["nope"],
+      ["help", "zz"],
+      ["help", "a", "b"],
+      ["--version", "zz"],
+      ["describe", "zz"],
+      ["doctor", "x"],
+      ["doctor", "--zz"],
+      ["model", "x"],
+      ["status", "x"],
+      ["status", "--limit", "x"],
+      ["test", "--repeat", "x"],
+      ["test", "--repeat", "0"],
+      ["test", "A\u0007"],
+      ["check", "nope"],
+      ["check", "--zz"],
+      ["shots", "--viewports", "tablet"],
+      ["shots", "x"],
+      ["cli"],
+      ["cli", "--run", "Bad_Name", "--", "whoami"],
+      // A mutating command gets --dry-run, or the missing-flag check would answer first.
+      ["up", "Bad_Name", "--dry-run"],
+      ["up", "a", "b", "--dry-run"],
+      ["up", "--dry-run", "--zz"],
+      ["down", "a", "b", "--dry-run"],
+      ["format", "--dry-run", "--zz"],
+      ["format", "", "--dry-run"],
+    ];
+    for (const [i, r] of (await runAll(cases)).entries()) {
+      const what = cases[i].join(" ");
+      assert.equal(r.code, 2, `${what}: ${r.err}`);
+      assert.equal(r.out, "", what);
+      assert.match(r.err, /--help/, what);
+      assert.ok(r.err.trim().split("\n").length <= 2, `${what}: ${r.err}`);
+    }
+  });
+
+  test.concurrent("--version prints a version", async () => {
+    assert.match((await run(["--version"])).out, /^dev \d+\.\d+\.\d+\n$/);
+  });
+
+  test.concurrent("--json is one document, before or after the command, failures included", async () => {
+    const home = sandbox();
+    const env = { CREEK_DEV_HOME: home };
+    const [after, before] = await runAll(
+      [
+        ["status", "--json"],
+        ["--json", "status"],
+      ],
+      { env },
+    );
+    assert.deepEqual(json(after), json(before));
+    for (const args of [
+      ["doctor", "x", "--json"],
+      ["up", "--json"],
+      ["cli", "--json", "--", "whoami"],
+    ]) {
+      const r = await run(args, { env });
+      assert.notEqual(r.code, 0, args.join(" "));
+      assert.deepEqual(Object.keys(json(r)).sort(), ["error", "usage"], args.join(" "));
+    }
+  });
+
+  test.concurrent("a mutating command neither acts nor prompts without exactly one of --dry-run and --yes", async () => {
+    for (const c of MUTATING)
+      for (const flags of [[], ["--dry-run", "--yes"]]) {
+        const home = sandbox();
+        const r = await run([c, ...flags], { env: { CREEK_DEV_HOME: home } });
+        assert.equal(r.code, 2, `${c} ${flags.join(" ")}`);
+        assert.match(r.err, /--dry-run/);
+        assert.equal(existsSync(join(home, "state")), false); // cache: Node's compile cache only
+      }
+  });
+
+  test.concurrent("up --dry-run says what it would start and writes nothing", async () => {
+    const home = sandbox();
+    const r = await run(["up", "demo", "--dashboard", "--seed", "--dry-run", "--json"], {
+      env: { CREEK_DEV_HOME: home },
+    });
+    assert.equal(r.code, 0, r.err);
+    const d = json(r);
+    assert.deepEqual([d.name, d.changed, d.dryRun], ["demo", true, true]);
+    assert.equal(d.dir, join(home, "state", "runs", "demo"));
+    assert.ok(d.would.some((w: string) => /dashboard/.test(w)));
+    assert.equal(existsSync(join(home, "state")), false); // cache: Node's compile cache only
+  });
+
+  test.concurrent("down of nothing is a success that changed nothing, and so is a rerun", async () => {
+    const env = { CREEK_DEV_HOME: sandbox() };
+    for (const flags of [["--dry-run"], ["--yes"], ["--yes"]]) {
+      const r = await run(["down", ...flags, "--json"], { env });
+      assert.equal(r.code, 0, r.err);
+      assert.deepEqual([json(r).changed, json(r).stopped], [false, []]);
+    }
+  });
+
+  test.concurrent("down removes a run left without processes", async () => {
+    const home = sandbox();
+    const dir = join(home, "state", "runs", "left");
+    mkdirSync(dir, { recursive: true });
+    const dry = json(
+      await run(["down", "left", "--dry-run", "--json"], { env: { CREEK_DEV_HOME: home } }),
+    );
+    assert.deepEqual([dry.changed, dry.stopped, existsSync(dir)], [true, [], true]);
+    const yes = json(
+      await run(["down", "left", "--yes", "--json"], { env: { CREEK_DEV_HOME: home } }),
+    );
+    assert.deepEqual([yes.changed, existsSync(dir)], [true, false]);
+  });
+
+  test.concurrent("status lists nothing as an empty list; an unreadable run is partial", async () => {
+    const home = sandbox();
+    const env = { CREEK_DEV_HOME: home };
+    const empty = await run(["status", "--json"], { env });
+    assert.equal(empty.code, 0);
+    assert.deepEqual(json(empty), { items: [], total: 0, shown: 0, truncated: false });
+    mkdirSync(join(home, "state", "runs", "broken"), { recursive: true });
+    const partial = await run(["status", "--json"], { env });
+    assert.equal(partial.code, 3);
+    assert.equal(json(partial).problems.length, 1);
+    assert.match(json(partial).problems[0].input, /broken$/);
+  });
+
+  test.concurrent("cli against a run that is not up fails and says how to start one", async () => {
+    const r = await run(["cli", "--json", "--", "whoami"]);
+    assert.equal(r.code, 1);
+    assert.match(json(r).error, /not up; start it: \.\/dev up/);
+  });
+
+  test.concurrent("a held lock is busy (exit 4) and starts nothing", async () => {
+    const home = sandbox();
+    mkdirSync(join(home, "state", "runs", "default.lock"), { recursive: true });
+    const r = await run(["up", "--yes", "--json"], { env: { CREEK_DEV_HOME: home } });
+    assert.equal(r.code, 4, r.err);
+    assert.match(json(r).error, /locked by another run/);
+    assert.equal(existsSync(join(home, "state", "runs", "default")), false);
+  });
+
+  test.concurrent("format refuses a path that is missing or outside the repository before running", async () => {
+    const outside = sandbox();
+    const [missing, away] = await runAll([
+      ["format", "no/such/path", "--dry-run", "--json"],
+      ["format", outside, "--dry-run", "--json"],
+    ]);
+    assert.equal(missing.code, 1);
+    assert.match(json(missing).error, /no such file or directory/);
+    assert.equal(away.code, 1);
+    assert.match(json(away).error, /outside the repository/);
+  });
+
+  test.concurrent("describe lists every command, its args and flags as --help shows them", async () => {
+    type Flag = { name: string };
+    const d = json(await run(["describe"]));
+    const names = (flags: Flag[]) => flags.map((f) => f.name).sort();
+    assert.deepEqual(Object.keys(d).sort(), [
+      "commands",
+      "exitCodes",
+      "flags",
+      "name",
+      "summary",
+      "version",
+    ]);
+    assert.deepEqual(d.exitCodes, { ok: 0, failed: 1, usage: 2, partial: 3, busy: 4, failing: 5 });
+    assert.deepEqual(names(d.flags), ["help", "json", "version"]);
+    assert.deepEqual(
+      d.commands.map((c: { name: string }) => c.name),
+      COMMANDS,
+    );
+    for (const c of d.commands) {
+      assert.deepEqual(Object.keys(c).sort(), [
+        "args",
+        "commands",
+        "examples",
+        "flags",
+        "mutates",
+        "name",
+        "summary",
+        "usage",
+      ]);
+      assert.equal(c.mutates, MUTATING.includes(c.name), c.name);
+      assert.ok(c.examples.length > 0, c.name);
+      const flags = names(c.flags);
+      assert.ok(flags.includes("json") && flags.includes("help"), c.name);
+      assert.equal(flags.includes("dry-run") && flags.includes("yes"), c.mutates, c.name);
+    }
+    const test = d.commands.find((c: { name: string }) => c.name === "test");
+    assert.deepEqual(
+      test.flags.find((f: Flag) => f.name === "repeat"),
+      {
+        name: "repeat",
+        short: null,
+        type: "integer",
+        default: "1",
+        description: "run it N times and count each test's failures (finds flaky tests)",
+      },
+    );
+  });
+});
