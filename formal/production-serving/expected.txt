@@ -9,7 +9,7 @@ rollback            pass
 promote             pass
 concurrent          pass
 failures            pass
-failures-active     violates ProductionIsActive
+failures-active     pass
 legacy-rollback     violates ServesProduction
 legacy-promote      violates ServesProduction
 legacy-concurrent   violates ServesProduction

@@ -9,13 +9,13 @@ A TLA+ model of one project's production deploys, checked with TLC.
 
 Every deploy uploads two Workers for Platforms scripts (`deployWithAssets`, `deploy.ts`): an immutable `{project}-{shortId}-{team}`, then the mutable `{project}-{team}`. The dispatch worker (`packages/dispatch-worker/src/index.ts`, `resolveRoute`, `productionScriptName`) serves a production hostname, and a project's custom domains, from the **immutable script of the deployment `productionDeploymentId` points at**. A deploy's activation, promote and rollback all move that pointer, so all of them change what is served, within the dispatch worker's route cache (60 s).
 
-The mutable script still receives every production deploy: cron triggers and the queue consumer run there.
+The mutable script still receives every production deploy, but nothing runs on it. Cloudflare never delivered cron or queue events to a namespaced script; dispatch-worker now delivers cron (#174) and queue batches (#179) to the pointer's immutable script too.
 
 The model has a constant `RouteByPointer`. `TRUE` is the current routing. `FALSE` is the routing before it, when production was served from the mutable script, which only a deploy writes; the `legacy-*` scenarios keep it so the check is seen to fail on the bugs that routing caused.
 
 ## Findings
 
-Each one is the shortest path TLC found. Findings 1-4 were replayed against the real `runDeployJob` and routes in `replay.test.ts.txt` (see "Replay").
+Each one is the shortest path TLC found. Findings 1-4 were replayed against the real `runDeployJob` and routes in `replay.test.ts.txt` (see "Replay"). All four are fixed.
 
 Fixed by routing production by the pointer (now `pass`; the `legacy-*` scenarios still show them):
 
@@ -23,11 +23,11 @@ Fixed by routing production by the pointer (now `pass`; the `legacy-*` scenarios
 2. **Two production deploys at once could leave the URL and the pointer apart** (`legacy-concurrent`). Nothing stops two jobs for one project. Deploy 1 uploads the production script, then deploy 2 does; deploy 2 activates, then deploy 1 does: the URL served deploy 2, Creek said deploy 1.
 3. **A deploy that failed after its production upload stayed live, marked failed** (`legacy-failures`). Deploy 2 uploads the production script, then its activation batch fails (D1 error) or its job dies: the URL served deploy 2, which is `failed`; Creek said deploy 1.
 
-Open:
+Fixed by treating the activation batch as the deploy's commit point (now `pass`):
 
-4. **A deploy can be production and `failed` at once** (`failures-active`). The activation batch commits, then the manifest write to R2 throws. `failDeployment` marks the production deployment `failed`. It is still served (its script exists); the status is wrong.
+4. **A deploy could be production and `failed` at once** (`failures-active`). The activation batch committed, then the manifest write to R2 threw, and `failDeployment` marked the served production deployment `failed`. The manifest write is now caught and logged as a warning (`deploy-job.ts`); nothing after the batch can fail the deployment.
 
-Not covered by this model, and still true of the mutable script: cron triggers and the queue consumer run the latest production deploy's code, not the deployment the pointer names, after a rollback or promote.
+Fixed outside this model: cron and queue events were never delivered. Cloudflare ignores cron triggers on a Workers for Platforms script and cannot register a namespaced script as a queue consumer, so neither ever ran, on the mutable script or any other. dispatch-worker now delivers both to the immutable script of the deployment the pointer names (#174, #179), so they follow rollback and promote like traffic does.
 
 ## Scope, bounds, assumptions
 
