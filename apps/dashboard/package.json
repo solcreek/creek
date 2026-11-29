@@ -7,7 +7,6 @@
     "dev": "vite --port 3000",
     "build": "vite build && tsc --noEmit",
     "preview": "vite preview",
-    "screenshots": "node scripts/screenshots.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "generate:api": "openapi-typescript ../../../creekd/api/openapi.yaml -o src/lib/generated/creekd.d.ts"
