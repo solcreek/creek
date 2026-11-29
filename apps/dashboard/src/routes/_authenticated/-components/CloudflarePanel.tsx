@@ -4,6 +4,7 @@ import { Button } from "@solcreek/ui/components/button";
 import { Card, CardPanel } from "@solcreek/ui/components/card";
 import { CheckCircle2, AlertTriangle, Loader2 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { PageSection } from "@/components/page";
 
 interface CloudflareAccount {
   id: string;
@@ -136,10 +137,7 @@ export function CloudflarePanel({
   const data = status.data;
 
   return (
-    <section>
-      <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-        Cloudflare
-      </h2>
+    <PageSection title="Cloudflare">
       <Card>
         <CardPanel className="space-y-4">
           <p className="text-sm text-muted-foreground">
@@ -281,7 +279,7 @@ export function CloudflarePanel({
           )}
         </CardPanel>
       </Card>
-    </section>
+    </PageSection>
   );
 }
 

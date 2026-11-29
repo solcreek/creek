@@ -8,6 +8,7 @@ import { Input } from "@solcreek/ui/components/input";
 import { Card, CardPanel } from "@solcreek/ui/components/card";
 import { Empty, EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
 import { ConfirmAction } from "@/components/confirm-action";
+import { backLinkClass, Page, PageHeader, PageSection } from "@/components/page";
 
 interface ResourceDetail {
   id: string;
@@ -52,15 +53,15 @@ function ResourceDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="p-4 md:p-6">
+      <Page width="narrow">
         <p className="text-sm text-muted-foreground">Loading...</p>
-      </div>
+      </Page>
     );
   }
 
   if (error || !data) {
     return (
-      <div className="p-4 md:p-6">
+      <Page width="narrow">
         <p className="text-sm text-destructive">Resource not found.</p>
         <Link
           to="/resources/database"
@@ -68,41 +69,41 @@ function ResourceDetailPage() {
         >
           Back to Resources
         </Link>
-      </div>
+      </Page>
     );
   }
 
   const kindPath = data.kind as "database" | "storage" | "cache" | "ai";
 
   return (
-    <div className="p-4 md:p-6">
-      <div className="mb-1">
-        <Link
-          to={`/resources/${kindPath}`}
-          className="text-xs text-muted-foreground hover:text-foreground"
-        >
-          &larr; {KIND_LABELS[data.kind] ?? data.kind}
-        </Link>
-      </div>
-
-      <div className="mb-6 flex items-center gap-3">
-        <h1 className="text-xl font-semibold font-mono">{data.name}</h1>
-        <Badge variant="outline" size="sm">
-          {data.kind}
-        </Badge>
-        <Badge variant={data.status === "active" ? "success" : "warning"} size="sm">
-          {data.status}
-        </Badge>
-      </div>
-
-      <div className="max-w-2xl space-y-8">
+    <Page width="narrow">
+      <PageHeader
+        back={
+          <Link to={`/resources/${kindPath}`} className={backLinkClass}>
+            &larr; {KIND_LABELS[data.kind] ?? data.kind}
+          </Link>
+        }
+        title={data.name}
+        titleClassName="font-mono"
+        badges={
+          <>
+            <Badge variant="outline" size="sm">
+              {data.kind}
+            </Badge>
+            <Badge variant={data.status === "active" ? "success" : "warning"} size="sm">
+              {data.status}
+            </Badge>
+          </>
+        }
+      />
+      <div className="space-y-8">
         <MetadataSection resource={data} />
         <MetricsSection resourceId={resourceId} kind={data.kind} />
         <BindingsSection resource={data} />
         <RenameSection resource={data} />
         <DeleteSection resource={data} />
       </div>
-    </div>
+    </Page>
   );
 }
 
@@ -132,10 +133,7 @@ function MetadataSection({ resource }: { resource: ResourceDetail }) {
   ];
 
   return (
-    <section>
-      <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-        Details
-      </h2>
+    <PageSection title="Details">
       <Card className="divide-y divide-border">
         {rows.map((row) => (
           <div key={row.label} className="flex items-center justify-between px-4 py-2.5">
@@ -146,7 +144,7 @@ function MetadataSection({ resource }: { resource: ResourceDetail }) {
           </div>
         ))}
       </Card>
-    </section>
+    </PageSection>
   );
 }
 
@@ -159,12 +157,9 @@ function MetricsSection({ resourceId, kind }: { resourceId: string; kind: string
 
   if (isLoading) {
     return (
-      <section>
-        <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-          Usage
-        </h2>
+      <PageSection title="Usage">
         <p className="text-xs text-muted-foreground">Loading metrics...</p>
-      </section>
+      </PageSection>
     );
   }
 
@@ -192,10 +187,7 @@ function MetricsSection({ resourceId, kind }: { resourceId: string; kind: string
   if (metrics.length === 0) return null;
 
   return (
-    <section>
-      <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-        Usage
-      </h2>
+    <PageSection title="Usage">
       <div className="grid grid-cols-3 gap-3">
         {metrics.map((m) => (
           <Card key={m.label}>
@@ -206,7 +198,7 @@ function MetricsSection({ resourceId, kind }: { resourceId: string; kind: string
           </Card>
         ))}
       </div>
-    </section>
+    </PageSection>
   );
 }
 
@@ -263,18 +255,16 @@ function BindingsSection({ resource }: { resource: ResourceDetail }) {
   });
 
   return (
-    <section>
-      <div className="mb-3 flex items-center justify-between">
-        <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-          Attached Projects
-        </h2>
-        {!attaching && (
+    <PageSection
+      title="Attached Projects"
+      actions={
+        !attaching && (
           <Button size="sm" variant="ghost" onClick={() => setAttaching(true)}>
             Attach
           </Button>
-        )}
-      </div>
-
+        )
+      }
+    >
       {attaching && (
         <Card className="mb-3">
           <CardPanel className="space-y-3 p-4">
@@ -384,7 +374,7 @@ function BindingsSection({ resource }: { resource: ResourceDetail }) {
           ))}
         </Card>
       )}
-    </section>
+    </PageSection>
   );
 }
 
@@ -407,10 +397,7 @@ function RenameSection({ resource }: { resource: ResourceDetail }) {
   });
 
   return (
-    <section>
-      <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-        Rename
-      </h2>
+    <PageSection title="Rename">
       <Card>
         <CardPanel>
           {editing ? (
@@ -459,7 +446,7 @@ function RenameSection({ resource }: { resource: ResourceDetail }) {
           )}
         </CardPanel>
       </Card>
-    </section>
+    </PageSection>
   );
 }
 
@@ -477,10 +464,7 @@ function DeleteSection({ resource }: { resource: ResourceDetail }) {
   });
 
   return (
-    <section>
-      <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-destructive">
-        Danger Zone
-      </h2>
+    <PageSection title="Danger Zone" tone="danger">
       <Card className="border-destructive/30">
         <CardPanel>
           {hasBindings ? (
@@ -521,6 +505,6 @@ function DeleteSection({ resource }: { resource: ResourceDetail }) {
           )}
         </CardPanel>
       </Card>
-    </section>
+    </PageSection>
   );
 }

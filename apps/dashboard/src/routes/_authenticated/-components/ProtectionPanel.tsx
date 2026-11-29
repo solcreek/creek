@@ -6,6 +6,7 @@ import { Textarea } from "@solcreek/ui/components/textarea";
 import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, ShieldCheck } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import type { CloudflareStatus, CloudflareTeam } from "./CloudflarePanel";
+import { PageSection } from "@/components/page";
 
 /** The scopes that let Creek count Zero Trust seats and give them back. */
 const USERS_READ_SCOPE = "access-users.read";
@@ -266,10 +267,7 @@ export function ProtectionPanel({
   }
 
   return (
-    <section>
-      <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-        Protection
-      </h2>
+    <PageSection title="Protection">
       <div className="space-y-4 rounded-lg border border-border p-4">
         <p className="text-sm text-muted-foreground">
           Put this project behind Cloudflare Access, so only the people you list can open it. While
@@ -288,7 +286,7 @@ export function ProtectionPanel({
           </Notice>
         )}
       </div>
-    </section>
+    </PageSection>
   );
 }
 

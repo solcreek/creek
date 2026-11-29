@@ -18,6 +18,7 @@ import { Input } from "@solcreek/ui/components/input";
 import { Card, CardPanel } from "@solcreek/ui/components/card";
 import { Empty, EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
 import { ConfirmAction } from "@/components/confirm-action";
+import { Page, PageHeader } from "@/components/page";
 
 interface Resource {
   id: string;
@@ -92,89 +93,91 @@ export function ResourcesPanel({ kind }: { kind?: string } = {}) {
     : "creek db create <name>";
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-sm font-medium">{label}</h2>
-          <p className="text-xs text-muted-foreground">{description}</p>
-        </div>
-        {!showCreate && (
-          <Button size="sm" onClick={() => setShowCreate(true)}>
-            Create
-          </Button>
+    <Page width="narrow">
+      <PageHeader
+        title={label}
+        description={description}
+        actions={
+          !showCreate && (
+            <Button size="sm" onClick={() => setShowCreate(true)}>
+              Create
+            </Button>
+          )
+        }
+      />
+      <div className="space-y-4">
+        {showCreate && (
+          <Card>
+            <CardPanel className="space-y-3 p-4">
+              <div className="flex gap-2">
+                {!kind && (
+                  <select
+                    value={kind ?? "database"}
+                    disabled
+                    className="rounded-md border border-border bg-background px-2 py-1 text-sm"
+                  >
+                    <option value="database">database</option>
+                    <option value="storage">storage</option>
+                    <option value="cache">cache</option>
+                    <option value="ai">ai</option>
+                  </select>
+                )}
+                <Input
+                  placeholder="name (lowercase, dash/underscore)"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  className="flex-1"
+                />
+                <Button
+                  size="sm"
+                  disabled={!NAME_RE.test(newName) || create.isPending}
+                  onClick={() => create.mutate({ kind: kind ?? "database", name: newName })}
+                >
+                  {create.isPending ? "Creating..." : "Create"}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setShowCreate(false);
+                    setNewName("");
+                    setCreateError(null);
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
+              {createError && <p className="text-xs text-destructive">{createError}</p>}
+              {newName && !NAME_RE.test(newName) && (
+                <p className="text-xs text-warning-foreground">
+                  Name must be lowercase, start with a letter, &le;63 chars; hyphen and underscore
+                  OK.
+                </p>
+              )}
+            </CardPanel>
+          </Card>
+        )}
+
+        {isLoading ? (
+          <p className="text-xs text-muted-foreground">Loading...</p>
+        ) : !filtered?.length ? (
+          <Empty className="rounded-xl border border-dashed py-6 md:py-8">
+            <EmptyHeader>
+              <EmptyDescription>
+                No {kind ? KIND_LABELS[kind]?.toLowerCase() + " resources" : "resources"} yet.
+                Create one above or via <code className="font-mono">{cliHint}</code>.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : (
+          <Card render={<ul />} className="divide-y divide-border">
+            {filtered.map((r) => (
+              <ResourceRow key={r.id} resource={r} showKind={!kind} />
+            ))}
+          </Card>
         )}
       </div>
-
-      {showCreate && (
-        <Card>
-          <CardPanel className="space-y-3 p-4">
-            <div className="flex gap-2">
-              {!kind && (
-                <select
-                  value={kind ?? "database"}
-                  disabled
-                  className="rounded-md border border-border bg-background px-2 py-1 text-sm"
-                >
-                  <option value="database">database</option>
-                  <option value="storage">storage</option>
-                  <option value="cache">cache</option>
-                  <option value="ai">ai</option>
-                </select>
-              )}
-              <Input
-                placeholder="name (lowercase, dash/underscore)"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                className="flex-1"
-              />
-              <Button
-                size="sm"
-                disabled={!NAME_RE.test(newName) || create.isPending}
-                onClick={() => create.mutate({ kind: kind ?? "database", name: newName })}
-              >
-                {create.isPending ? "Creating..." : "Create"}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setShowCreate(false);
-                  setNewName("");
-                  setCreateError(null);
-                }}
-              >
-                Cancel
-              </Button>
-            </div>
-            {createError && <p className="text-xs text-destructive">{createError}</p>}
-            {newName && !NAME_RE.test(newName) && (
-              <p className="text-xs text-warning-foreground">
-                Name must be lowercase, start with a letter, &le;63 chars; hyphen and underscore OK.
-              </p>
-            )}
-          </CardPanel>
-        </Card>
-      )}
-
-      {isLoading ? (
-        <p className="text-xs text-muted-foreground">Loading...</p>
-      ) : !filtered?.length ? (
-        <Empty className="rounded-xl border border-dashed py-6 md:py-8">
-          <EmptyHeader>
-            <EmptyDescription>
-              No {kind ? KIND_LABELS[kind]?.toLowerCase() + " resources" : "resources"} yet. Create
-              one above or via <code className="font-mono">{cliHint}</code>.
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : (
-        <Card render={<ul />} className="divide-y divide-border">
-          {filtered.map((r) => (
-            <ResourceRow key={r.id} resource={r} showKind={!kind} />
-          ))}
-        </Card>
-      )}
-    </div>
+    </Page>
   );
 }
 

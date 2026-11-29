@@ -4,6 +4,7 @@ import { useState } from "react";
 import { authClient } from "@/lib/auth";
 import { Button } from "@solcreek/ui/components/button";
 import { Plus, Trash2, Copy } from "lucide-react";
+import { Page, PageHeader } from "@/components/page";
 
 export const Route = createFileRoute("/_authenticated/api-keys")({
   component: ApiKeysPage,
@@ -41,12 +42,11 @@ function ApiKeysPage() {
   const keys = ((data?.data as any)?.apiKeys as any[]) ?? [];
 
   return (
-    <div className="p-4 md:p-6">
-      <h1 className="mb-6 text-xl font-semibold">API Keys</h1>
-
-      <p className="mb-4 text-sm text-muted-foreground">
-        Use API keys to authenticate the Creek CLI and CI/CD pipelines.
-      </p>
+    <Page width="narrow">
+      <PageHeader
+        title="API Keys"
+        description="Use API keys to authenticate the Creek CLI and CI/CD pipelines."
+      />
 
       {/* Create new key */}
       <div className="mb-6 flex gap-2">
@@ -117,6 +117,6 @@ function ApiKeysPage() {
           ))}
         </div>
       )}
-    </div>
+    </Page>
   );
 }

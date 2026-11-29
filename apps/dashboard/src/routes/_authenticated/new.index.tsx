@@ -4,6 +4,7 @@ import { Button } from "@solcreek/ui/components/button";
 import { Input } from "@solcreek/ui/components/input";
 import { Card, CardHeader, CardPanel, CardTitle } from "@solcreek/ui/components/card";
 import { GitBranch, Link2, ArrowRight, Layout } from "lucide-react";
+import { Page, PageHeader } from "@/components/page";
 
 function GithubIcon({ className }: { className?: string }) {
   return (
@@ -54,13 +55,11 @@ function NewProjectPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl p-4 md:p-6">
-      <div className="mb-8">
-        <h1 className="text-2xl font-bold">New Project</h1>
-        <p className="mt-1 text-muted-foreground">
-          Import a Git repository or start from a template.
-        </p>
-      </div>
+    <Page>
+      <PageHeader
+        title="New Project"
+        description="Import a Git repository or start from a template."
+      />
 
       {/* Section 1: URL Paste */}
       <div className="mb-8">
@@ -152,6 +151,6 @@ function NewProjectPage() {
           </CardPanel>
         </Card>
       </div>
-    </div>
+    </Page>
   );
 }
