@@ -20,7 +20,7 @@ vi.mock("../resources/cloudflare.js", async (orig) => ({
   }),
   getQueue: vi.fn(async () => null),
   createQueue: vi.fn(async (_env: unknown, name: string) => `cfq-${name}`),
-  setQueueConsumer: vi.fn(async () => {}),
+  ensureQueueConsumer: vi.fn(async () => true),
 }));
 
 /**

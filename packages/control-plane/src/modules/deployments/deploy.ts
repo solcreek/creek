@@ -191,23 +191,23 @@ export interface DeployAssetsInput {
   /** Framework name — used to auto-inject DO bindings (e.g., "nextjs" → ISR cache DOs) */
   framework?: string | null;
   /**
-   * Wrap the main module in Creek's scheduled entry, so dispatch-worker can
-   * fire the project's cron at this deployment. Decide with
+   * Wrap the main module in the Creek entry, so dispatch-worker can deliver
+   * the project's cron and queue batches to this deployment. Decide with
    * {@link wrapsCreekEntry}; a target without dispatch-worker ignores it.
    */
-  scheduledEntry?: boolean;
+  creekEntry?: boolean;
 }
 
 /**
- * Whether a deployment declaring `cron` gets the scheduled entry: only one with
- * server code whose main module is an ES module. Read it before the deploy,
- * which empties `serverFiles`.
+ * Whether a deployment that wants cron or a queue (`wanted`) gets the Creek
+ * entry: only one with server code whose main module is an ES module. Read it
+ * before the deploy, which empties `serverFiles`.
  */
 export function wrapsCreekEntry(
   input: Pick<DeployAssetsInput, "renderMode" | "serverFiles" | "mainModule">,
-  cron: readonly string[] | undefined,
+  wanted: boolean,
 ): boolean {
-  if (!cron?.length) return false;
+  if (!wanted) return false;
   if (input.renderMode !== "ssr" && input.renderMode !== "worker") return false;
   if (!input.serverFiles) return false;
   return canWrapEntry(selectMainModule(Object.keys(input.serverFiles), input.mainModule));
@@ -274,7 +274,7 @@ export async function deployWithAssets(
     // The bundle's declared main module, else the name-based guess. Same
     // selector as the sandbox path, so the two pick the same entry.
     mainModule = selectMainModule(serverFileNames, input.mainModule);
-    if (input.scheduledEntry && canWrapEntry(mainModule)) {
+    if (input.creekEntry && canWrapEntry(mainModule)) {
       // A name none of the project's own modules uses.
       const entryModule = creekEntryModuleName(serverFileNames);
       workerFiles.push(
@@ -382,7 +382,7 @@ export default {
 
     // Step 3: Deploy worker with assets, tags, and per-tenant bindings. No cron
     // triggers: Cloudflare does not fire them for namespaced scripts, so
-    // dispatch-worker fires a project's cron itself (scheduledEntry above).
+    // dispatch-worker fires a project's cron itself (creekEntry above).
     await deployScriptWithAssets(
       env,
       script.name,

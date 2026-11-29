@@ -5,7 +5,7 @@ import {
   buildBindings,
   isBindingType,
 } from "../resources/service.js";
-import { setQueueConsumer } from "../resources/cloudflare.js";
+import { ensureQueueConsumer } from "../resources/cloudflare.js";
 import { resolveDeployTarget } from "./target.js";
 import { wrapsCreekEntry } from "./deploy.js";
 import { unsupportedCrons } from "@solcreek/deploy-core/cron";
@@ -382,23 +382,29 @@ export async function runDeployJob(env: Env, input: DeployJobInput): Promise<voi
     await setDeploymentStatus(env, deploymentId, "deploying");
     log("activate", "info", "Deploying to the edge (Workers for Platforms)");
 
-    // Cron runs only where Creek can fire it: dispatch-worker calls the
-    // production deployment's script, and the scheduled entry turns that call
-    // into scheduled(). The flag records that the entry was really uploaded,
-    // so only a target that installs it may set it. Decided before the
-    // deploy, which empties serverFiles.
+    // Cron and queue reach a project only through Creek: dispatch-worker calls
+    // the production deployment's script, and the Creek entry turns that call
+    // into scheduled() or queue(). The flag (deployment.scheduledEntry)
+    // records that the entry was really uploaded, so only a target that
+    // installs it may set it. Decided before the deploy, which empties
+    // serverFiles.
     const target = resolveDeployTarget(env);
     const targetWraps = target.installsCreekEntry?.(env) ?? false;
-    const scheduledEntry =
+    const hasCron = (bundle.cron?.length ?? 0) > 0;
+    const hasQueue = Boolean(bundle.queue);
+    const triggersNamed = [hasCron && "Cron schedules", hasQueue && "The queue consumer"]
+      .filter(Boolean)
+      .join(" and ");
+    const creekEntry =
       targetWraps &&
       wrapsCreekEntry(
         { renderMode, serverFiles: decodedServerFiles, mainModule: bundle.manifest.mainModule },
-        bundle.cron,
+        hasCron || hasQueue,
       );
-    if (bundle.cron?.length && !targetWraps) {
-      log("activate", "warn", "Cron schedules will not run: this server has no edge to run them");
-    } else if (bundle.cron?.length) {
-      const unsupported = unsupportedCrons(bundle.cron);
+    if (triggersNamed && !targetWraps) {
+      log("activate", "warn", `${triggersNamed} will not run: this server has no edge to run them`);
+    } else if (triggersNamed) {
+      const unsupported = hasCron ? unsupportedCrons(bundle.cron!) : [];
       if (unsupported.length > 0) {
         log(
           "activate",
@@ -406,11 +412,11 @@ export async function runDeployJob(env: Env, input: DeployJobInput): Promise<voi
           `Cron schedule(s) ${unsupported.join(", ")} will not run: use five standard fields (minute hour day month weekday, Sunday = 0), without L, W, # or ?`,
         );
       }
-      if (!scheduledEntry) {
+      if (!creekEntry) {
         log(
           "activate",
           "warn",
-          "Cron schedules will not run: they need server code with an ES module entry (render mode ssr or worker)",
+          `${triggersNamed} will not run: they need server code with an ES module entry (render mode ssr or worker)`,
         );
       }
     }
@@ -443,7 +449,7 @@ export async function runDeployJob(env: Env, input: DeployJobInput): Promise<voi
             compatibilityDate: bundle.compatibilityDate,
             compatibilityFlags: bundle.compatibilityFlags,
             framework: input.framework ?? null,
-            scheduledEntry,
+            creekEntry,
           },
           branch,
           productionBranch,
@@ -454,23 +460,36 @@ export async function runDeployJob(env: Env, input: DeployJobInput): Promise<voi
     }
     log("activate", "info", "Edge deploy complete");
 
-    // Register production script as queue consumer (after deploy succeeds)
-    if (queueResource && (!branch || branch === productionBranch)) {
-      const prodScriptName = `${projectSlug}-${teamSlug}`;
-      try {
-        await setQueueConsumer(env, queueResource.cfResourceId, prodScriptName);
-      } catch {
-        // Non-fatal: queue consumer registration can be retried on next deploy
-      }
-    }
-
     // --- Step 4: Mark active + promote if production ---
     const isProduction = !branch || branch === productionBranch;
 
-    // scheduledEntry is written only when set, so a deploy without cron never
-    // depends on migration 0018.
+    // The dispatch worker consumes the queue and hands each batch to whatever
+    // deployment is production (a namespaced script cannot be a consumer).
+    // Registered for a production deploy that carries the entry; a batch that
+    // arrives before the pointer moves is retried, not lost.
+    if (queueResource && isProduction && creekEntry) {
+      try {
+        const created = await ensureQueueConsumer(env, queueResource.cfResourceId);
+        log(
+          "activate",
+          "info",
+          created ? "Queue consumer registered" : "Queue consumer already registered",
+        );
+      } catch (err) {
+        log(
+          "activate",
+          "warn",
+          `The queue consumer could not be registered, so queue messages wait undelivered until the next deploy registers it: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
+
+    // scheduledEntry is written only when set, so a deploy without cron or a
+    // queue never depends on migration 0018.
     const batchOps = [
-      scheduledEntry
+      creekEntry
         ? env.DB.prepare(
             "UPDATE deployment SET status = 'active', scheduledEntry = 1, updatedAt = ? WHERE id = ?",
           ).bind(Date.now(), deploymentId)

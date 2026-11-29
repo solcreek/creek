@@ -9,7 +9,7 @@ vi.mock("../resources/cloudflare.js", async (orig) => ({
   ...(await orig<object>()),
   findExistingCFResource: vi.fn(async () => null),
   provisionCFResource: vi.fn(async () => "cf-x"),
-  setQueueConsumer: vi.fn(async () => {}),
+  ensureQueueConsumer: vi.fn(async () => true),
 }));
 
 describe("environment variables per deploy target", () => {

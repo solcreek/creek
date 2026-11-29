@@ -70,6 +70,9 @@ SANDBOX_API_URL = "https://sandbox-api.creek.dev"
 CREEK_REALTIME_URL = "https://rt.creek.dev"
 CLOUDFLARE_ZONE_ID = "3945d25240c43cad64fd4da0a1386873"
 DISPATCH_NAMESPACE = "creek-user-workers"
+# The dispatch worker's script name: registered as the consumer of every
+# project queue, since Cloudflare cannot register a namespaced script.
+QUEUE_CONSUMER_SCRIPT = "creek-dispatch"
 CLOUDFLARE_ACCOUNT_ID = "2438d030ca5eae4078ce05235c766516"
 # Turnstile expected frontend hostnames (production ONLY — never include localhost/127.0.0.1)
 TURNSTILE_DASHBOARD_HOSTNAMES = "app.creek.dev"
