@@ -1134,6 +1134,64 @@ describe("ending the sessions of people who lose access", () => {
     expect(allowedEmails()).toEqual(["a@partner.io"]);
   });
 
+  const pending = () => readManaged(stored().accessManaged)!.pendingRevocations;
+
+  test("revocations a request never got to are finished by the next sync", async () => {
+    await connect();
+    await put({ emails: ["a@partner.io"] });
+    // As if a request saved a change dropping b@ and died before signing them out.
+    const m = JSON.parse(stored().accessManaged!);
+    m.pendingRevocations = ["b@partner.io"];
+    testEnv.db.db
+      .prepare("UPDATE project SET accessManaged = ? WHERE id = ?")
+      .run(JSON.stringify(m), PROJECT_ID);
+    cf.calls = [];
+
+    expect(await sweepManagedAccess(testEnv.env)).toBe(1);
+    expect(cf.revoked).toEqual(["b@partner.io"]);
+    expect(mutations()).toEqual([
+      `POST /client/v4/accounts/${ACCOUNT}/access/organizations/revoke_user`,
+    ]);
+    expect(pending()).toEqual([]);
+    expect(await sweepManagedAccess(testEnv.env)).toBe(0);
+  });
+
+  test("a refused revoke stays owed and is retried", async () => {
+    await connect();
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    cf.fail = { method: "POST", path: /revoke_user$/, status: 500 };
+    await put({ emails: ["a@partner.io"] });
+    expect(pending()).toEqual(["b@partner.io"]);
+
+    cf.fail = null;
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({
+      status: "synced",
+      sessions: { revoked: ["b@partner.io"], failed: [] },
+    });
+    expect(pending()).toEqual([]);
+  });
+
+  test("without the revoke scope nothing is kept owed: it could only fail again", async () => {
+    await connect(NO_REVOKE);
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    await put({ emails: ["a@partner.io"] });
+    expect(pending()).toEqual([]);
+  });
+
+  test("someone let back in before their sessions ended is no longer owed a revoke", async () => {
+    await connect();
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    cf.fail = { method: "POST", path: /revoke_user$/, status: 500 };
+    await put({ emails: ["a@partner.io"] });
+    expect(pending()).toEqual(["b@partner.io"]);
+
+    cf.fail = null;
+    cf.revoked = [];
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    expect(pending()).toEqual([]);
+    expect(cf.revoked).toEqual([]);
+  });
+
   function allowedEmails() {
     const { appId } = readManaged(stored().accessManaged)!;
     return cf.apps.get(appId)!.body.policies[0].include.map((r: any) => r.email.email);
@@ -1150,6 +1208,7 @@ describe("lostAccess", () => {
     teamMembers: false,
     appliedHostnames: [],
     appliedMemberEmails: null,
+    pendingRevocations: [],
     ...over,
   });
 

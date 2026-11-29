@@ -10,8 +10,7 @@ import {
   TEAM_DOMAIN,
   acquireAccessLease,
   deleteCreated,
-  endSessions,
-  lostAccess,
+  settleRevocations,
   memberEmails,
   projectHostnames,
   releaseAccessLease,
@@ -429,14 +428,13 @@ projectAccess.put(
       throw err;
     }
 
-    const previous = readManaged(current?.accessManaged);
     let result;
     try {
       result = await provisionManagedAccess(c.env, {
         teamId,
         teamSlug: c.get("teamSlug"),
         project,
-        previous,
+        previous: readManaged(current?.accessManaged),
         input: parsed.input,
         bypassPaths,
       });
@@ -458,6 +456,7 @@ projectAccess.put(
       );
     }
 
+    const savedJson = JSON.stringify(result.managed);
     // Save only over the row this request started from. Another request that
     // saved meanwhile owns the project's applications now; the ones this
     // request created would be tracked by nothing, so they go.
@@ -472,7 +471,7 @@ projectAccess.put(
           result.teamDomain,
           result.aud,
           JSON.stringify(bypassPaths),
-          JSON.stringify(result.managed),
+          savedJson,
           Date.now(),
           project.id,
           current?.accessManaged ?? null,
@@ -487,12 +486,12 @@ projectAccess.put(
       return concurrentChange(c);
     }
 
-    const sessions = await endSessions(
-      result.token,
-      result.managed.accountId,
-      result.scopes,
-      lostAccess(previous, result.managed),
-    );
+    // Who this change dropped was saved with it (pendingRevocations): if this
+    // request dies before they are signed out, the next sync does it.
+    const sessions = await settleRevocations(c.env, project.id, teamId, result.managed, savedJson, {
+      token: result.token,
+      scopes: result.scopes,
+    });
 
     await recordAudit(
       c.env.DB,

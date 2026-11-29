@@ -21,8 +21,7 @@ import {
   TEAM_DOMAIN,
   acquireAccessLease,
   deleteCreated,
-  endSessions,
-  lostAccess,
+  settleRevocations,
   memberEmails,
   normalizeMemberEmails,
   projectHostnames,
@@ -129,11 +128,21 @@ async function readState(env: Env, projectId: string) {
 
   const hostnames = await projectHostnames(env, projectId);
   const members = managed.teamMembers ? await memberEmails(env, row.organizationId) : [];
-  return { row, managed, stale: isStale(managed, hostnames, members) };
+  return {
+    row,
+    managed,
+    stale: isStale(managed, hostnames, members),
+    policy: needsPolicySync(managed, hostnames, members),
+  };
 }
 
 /** Whether a managed project needs a sync, given its domains and members now. */
 function isStale(managed: ManagedAccess, hostnames: string[], members: string[]): boolean {
+  return needsPolicySync(managed, hostnames, members) || managed.pendingRevocations.length > 0;
+}
+
+/** Whether Cloudflare's applications must be rewritten (not just sessions ended). */
+function needsPolicySync(managed: ManagedAccess, hostnames: string[], members: string[]): boolean {
   // With no custom domain left there is nothing to put Access on: the old
   // applications stay (they guard domains Creek no longer serves) and the
   // dispatch worker keeps refusing the project's other hostnames without a
@@ -153,6 +162,23 @@ async function syncHoldingLease(env: Env, projectId: string): Promise<SyncOutcom
   if (!state) return { status: "not_managed" };
   if (!state.stale) return { status: "in_sync" };
   const { row, managed } = state;
+
+  // The applications are current; only sessions an earlier change owes are left.
+  if (!state.policy) {
+    const sessions = await settleRevocations(
+      env,
+      projectId,
+      row.organizationId,
+      managed,
+      row.accessManaged!,
+    );
+    await auditSync(env, row.organizationId, projectId, {
+      managed: true,
+      accountId: managed.accountId,
+      sessions,
+    });
+    return { status: "synced", hostnames: managed.appliedHostnames ?? [], sessions };
+  }
 
   let bypassPaths: string[] = [];
   try {
@@ -196,18 +222,12 @@ async function syncHoldingLease(env: Env, projectId: string): Promise<SyncOutcom
   }
 
   // As in PUT /access/managed: only over the row this sync started from.
+  const savedJson = JSON.stringify(result.managed);
   const saved = await env.DB.prepare(
     `UPDATE project SET accessTeamDomain = ?, accessAud = ?, accessManaged = ?, updatedAt = ?
      WHERE id = ? AND accessManaged IS ?`,
   )
-    .bind(
-      result.teamDomain,
-      result.aud,
-      JSON.stringify(result.managed),
-      Date.now(),
-      projectId,
-      row.accessManaged,
-    )
+    .bind(result.teamDomain, result.aud, savedJson, Date.now(), projectId, row.accessManaged)
     .run()
     .catch(async (err) => {
       await deleteCreated(result.token, result.managed.accountId, result.created);
@@ -218,36 +238,42 @@ async function syncHoldingLease(env: Env, projectId: string): Promise<SyncOutcom
     return { status: "conflict" };
   }
 
-  // The new list is live: whoever it dropped still holds a session until it
-  // expires, unless Creek may end it.
-  const sessions = await endSessions(
-    result.token,
-    result.managed.accountId,
-    result.scopes,
-    lostAccess(managed, result.managed),
+  // The new list is live, and whoever it dropped is saved as owed: end their
+  // sessions now. If this is cut short, the next sync finishes it.
+  const sessions = await settleRevocations(
+    env,
+    projectId,
+    row.organizationId,
+    result.managed,
+    savedJson,
+    { token: result.token, scopes: result.scopes },
   );
 
-  await recordAudit(
+  await auditSync(env, row.organizationId, projectId, {
+    managed: true,
+    accountId: result.managed.accountId,
+    hostnames: result.hostnames,
+    memberEmails: result.managed.appliedMemberEmails,
+    previousHostnames: managed.appliedHostnames,
+    previousMemberEmails: managed.appliedMemberEmails,
+    sessions,
+  });
+  return { status: "synced", hostnames: result.hostnames, sessions };
+}
+
+function auditSync(
+  env: Env,
+  teamId: string,
+  projectId: string,
+  metadata: Record<string, unknown>,
+): Promise<void> {
+  return recordAudit(
     env.DB,
     SYSTEM_ACTOR,
-    row.organizationId,
-    {
-      action: "domain.access_sync",
-      resourceType: "project",
-      resourceId: projectId,
-      metadata: {
-        managed: true,
-        accountId: result.managed.accountId,
-        hostnames: result.hostnames,
-        memberEmails: result.managed.appliedMemberEmails,
-        previousHostnames: managed.appliedHostnames,
-        previousMemberEmails: managed.appliedMemberEmails,
-        sessions,
-      },
-    },
+    teamId,
+    { action: "domain.access_sync", resourceType: "project", resourceId: projectId, metadata },
     NO_REQUEST,
   );
-  return { status: "synced", hostnames: result.hostnames, sessions };
 }
 
 /**
