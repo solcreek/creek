@@ -15,7 +15,11 @@ describe("shared states", () => {
   test("placeholder rows are one status with a name and the number of rows asked for", () => {
     const { container } = render(<LoadingRows rows={4} />);
     expect(screen.getByRole("status", { name: "Loading…" })).toBeInTheDocument();
-    expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(4);
+    const rows = container.querySelectorAll('[data-slot="skeleton"]');
+    expect(rows).toHaveLength(4);
+    // No shimmer under prefers-reduced-motion (jsdom cannot evaluate the media
+    // query, so check the variant is there).
+    for (const row of rows) expect(row).toHaveClass("motion-reduce:animate-none");
   });
 
   test("an empty frame is dashed by default and plain inside a card", () => {

@@ -49,7 +49,8 @@ export function LoadingRows({
   return (
     <div role="status" aria-label={label} className={cn("space-y-2", className)}>
       {Array.from({ length: rows }, (_, i) => (
-        <Skeleton key={i} className="h-16 rounded-xl" />
+        // Still, not shimmering, for anyone who asks for reduced motion.
+        <Skeleton key={i} className="h-16 rounded-xl motion-reduce:animate-none" />
       ))}
     </div>
   );
