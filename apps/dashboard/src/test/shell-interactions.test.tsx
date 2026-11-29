@@ -14,8 +14,10 @@ import {
 } from "@tanstack/react-router";
 import { ApiProvider } from "@/lib/api-context";
 import { RouteErrorFallback } from "@/components/route-error";
+import { pageOfOneTeam } from "@/components/app-sidebar";
 import { renderDashboardApp } from "./render.js";
 import { server } from "./mocks/server.js";
+import { resetAuthStores } from "./auth-stores.js";
 
 const API_URL = "http://localhost:8787";
 
@@ -52,7 +54,145 @@ describe("dashboard shell interactions", () => {
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByText("Teams")).toBeInTheDocument();
     expect(within(menu).getByText("Second Team")).toBeInTheDocument();
-    expect(within(menu).getByText("Create team")).toBeInTheDocument();
+    // No team can be created from the dashboard yet: no dead menu item for it.
+    expect(within(menu).queryByText("Create team")).toBeNull();
+  });
+
+  test("switching teams on a project page goes to the new team's project list", async () => {
+    let active = { id: "org-1", name: "Test Team", slug: "test-team" };
+    const projectListTeams: (string | null)[] = [];
+    server.use(
+      http.get(`${API_URL}/api/auth/organization/get-full-organization`, () =>
+        HttpResponse.json(active),
+      ),
+      http.post(`${API_URL}/api/auth/organization/set-active`, () => {
+        active = { id: "org-2", name: "Second Team", slug: "second-team" };
+        return HttpResponse.json(active);
+      }),
+      http.get(`${API_URL}/projects`, ({ request }) => {
+        projectListTeams.push(request.headers.get("x-creek-team"));
+        return HttpResponse.json([]);
+      }),
+    );
+    await resetAuthStores();
+    const user = userEvent.setup();
+    renderDashboardApp("/projects/proj-1/settings");
+    expect(await screen.findByRole("heading", { name: "proj-1" })).toBeInTheDocument();
+    // The sidebar's project switcher has the list cached already.
+    await waitFor(() => expect(projectListTeams.length).toBeGreaterThan(0));
+    const before = projectListTeams.length;
+
+    await user.click(await screen.findByRole("button", { name: /Test Team/i }));
+    await user.click(within(await screen.findByRole("menu")).getByText("Second Team"));
+
+    // Off the old team's project, onto the list, which is fetched again rather
+    // than served from the old team's cache.
+    expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "proj-1" })).toBeNull();
+    await waitFor(() => expect(projectListTeams.length).toBeGreaterThan(before));
+  });
+
+  test("which pages name one team's own thing, and where a switch leaves them for", () => {
+    expect(pageOfOneTeam("/projects/proj-1/settings")).toBe("/projects");
+    expect(pageOfOneTeam("/projects")).toBeNull();
+    expect(pageOfOneTeam("/resources/res-123")).toBe("/resources/database");
+    expect(pageOfOneTeam("/resources/res-123/")).toBe("/resources/database");
+    for (const list of ["database", "storage", "cache", "ai"]) {
+      expect(pageOfOneTeam(`/resources/${list}`)).toBeNull();
+    }
+    expect(pageOfOneTeam("/settings")).toBeNull();
+  });
+
+  test("switching teams on a resource page goes to the resource lists", async () => {
+    server.use(
+      http.post(`${API_URL}/api/auth/organization/set-active`, () =>
+        HttpResponse.json({ id: "org-2", name: "Second Team", slug: "second-team" }),
+      ),
+      http.get(`${API_URL}/resources/res-1`, () =>
+        HttpResponse.json({
+          id: "res-1",
+          teamId: "org-1",
+          kind: "database",
+          name: "old-team-db",
+          cfResourceId: null,
+          cfResourceType: null,
+          status: "active",
+          createdAt: 1700000000000,
+          updatedAt: 1700000000000,
+          bindings: [],
+        }),
+      ),
+      http.get(`${API_URL}/resources/res-1/metrics`, () => HttpResponse.json({})),
+    );
+    const user = userEvent.setup();
+    renderDashboardApp("/resources/res-1");
+    expect(await screen.findByRole("heading", { name: "old-team-db" })).toBeInTheDocument();
+
+    await user.click(await screen.findByRole("button", { name: /Test Team/i }));
+    await user.click(within(await screen.findByRole("menu")).getByText("Second Team"));
+
+    expect(await screen.findByRole("heading", { name: "Database", level: 1 })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "old-team-db" })).toBeNull();
+  });
+
+  test("a switch the server refuses leaves the page where it was", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      server.use(
+        http.post(`${API_URL}/api/auth/organization/set-active`, () =>
+          HttpResponse.json({ message: "not a member" }, { status: 403 }),
+        ),
+      );
+      const user = userEvent.setup();
+      renderDashboardApp("/projects/proj-1/settings");
+      expect(await screen.findByRole("heading", { name: "proj-1" })).toBeInTheDocument();
+
+      await user.click(await screen.findByRole("button", { name: /Test Team/i }));
+      await user.click(within(await screen.findByRole("menu")).getByText("Second Team"));
+
+      // Until the switch itself has handled the refusal, not just any error.
+      await waitFor(() =>
+        expect(errors).toHaveBeenCalledWith("[team] could not switch teams:", expect.anything()),
+      );
+      expect(screen.getByRole("heading", { name: "proj-1" })).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Projects" })).toBeNull();
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  test("switching teams on the project list fetches the list again for the new team", async () => {
+    let active = { id: "org-1", name: "Test Team", slug: "test-team" };
+    let listed = 0;
+    server.use(
+      http.get(`${API_URL}/api/auth/organization/get-full-organization`, () =>
+        HttpResponse.json(active),
+      ),
+      http.post(`${API_URL}/api/auth/organization/set-active`, () => {
+        active = { id: "org-2", name: "Second Team", slug: "second-team" };
+        return HttpResponse.json(active);
+      }),
+      http.get(`${API_URL}/projects`, () => {
+        listed++;
+        return HttpResponse.json(
+          active.id === "org-1"
+            ? [{ id: "p1", slug: "old-team-app", organizationId: "org-1" }]
+            : [],
+        );
+      }),
+    );
+    await resetAuthStores();
+    const user = userEvent.setup();
+    renderDashboardApp("/projects");
+    expect((await screen.findAllByText("old-team-app")).length).toBeGreaterThan(0);
+    const before = listed;
+
+    // The list stays mounted: no navigation happens here.
+    await user.click(await screen.findByRole("button", { name: /Test Team/i }));
+    await user.click(within(await screen.findByRole("menu")).getByText("Second Team"));
+
+    await waitFor(() => expect(listed).toBeGreaterThan(before));
+    await waitFor(() => expect(screen.queryByText("old-team-app")).toBeNull());
   });
 
   test("opens UserFooter dropdown and navigates via menu item", async () => {

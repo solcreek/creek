@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { Link, useLocation } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Sidebar,
   SidebarContent,
@@ -34,7 +35,6 @@ import {
   Server,
   ChevronsUpDown,
   LogOut,
-  Plus,
   Check,
 } from "lucide-react";
 import { authClient, useSession, useActiveOrganization, useCurrentTeam } from "@/lib/auth";
@@ -240,11 +240,49 @@ function ResourcesNav({ pathname }: { pathname: string }) {
   );
 }
 
+const RESOURCE_LISTS = new Set(["database", "storage", "cache", "ai"]);
+
+/**
+ * Where to go after a team switch when the current page names one of the old
+ * team's own things, which the new team does not have: a project, or a
+ * resource (/resources/<id>, not the shared per-kind lists). Null: stay.
+ */
+export function pageOfOneTeam(pathname: string): "/projects" | "/resources/database" | null {
+  if (pathname.startsWith("/projects/")) return "/projects";
+  const resource = /^\/resources\/([^/]+)\/?$/.exec(pathname);
+  if (resource && !RESOURCE_LISTS.has(resource[1]!)) return "/resources/database";
+  return null;
+}
+
 function TeamSwitcher() {
   const { data: activeOrg } = useActiveOrganization();
   const { data: orgs } = authClient.useListOrganizations();
   const orgList = (orgs as any[]) ?? [];
   const { team: displayOrg } = useCurrentTeam();
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  // Everything cached belongs to the team being left: most queries are keyed
+  // by path alone, so they would keep showing its projects and resources. A
+  // project or resource page names one of the old team's own things, which the
+  // new team does not have: leave it for a list (pageOfOneTeam). Then drop what nothing shows
+  // and reset what is on screen, which refetches it for the new team (clear()
+  // alone would leave mounted components holding the old team's answers).
+  const switchTeam = async (organizationId: string) => {
+    if (organizationId === activeOrg?.id) return;
+    // Better Auth reports a failure in the result rather than throwing: then
+    // the team has not changed, and neither should the page or its data.
+    const result = await authClient.organization.setActive({ organizationId });
+    if (result?.error) {
+      console.error("[team] could not switch teams:", result.error);
+      return;
+    }
+    const leaveTo = pageOfOneTeam(location.pathname);
+    if (leaveTo) await navigate({ to: leaveTo });
+    queryClient.removeQueries({ type: "inactive" });
+    await queryClient.resetQueries();
+  };
 
   return (
     <Menu>
@@ -268,21 +306,13 @@ function TeamSwitcher() {
         <MenuGroup>
           <MenuGroupLabel>Teams</MenuGroupLabel>
           {orgList.map((org: any) => (
-            <MenuItem
-              key={org.id}
-              onClick={() => authClient.organization.setActive({ organizationId: org.id })}
-            >
+            <MenuItem key={org.id} onClick={() => void switchTeam(org.id)}>
               <Rocket className="mr-2 size-4" />
               <span>{org.name}</span>
               {org.id === activeOrg?.id && <Check className="ml-auto size-4" />}
             </MenuItem>
           ))}
         </MenuGroup>
-        <MenuSeparator />
-        <MenuItem>
-          <Plus className="mr-2 size-4" />
-          Create team
-        </MenuItem>
       </MenuPopup>
     </Menu>
   );
