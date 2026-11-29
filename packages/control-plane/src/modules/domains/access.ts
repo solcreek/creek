@@ -10,6 +10,7 @@ import {
   TEAM_DOMAIN,
   acquireAccessLease,
   deleteCreated,
+  settleRevocations,
   memberEmails,
   projectHostnames,
   releaseAccessLease,
@@ -455,6 +456,7 @@ projectAccess.put(
       );
     }
 
+    const savedJson = JSON.stringify(result.managed);
     // Save only over the row this request started from. Another request that
     // saved meanwhile owns the project's applications now; the ones this
     // request created would be tracked by nothing, so they go.
@@ -469,7 +471,7 @@ projectAccess.put(
           result.teamDomain,
           result.aud,
           JSON.stringify(bypassPaths),
-          JSON.stringify(result.managed),
+          savedJson,
           Date.now(),
           project.id,
           current?.accessManaged ?? null,
@@ -483,6 +485,13 @@ projectAccess.put(
       await deleteCreated(result.token, result.managed.accountId, result.created);
       return concurrentChange(c);
     }
+
+    // Who this change dropped was saved with it (pendingRevocations): if this
+    // request dies before they are signed out, the next sync does it.
+    const sessions = await settleRevocations(c.env, project.id, teamId, result.managed, savedJson, {
+      token: result.token,
+      scopes: result.scopes,
+    });
 
     await recordAudit(
       c.env.DB,
@@ -502,6 +511,7 @@ projectAccess.put(
           emailDomains: result.managed.emailDomains,
           teamMembers: result.managed.teamMembers,
           bypassPaths,
+          sessions,
         },
       },
       c.get("auditCtx"),
@@ -515,6 +525,8 @@ projectAccess.put(
       bypassPaths,
       hostnames: result.hostnames,
       managed: managedView(result.managed),
+      // Who lost access with this change, and whether their sessions ended.
+      sessions,
     });
   },
 );

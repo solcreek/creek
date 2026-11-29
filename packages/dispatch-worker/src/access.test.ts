@@ -4,8 +4,10 @@ import {
   type KeyLookup,
   createKeyLookup,
   isBypassPath,
+  isAllowed,
   isBypassed,
   parseAccessConfig,
+  parseAllowList,
   verifyAccessJwt,
 } from "./access.js";
 import {
@@ -19,7 +21,7 @@ import {
 
 let signer: TestSigner;
 let other: TestSigner;
-const config: AccessConfig = { teamDomain: TEAM, aud: AUD, bypassPaths: [] };
+const config: AccessConfig = { teamDomain: TEAM, aud: AUD, bypassPaths: [], allowed: null };
 const keys: KeyLookup = async (team, kid) =>
   team === TEAM && kid === KID ? signer.publicKey : null;
 
@@ -182,7 +184,7 @@ describe("parseAccessConfig", () => {
         accessAud: AUD,
         accessBypassPaths: '["/health","/"]',
       }),
-    ).toEqual({ teamDomain: TEAM, aud: AUD, bypassPaths: ["/health"] });
+    ).toEqual({ teamDomain: TEAM, aud: AUD, bypassPaths: ["/health"], allowed: null });
   });
 
   test("half a setting stays protected, with a config no token can satisfy", async () => {
@@ -218,6 +220,51 @@ describe("parseAccessConfig", () => {
         ?.bypassPaths,
     ).toEqual([]);
   });
+});
+
+describe("parseAllowList / isAllowed", () => {
+  const managed = (m: Record<string, unknown>) =>
+    JSON.stringify({ accountId: "a", appId: "x", emailDomains: [], emails: [], ...m });
+
+  test("a customer-made application (no managed settings) has no list", () => {
+    expect(parseAllowList(null)).toBeNull();
+    expect(parseAllowList(undefined)).toBeNull();
+  });
+
+  test("listed emails, members of the last sync and email domains, any case", () => {
+    const list = parseAllowList(
+      managed({
+        emails: ["Guest@Partner.io"],
+        emailDomains: ["acme.com"],
+        teamMembers: true,
+        appliedMemberEmails: ["owner@team.dev"],
+      }),
+    )!;
+    expect(isAllowed(list, "guest@partner.io")).toBe(true);
+    expect(isAllowed(list, "OWNER@team.dev")).toBe(true);
+    expect(isAllowed(list, "anyone@acme.com")).toBe(true);
+    expect(isAllowed(list, "left@team.dev")).toBe(false);
+    expect(isAllowed(list, "x@notacme.com")).toBe(false);
+    expect(isAllowed(list, undefined)).toBe(false);
+  });
+
+  test("members are not trusted with the member rule off", () => {
+    const list = parseAllowList(
+      managed({ emails: ["a@x.io"], teamMembers: false, appliedMemberEmails: ["b@x.io"] }),
+    )!;
+    expect(isAllowed(list, "b@x.io")).toBe(false);
+  });
+
+  test("members never recorded cannot be checked: no list", () => {
+    expect(parseAllowList(managed({ teamMembers: true }))).toBeNull();
+  });
+
+  test.each([["{not json"], ["[]"], ['{"emails":"a@x.io","emailDomains":[]}'], ["null"]])(
+    "unreadable settings %s: nobody",
+    (value) => {
+      expect(parseAllowList(value)).toEqual({ emails: [], emailDomains: [] });
+    },
+  );
 });
 
 describe("createKeyLookup", () => {

@@ -2,7 +2,12 @@ import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import { createLocalTestEnv, seedTestData, type LocalTestEnv } from "../../local/test-env.js";
 import { createTestApp, TEST_USER, TEST_TEAM } from "../../test-helpers.js";
 import { grantClient } from "../cloudflare-connection/grant-object.js";
-import { parseManagedInput, readManaged } from "./access-managed.js";
+import {
+  lostAccess,
+  parseManagedInput,
+  readManaged,
+  type ManagedAccess,
+} from "./access-managed.js";
 import {
   SWEEP_LIMIT,
   sameSet,
@@ -23,7 +28,8 @@ const ACCOUNT = "a".repeat(32);
 const OTHER_ACCOUNT = "b".repeat(32);
 const CF_TOKEN = "cf-access-token";
 const TEAM_DOMAIN = "acme-zt.cloudflareaccess.com";
-const ALL_SCOPES = ["access.write", "access-acct.read", "access-acct.write"];
+const ALL_SCOPES = ["access.write", "access-acct.read", "access-acct.write", "access-acct.revoke"];
+const NO_REVOKE = ALL_SCOPES.filter((s) => s !== "access-acct.revoke");
 
 interface FakeApp {
   aud: string;
@@ -40,6 +46,8 @@ let cf: {
   idps: number;
   apps: Map<string, FakeApp>;
   calls: string[];
+  /** Emails whose sessions revoke_user ended. */
+  revoked: string[];
   /** Runs on every call before it is answered: lets a test act mid-request. */
   onCall?: (method: string, path: string) => void;
   /** Refuse matching calls; with `skip`, only after letting that many through. */
@@ -100,6 +108,11 @@ function fakeAccount(method: string, path: string, body: any): Response {
       success: true,
       result: { auth_domain: cf.org, name: body.name },
     });
+  }
+  // Succeeds for any email, with or without sessions (as probed 2026-11-28).
+  if (rest === "/organizations/revoke_user" && method === "POST") {
+    cf.revoked.push(body.email);
+    return cfJson(200, { success: true, result: true });
   }
   if (rest === "/identity_providers") {
     if (method === "GET") {
@@ -201,7 +214,7 @@ beforeEach(async () => {
        ('${PROJECT_ID}', 'my-app', '${TEST_TEAM.id}', 'main', ${now}, ${now})`,
   );
   addDomain("app.acme.com", true);
-  cf = { org: TEAM_DOMAIN, idps: 1, apps: new Map(), calls: [], fail: null };
+  cf = { org: TEAM_DOMAIN, idps: 1, apps: new Map(), calls: [], revoked: [], fail: null };
   dns = new Map();
   nextId = 0;
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -324,7 +337,11 @@ describe("PUT /projects/:id/access/managed", () => {
 
     const res = await put({ emailDomains: ["acme.com"] });
     expect(res.status).toBe(200);
-    expect(mutations()).toEqual([`PUT /client/v4/accounts/${ACCOUNT}/access/apps/app-1`]);
+    expect(mutations()).toEqual([
+      `PUT /client/v4/accounts/${ACCOUNT}/access/apps/app-1`,
+      // a@example.com is off the list: its session ends.
+      `POST /client/v4/accounts/${ACCOUNT}/access/organizations/revoke_user`,
+    ]);
     expect(cf.apps.get("app-1")!.body.policies[0].include).toEqual([
       { email_domain: { domain: "acme.com" } },
     ]);
@@ -1034,6 +1051,219 @@ describe("keeping Cloudflare in sync", () => {
     const prepare = vi.spyOn(testEnv.env.DB, "prepare");
     expect(await sweepManagedAccess(testEnv.env)).toBe(0);
     expect(prepare).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("ending the sessions of people who lose access", () => {
+  const syncSessions = () =>
+    (
+      testEnv.db.db
+        .prepare("SELECT metadata FROM audit_log WHERE action = 'domain.access_sync'")
+        .all() as { metadata: string }[]
+    ).map((r) => JSON.parse(r.metadata).sessions);
+
+  test("a member who left is signed out when the sync drops them", async () => {
+    addMember("leaver@acme.com");
+    await connect();
+    await put({ teamMembers: true, emails: ["guest@partner.io"] });
+    testEnv.db.db.exec("DELETE FROM member WHERE id = 'm-leaver@acme.com'");
+
+    const outcome = await syncManagedAccess(testEnv.env, PROJECT_ID);
+    expect(outcome).toMatchObject({
+      status: "synced",
+      sessions: { revoked: ["leaver@acme.com"], failed: [], skipped: null },
+    });
+    expect(cf.revoked).toEqual(["leaver@acme.com"]);
+    expect(syncSessions()).toEqual([{ revoked: ["leaver@acme.com"], failed: [], skipped: null }]);
+  });
+
+  test("a person's save signs out whoever it takes off the list", async () => {
+    addMember("member@acme.com");
+    await connect();
+    await put({ teamMembers: true, emails: ["a@partner.io", "b@partner.io"] });
+
+    // Team members off, b@ dropped; a@ stays, and c@ is covered by a domain.
+    const res = await put({ emails: ["a@partner.io"], emailDomains: ["acme.com"] });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    // member@acme.com and the test user (if on acme.com) keep access by domain.
+    const expected = ["b@partner.io", TEST_USER.email]
+      .filter((e) => !e.endsWith("@acme.com"))
+      .sort();
+    expect(body.sessions).toEqual({ revoked: expected, failed: [], skipped: null });
+    expect(cf.revoked.sort()).toEqual(expected);
+  });
+
+  test("nobody is signed out when nobody lost access", async () => {
+    await connect();
+    await put({ emails: ["a@partner.io"] });
+    const res = await put({ emails: ["a@partner.io", "new@partner.io"] });
+    expect(((await res.json()) as any).sessions).toEqual({
+      revoked: [],
+      failed: [],
+      skipped: null,
+    });
+    expect(cf.calls.filter((c) => c.includes("revoke_user"))).toEqual([]);
+  });
+
+  test("without the revoke scope the change still applies, and says who stays signed in", async () => {
+    await connect(NO_REVOKE);
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    const res = await put({ emails: ["a@partner.io"] });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).sessions).toEqual({
+      revoked: [],
+      failed: [],
+      skipped: "scope_missing",
+    });
+    expect(cf.revoked).toEqual([]);
+    expect(allowedEmails()).toEqual(["a@partner.io"]);
+  });
+
+  test("a refused revoke is reported and does not undo the change", async () => {
+    await connect();
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    cf.fail = { method: "POST", path: /revoke_user$/, status: 403 };
+    const res = await put({ emails: ["a@partner.io"] });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).sessions).toEqual({
+      revoked: [],
+      failed: ["b@partner.io"],
+      skipped: null,
+    });
+    expect(allowedEmails()).toEqual(["a@partner.io"]);
+  });
+
+  const pending = () => readManaged(stored().accessManaged)!.pendingRevocations;
+
+  test("revocations a request never got to are finished by the next sync", async () => {
+    await connect();
+    await put({ emails: ["a@partner.io"] });
+    // As if a request saved a change dropping b@ and died before signing them out.
+    const m = JSON.parse(stored().accessManaged!);
+    m.pendingRevocations = ["b@partner.io"];
+    testEnv.db.db
+      .prepare("UPDATE project SET accessManaged = ? WHERE id = ?")
+      .run(JSON.stringify(m), PROJECT_ID);
+    cf.calls = [];
+
+    expect(await sweepManagedAccess(testEnv.env)).toBe(1);
+    expect(cf.revoked).toEqual(["b@partner.io"]);
+    expect(mutations()).toEqual([
+      `POST /client/v4/accounts/${ACCOUNT}/access/organizations/revoke_user`,
+    ]);
+    expect(pending()).toEqual([]);
+    expect(await sweepManagedAccess(testEnv.env)).toBe(0);
+  });
+
+  test("a refused revoke stays owed and is retried", async () => {
+    await connect();
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    cf.fail = { method: "POST", path: /revoke_user$/, status: 500 };
+    await put({ emails: ["a@partner.io"] });
+    expect(pending()).toEqual(["b@partner.io"]);
+
+    cf.fail = null;
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({
+      status: "synced",
+      sessions: { revoked: ["b@partner.io"], failed: [] },
+    });
+    expect(pending()).toEqual([]);
+  });
+
+  test("a disconnected grant drops what is owed once, instead of retrying every tick", async () => {
+    await connect();
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    cf.fail = { method: "POST", path: /revoke_user$/, status: 500 };
+    await put({ emails: ["a@partner.io"] });
+    expect(pending()).toEqual(["b@partner.io"]);
+    await grantClient(testEnv.env, TEST_TEAM.id).disconnect();
+
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({
+      status: "synced",
+      sessions: { revoked: [], failed: [], skipped: "not_connected" },
+    });
+    expect(pending()).toEqual([]);
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toEqual({ status: "in_sync" });
+  });
+
+  test("a revoke Cloudflare keeps refusing is retried without an audit row each time", async () => {
+    await connect();
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    cf.fail = { method: "POST", path: /revoke_user$/, status: 500 };
+    await put({ emails: ["a@partner.io"] });
+
+    for (let i = 0; i < 2; i++) {
+      expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({
+        status: "failed",
+        code: "revoke_failed",
+      });
+    }
+    expect(pending()).toEqual(["b@partner.io"]);
+    const syncAudits = testEnv.db.db
+      .prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'domain.access_sync'")
+      .get() as { n: number };
+    expect(syncAudits.n).toBe(0);
+  });
+
+  test("without the revoke scope nothing is kept owed: it could only fail again", async () => {
+    await connect(NO_REVOKE);
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    await put({ emails: ["a@partner.io"] });
+    expect(pending()).toEqual([]);
+  });
+
+  test("someone let back in before their sessions ended is no longer owed a revoke", async () => {
+    await connect();
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    cf.fail = { method: "POST", path: /revoke_user$/, status: 500 };
+    await put({ emails: ["a@partner.io"] });
+    expect(pending()).toEqual(["b@partner.io"]);
+
+    cf.fail = null;
+    cf.revoked = [];
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    expect(pending()).toEqual([]);
+    expect(cf.revoked).toEqual([]);
+  });
+
+  function allowedEmails() {
+    const { appId } = readManaged(stored().accessManaged)!;
+    return cf.apps.get(appId)!.body.policies[0].include.map((r: any) => r.email.email);
+  }
+});
+
+describe("lostAccess", () => {
+  const managed = (over: Partial<ManagedAccess>): ManagedAccess => ({
+    accountId: ACCOUNT,
+    appId: "app",
+    bypassAppId: null,
+    emails: [],
+    emailDomains: [],
+    teamMembers: false,
+    appliedHostnames: [],
+    appliedMemberEmails: null,
+    pendingRevocations: [],
+    ...over,
+  });
+
+  test("a first setup takes nobody's access", () => {
+    expect(lostAccess(null, managed({ emails: ["a@x.io"] }))).toEqual([]);
+  });
+
+  test("an email that moves from the member rule to the list keeps access", () => {
+    const before = managed({ teamMembers: true, appliedMemberEmails: ["a@x.io"] });
+    expect(lostAccess(before, managed({ emails: ["a@x.io"] }))).toEqual([]);
+  });
+
+  test("members not recorded (rows from before the sync) cannot be named", () => {
+    const before = managed({ teamMembers: true, appliedMemberEmails: null, emails: ["b@x.io"] });
+    expect(lostAccess(before, managed({ emails: ["c@x.io"] }))).toEqual(["b@x.io"]);
+  });
+
+  test("dropping an email domain ends no sessions: its people cannot be listed", () => {
+    const before = managed({ emailDomains: ["x.io"] });
+    expect(lostAccess(before, managed({ emails: ["c@y.io"] }))).toEqual([]);
   });
 });
 

@@ -23,6 +23,59 @@ export interface AccessConfig {
   aud: string;
   /** Path prefixes the customer's Access lets through without a login (decision: bypass). */
   bypassPaths: string[];
+  /**
+   * Who a Creek-managed application lets in as of its last sync; null for an
+   * application the customer made (Creek cannot know its policy). A token is
+   * checked against it as well: Access checks its own list only on the
+   * customer's domain, and a token stays valid until it expires, so without
+   * this someone taken off the list could replay theirs on every hostname
+   * Access does not front (previews, the default host) for up to a day.
+   */
+  allowed: AllowList | null;
+}
+
+/** Emails and email domains, lowercased. */
+export interface AllowList {
+  emails: string[];
+  emailDomains: string[];
+}
+
+/** Whether the token's email is on a managed allow-list. No email: not on it. */
+export function isAllowed(list: AllowList, email: string | undefined): boolean {
+  if (!email) return false;
+  const e = email.trim().toLowerCase();
+  return list.emails.includes(e) || list.emailDomains.includes(e.slice(e.lastIndexOf("@") + 1));
+}
+
+const strings = (v: unknown): string[] | null =>
+  Array.isArray(v) && v.every((s) => typeof s === "string")
+    ? v.map((s: string) => s.trim().toLowerCase())
+    : null;
+
+/**
+ * The allow-list in project.accessManaged (written by the control plane's
+ * access-managed.ts): listed emails, members as of the last sync, and email
+ * domains. Unreadable means nobody: a managed project must not fall back to
+ * "any token from the team". Members never recorded (a row from before the
+ * control plane recorded them) cannot be checked, so the list is not used.
+ */
+export function parseAllowList(accessManaged: string | null | undefined): AllowList | null {
+  if (accessManaged == null) return null;
+  const nobody: AllowList = { emails: [], emailDomains: [] };
+  let m: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(accessManaged);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return nobody;
+    m = parsed as Record<string, unknown>;
+  } catch {
+    return nobody;
+  }
+  const emails = strings(m.emails);
+  const emailDomains = strings(m.emailDomains);
+  if (!emails || !emailDomains) return nobody;
+  const members = m.teamMembers === true ? strings(m.appliedMemberEmails) : [];
+  if (members === null) return null;
+  return { emails: [...emails, ...members], emailDomains };
 }
 
 export const ACCESS_JWT_HEADER = "cf-access-jwt-assertion";
@@ -47,17 +100,20 @@ export function isAud(value: string): boolean {
  * three NULL is unprotected. Anything else that is incomplete or malformed —
  * an empty string, a bypass list with no team, a row written by hand — yields
  * a config no token can satisfy and no path bypasses: a project whose
- * protection is misconfigured must not quietly become public.
+ * protection is misconfigured must not quietly become public. A fourth
+ * column, accessManaged, narrows who may get in (see AccessConfig.allowed).
  */
 export function parseAccessConfig(row: {
   accessTeamDomain?: string | null;
   accessAud?: string | null;
   accessBypassPaths?: string | null;
+  accessManaged?: string | null;
 }): AccessConfig | null {
   const { accessTeamDomain: teamDomain, accessAud: aud, accessBypassPaths } = row;
   if (teamDomain == null && aud == null && accessBypassPaths == null) return null;
+  const allowed = parseAllowList(row.accessManaged);
   if (!isTeamDomain(teamDomain ?? "") || !isAud(aud ?? "")) {
-    return { teamDomain: teamDomain ?? "", aud: aud ?? "", bypassPaths: [] };
+    return { teamDomain: teamDomain ?? "", aud: aud ?? "", bypassPaths: [], allowed };
   }
   let bypassPaths: string[] = [];
   if (accessBypassPaths) {
@@ -68,7 +124,7 @@ export function parseAccessConfig(row: {
       // Unreadable list: no bypass at all. Fail closed.
     }
   }
-  return { teamDomain, aud, bypassPaths } as AccessConfig;
+  return { teamDomain, aud, bypassPaths, allowed } as AccessConfig;
 }
 
 // --- Bypass paths ---

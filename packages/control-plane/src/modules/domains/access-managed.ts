@@ -27,6 +27,7 @@ import {
   createOrganization,
   deleteApp,
   getTeamDomain,
+  revokeUser,
   updateApp,
   type AccessRule,
   type AppSpec,
@@ -46,6 +47,12 @@ export interface ManagedAccess {
    */
   appliedHostnames: string[] | null;
   appliedMemberEmails: string[] | null;
+  /**
+   * People this list stopped admitting whose Access sessions are not ended
+   * yet. Saved together with the list that dropped them, so a revocation an
+   * interrupted request never got to is picked up by the next sync.
+   */
+  pendingRevocations: string[];
 }
 
 export const MAX_EMAILS = 100;
@@ -59,6 +66,9 @@ export const TEAM_DOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareacc
 
 /** The scope that lets Creek set up Zero Trust and its login method. */
 export const ORG_WRITE_SCOPE = "access-acct.write";
+
+/** The scope that lets Creek end the Access sessions of someone it took off a list. */
+export const REVOKE_SCOPE = "access-acct.revoke";
 
 /**
  * How long a request may hold a project's Access lease. Longer than the worst
@@ -197,6 +207,7 @@ export function readManaged(value: string | null | undefined): ManagedAccess | n
       teamMembers: m.teamMembers === true,
       appliedHostnames: stringsOrNull(m.appliedHostnames),
       appliedMemberEmails: stringsOrNull(m.appliedMemberEmails),
+      pendingRevocations: stringsOrNull(m.pendingRevocations) ?? [],
     };
   } catch {
     return null;
@@ -278,6 +289,8 @@ export interface Provisioned {
   /** Applications this call created: the caller deletes them if it cannot save. */
   created: string[];
   token: string;
+  /** What the team's Cloudflare grant allows. */
+  scopes: string[];
 }
 
 async function chooseAccount(
@@ -506,23 +519,26 @@ export async function provisionManagedAccess(
       created,
     );
 
-    return {
-      teamDomain,
-      aud: app.aud,
-      hostnames,
-      created,
-      token,
-      managed: {
-        accountId,
-        appId: app.id,
-        bypassAppId,
-        emails: ctx.input.emails,
-        emailDomains: ctx.input.emailDomains,
-        teamMembers: ctx.input.teamMembers,
-        appliedHostnames: hostnames,
-        appliedMemberEmails: ctx.input.teamMembers ? members : null,
-      },
+    const next: ManagedAccess = {
+      accountId,
+      appId: app.id,
+      bypassAppId,
+      emails: ctx.input.emails,
+      emailDomains: ctx.input.emailDomains,
+      teamMembers: ctx.input.teamMembers,
+      appliedHostnames: hostnames,
+      appliedMemberEmails: ctx.input.teamMembers ? members : null,
+      pendingRevocations: [],
     };
+    // Whoever this list dropped, plus any still owed from an earlier change,
+    // unless the new list lets them back in.
+    next.pendingRevocations = [
+      ...new Set([...(ctx.previous?.pendingRevocations ?? []), ...lostAccess(ctx.previous, next)]),
+    ]
+      .filter((e) => !admits(next, e))
+      .sort();
+
+    return { teamDomain, aud: app.aud, hostnames, created, token, scopes, managed: next };
   } catch (err) {
     await deleteCreated(token, accountId, created);
     throw fromCloudflare(err);
@@ -562,4 +578,114 @@ export async function removeManagedApps(
     }
   }
   return left.length ? { ok: false, message, appIds: left } : { ok: true };
+}
+
+/** What ending the sessions of people who lost access came to. */
+export interface SessionRevocation {
+  /** Emails whose Access sessions were ended. */
+  revoked: string[];
+  /** Emails Cloudflare refused to end; they keep their session until it expires. */
+  failed: string[];
+  /**
+   * Set when nobody's sessions could be ended, and why: the grant lacks the
+   * revoke scope, or the team has no usable Cloudflare connection. Neither is
+   * retried: it would only fail again until the team reconnects, and by then
+   * the sessions (24 h) have mostly run out.
+   */
+  skipped: "scope_missing" | "not_connected" | null;
+}
+
+/**
+ * The emails an allow-list named before a change and no longer lets in after
+ * it: listed emails and (team-member rule) members, minus anyone the new list
+ * still admits by email or email domain. Who an email-domain rule let in
+ * cannot be listed, so dropping a domain ends no sessions.
+ */
+export function lostAccess(before: ManagedAccess | null, after: ManagedAccess): string[] {
+  if (!before) return [];
+  const had = new Set([...before.emails, ...(before.appliedMemberEmails ?? [])]);
+  return [...had].filter((e) => !admits(after, e)).sort();
+}
+
+/** Whether a managed allow-list, as last applied, lets this email in. */
+export function admits(managed: ManagedAccess, email: string): boolean {
+  const e = email.trim().toLowerCase();
+  return (
+    managed.emails.includes(e) ||
+    (managed.appliedMemberEmails ?? []).includes(e) ||
+    managed.emailDomains.includes(e.slice(e.lastIndexOf("@") + 1))
+  );
+}
+
+/**
+ * End the sessions a saved setup still owes, then record what is left: the
+ * ones Cloudflare refused, for the next sync to retry. Without the revoke
+ * scope nothing is retried (it would only fail again until the team
+ * reconnects). The write is conditional on the row still being `savedJson`,
+ * so it never overwrites a newer change. Never throws.
+ */
+export async function settleRevocations(
+  env: Env,
+  projectId: string,
+  teamId: string,
+  saved: ManagedAccess,
+  savedJson: string,
+  grant?: { token: string; scopes: string[] },
+): Promise<SessionRevocation> {
+  const pending = saved.pendingRevocations;
+  if (!pending.length) return { revoked: [], failed: [], skipped: null };
+  let result: SessionRevocation;
+  try {
+    const { token, scopes } = grant ?? {
+      token: await teamToken(env, teamId),
+      scopes: (await grantClient(env, teamId).status())?.grantedScopes ?? [],
+    };
+    result = await endSessions(token, saved.accountId, scopes, pending);
+  } catch (err) {
+    const gone =
+      err instanceof ProvisionError &&
+      ["cloudflare_not_connected", "cloudflare_reauth_required", "not_configured"].includes(
+        err.code,
+      );
+    if (!gone) {
+      // Transient (Cloudflare or the grant store unreachable): keep them owed.
+      console.error(`[access] could not end sessions for ${projectId}:`, err);
+      return { revoked: [], failed: pending, skipped: null };
+    }
+    result = { revoked: [], failed: [], skipped: "not_connected" };
+  }
+  const left = result.skipped ? [] : result.failed;
+  await env.DB.prepare("UPDATE project SET accessManaged = ? WHERE id = ? AND accessManaged IS ?")
+    .bind(JSON.stringify({ ...saved, pendingRevocations: left }), projectId, savedJson)
+    .run()
+    .catch((err) => console.error(`[access] could not record revocations for ${projectId}:`, err));
+  return result;
+}
+
+/**
+ * End the Access sessions of those who lost access, when the grant allows it.
+ * Cloudflare has no per-application call for one person, so this signs them
+ * out of every Access application in the customer's account; anything they
+ * may still open, they can sign in to again. Never throws.
+ */
+export async function endSessions(
+  token: string,
+  accountId: string,
+  scopes: string[],
+  emails: string[],
+): Promise<SessionRevocation> {
+  if (!emails.length) return { revoked: [], failed: [], skipped: null };
+  if (!scopes.includes(REVOKE_SCOPE)) return { revoked: [], failed: [], skipped: "scope_missing" };
+  const revoked: string[] = [];
+  const failed: string[] = [];
+  for (const email of emails) {
+    try {
+      await revokeUser(token, accountId, email);
+      revoked.push(email);
+    } catch (err) {
+      console.error("[access] could not end the Access sessions of a removed person:", err);
+      failed.push(email);
+    }
+  }
+  return { revoked, failed, skipped: null };
 }

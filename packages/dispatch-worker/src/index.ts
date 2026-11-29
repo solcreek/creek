@@ -11,6 +11,7 @@ import {
   type AccessConfig,
   accessDenied,
   accessUnavailable,
+  isAllowed,
   createKeyLookup,
   isBypassed,
   parseAccessConfig,
@@ -206,6 +207,7 @@ interface AccessColumns {
   accessTeamDomain?: string | null;
   accessAud?: string | null;
   accessBypassPaths?: string | null;
+  accessManaged?: string | null;
 }
 
 interface ProductionRow extends AccessColumns {
@@ -217,8 +219,13 @@ interface ProductionRow extends AccessColumns {
 // The project's Access settings ride along on every routing query (no extra
 // round trip). Before migration 0016 the columns don't exist; the same query
 // runs again with NULLs in their place, so routing never depends on them.
-const ACCESS_COLUMNS = "p.accessTeamDomain, p.accessAud, p.accessBypassPaths";
-const NO_ACCESS_COLUMNS = "NULL AS accessTeamDomain, NULL AS accessAud, NULL AS accessBypassPaths";
+// accessManaged (0017) falls back on its own, so a database without it keeps
+// enforcing the token, only without the managed allow-list.
+const ACCESS_COLUMNS = "p.accessTeamDomain, p.accessAud, p.accessBypassPaths, p.accessManaged";
+const ACCESS_COLUMNS_BEFORE_0017 =
+  "p.accessTeamDomain, p.accessAud, p.accessBypassPaths, NULL AS accessManaged";
+const NO_ACCESS_COLUMNS =
+  "NULL AS accessTeamDomain, NULL AS accessAud, NULL AS accessBypassPaths, NULL AS accessManaged";
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -233,6 +240,13 @@ async function withAccessColumns<T>(run: (columns: string) => Promise<T>): Promi
     return await run(ACCESS_COLUMNS);
   } catch (e: unknown) {
     if (!(isMissingColumn(e) && /access/i.test(errorText(e)))) throw e;
+    if (/accessManaged/i.test(errorText(e))) {
+      try {
+        return await run(ACCESS_COLUMNS_BEFORE_0017);
+      } catch (e2: unknown) {
+        if (!(isMissingColumn(e2) && /access/i.test(errorText(e2)))) throw e2;
+      }
+    }
     return run(NO_ACCESS_COLUMNS);
   }
 }
@@ -599,8 +613,10 @@ async function enforceAccess(
       access,
       accessKeys,
     );
-    if (result.ok) return null;
-    if (result.reason === "config") {
+    // A valid token from someone a Creek-managed list no longer names (or
+    // never did) is refused like no token at all.
+    if (result.ok && (!access.allowed || isAllowed(access.allowed, result.email))) return null;
+    if (!result.ok && result.reason === "config") {
       console.error(`[dispatch] Access settings unusable for ${url.hostname}; refusing`);
     }
   } catch (e: unknown) {

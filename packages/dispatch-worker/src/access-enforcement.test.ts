@@ -24,6 +24,7 @@ interface AccessCols {
   accessTeamDomain?: string | null;
   accessAud?: string | null;
   accessBypassPaths?: string | null;
+  accessManaged?: string | null;
 }
 
 const PROTECTED: AccessCols = {
@@ -39,6 +40,8 @@ interface MockOptions {
   redirectToPrimaryDomain?: number;
   /** Simulates a database before migration 0016. */
   preAccessMigration?: boolean;
+  /** Simulates a database with 0016 but before 0017 (no accessManaged). */
+  preManagedMigration?: boolean;
   /** More projects in team "acme", by slug, with their Access columns. */
   otherProjects?: Record<string, AccessCols>;
 }
@@ -60,7 +63,14 @@ function createMockD1(opts: MockOptions): D1Database {
           if (wantsAccess && opts.preAccessMigration) {
             throw new Error("D1_ERROR: no such column: p.accessTeamDomain: SQLITE_ERROR");
           }
-          const cols = wantsAccess ? access : {};
+          if (sql.includes("p.accessManaged") && opts.preManagedMigration) {
+            throw new Error("D1_ERROR: no such column: p.accessManaged: SQLITE_ERROR");
+          }
+          const cols = wantsAccess
+            ? sql.includes("p.accessManaged")
+              ? access
+              : { ...access, accessManaged: null }
+            : {};
           if (sql.includes("p.productionDeploymentId") && !sql.includes("cd.hostname = ?")) {
             d1Calls.push("production");
             const [project, team] = bound as [string, string];
@@ -301,6 +311,71 @@ describe("protected project", () => {
     expect((await worker.fetch(get("https://app.customer.com/", token), env)).status).toBe(200);
     expect(d1Calls.length).toBe(calls);
     expect(certFetches).toHaveLength(1);
+  });
+});
+
+describe("Creek-managed allow-list", () => {
+  const MANAGED: AccessCols = {
+    ...PROTECTED,
+    accessManaged: JSON.stringify({
+      accountId: "a".repeat(32),
+      appId: "app",
+      emails: ["guest@partner.io"],
+      emailDomains: ["acme.com"],
+      teamMembers: true,
+      appliedMemberEmails: ["owner@team.dev"],
+    }),
+  };
+  const tokenFor = (email: string) => signer.sign({ ...validClaims(), email });
+
+  test.each(["guest@partner.io", "owner@team.dev", "anyone@acme.com"])(
+    "%s, on the list, is let through on every hostname",
+    async (email) => {
+      for (const url of ["https://app.customer.com/", "https://site-a1b2c3d4-acme.bycreek.com/"]) {
+        const res = await worker.fetch(
+          get(url, await tokenFor(email)),
+          makeEnv({ access: MANAGED }),
+        );
+        expect(res.status).toBe(200);
+      }
+    },
+  );
+
+  test("a valid token from someone taken off the list is refused on a preview", async () => {
+    // Still signed, unexpired and for this application: replayed after removal.
+    const res = await worker.fetch(
+      get("https://site-a1b2c3d4-acme.bycreek.com/", await tokenFor("left@team.dev")),
+      makeEnv({ access: MANAGED }),
+    );
+    expect(res.status).toBe(403);
+    expect(dispatched).toEqual([]);
+  });
+
+  test("a token with no email (a service token) is refused", async () => {
+    const { email: _, ...claims } = validClaims();
+    const res = await worker.fetch(
+      get("https://app.customer.com/", await signer.sign(claims)),
+      makeEnv({ access: MANAGED }),
+    );
+    expect(res.status).toBe(403);
+  });
+
+  test("a customer-made application is checked by Access alone", async () => {
+    const res = await worker.fetch(
+      get("https://app.customer.com/", await tokenFor("anyone@else.io")),
+      makeEnv({ access: PROTECTED }),
+    );
+    expect(res.status).toBe(200);
+  });
+
+  test("before migration 0017 the token is still enforced, without the list", async () => {
+    const env = makeEnv({ access: MANAGED, preManagedMigration: true });
+    expect((await worker.fetch(get("https://app.customer.com/"), env)).status).toBe(403);
+    const res = await worker.fetch(
+      get("https://app.customer.com/", await tokenFor("anyone@else.io")),
+      env,
+    );
+    expect(res.status).toBe(200);
   });
 });
 
