@@ -65,6 +65,18 @@ function notConfigured(c: Context) {
   );
 }
 
+/**
+ * Guard: the grant objects exist. Without the binding (a self-host that left
+ * it out) grantClient() throws, which would answer 500; say what is missing.
+ */
+const grantsConfigured: MiddlewareHandler = async (c, next) => {
+  if (c.env.CLOUDFLARE_GRANTS) return next();
+  return c.json(
+    { error: "not_configured", message: "CLOUDFLARE_GRANTS binding is not configured" },
+    503,
+  );
+};
+
 // --- Team-scoped management (behind tenantMiddleware) ---
 
 type ManageEnv = {
@@ -127,6 +139,7 @@ cloudflareConnection.post(
   "/verify",
   dashboardOnly,
   requirePermission("project:read"),
+  grantsConfigured,
   async (c) => {
     const result: TokenResult = await grantClient(c.env, c.get("teamId")).token();
     if (!result.ok) {
@@ -144,27 +157,33 @@ cloudflareConnection.post(
   },
 );
 
-cloudflareConnection.delete("/", dashboardOnly, requirePermission("domain:manage"), async (c) => {
-  const teamId = c.get("teamId");
-  // Revoking the refresh token ends the whole grant at Cloudflare; the user
-  // can also see and revoke it under their Cloudflare profile.
-  const { existed, revoked } = await grantClient(c.env, teamId).disconnect();
-  if (!existed) return c.json({ error: "not_found", message: "No Cloudflare connection" }, 404);
+cloudflareConnection.delete(
+  "/",
+  dashboardOnly,
+  requirePermission("domain:manage"),
+  grantsConfigured,
+  async (c) => {
+    const teamId = c.get("teamId");
+    // Revoking the refresh token ends the whole grant at Cloudflare; the user
+    // can also see and revoke it under their Cloudflare profile.
+    const { existed, revoked } = await grantClient(c.env, teamId).disconnect();
+    if (!existed) return c.json({ error: "not_found", message: "No Cloudflare connection" }, 404);
 
-  await recordAudit(
-    c.env.DB,
-    c.get("user"),
-    teamId,
-    {
-      action: "integration.cloudflare.disconnect",
-      resourceType: "integration",
-      resourceId: "cloudflare",
-      metadata: { revoked },
-    },
-    c.get("auditCtx"),
-  );
-  return c.json({ ok: true, revoked });
-});
+    await recordAudit(
+      c.env.DB,
+      c.get("user"),
+      teamId,
+      {
+        action: "integration.cloudflare.disconnect",
+        resourceType: "integration",
+        resourceId: "cloudflare",
+        metadata: { revoked },
+      },
+      c.get("auditCtx"),
+    );
+    return c.json({ ok: true, revoked });
+  },
+);
 
 // --- OAuth callback (no tenant middleware) ---
 
