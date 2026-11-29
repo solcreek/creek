@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import {
   SCHEDULED_ENTRY_MODULE,
   canWrapScheduled,
+  scheduledEntryModuleName,
   scheduledEntrySource,
   scheduledProps,
 } from "./scheduled-entry.js";
@@ -221,6 +222,20 @@ export default class App extends Entrypoint {
     const app = new mod.default({ props: CRON }, { KEY: "k" });
     expect((await app.fetch(new Request("https://app.example/"))).status).toBe(204);
     expect(mod.calls).toEqual([["scheduled", "*/5 * * * *", "k"]]);
+  });
+});
+
+describe("scheduledEntryModuleName", () => {
+  it("is __creek_entry.mjs when the project has no module of that name", () => {
+    expect(scheduledEntryModuleName(["index.js", "server/__creek_entry.mjs"])).toBe(
+      "__creek_entry.mjs",
+    );
+  });
+
+  it("picks the first unused name when the project's modules take it", () => {
+    expect(scheduledEntryModuleName(["__creek_entry.mjs", "./__creek_entry_2.mjs"])).toBe(
+      "__creek_entry_3.mjs",
+    );
   });
 });
 

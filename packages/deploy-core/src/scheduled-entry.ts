@@ -33,6 +33,20 @@ export function scheduledProps(cron: string, scheduledTime: number): Record<stri
 export const SCHEDULED_ENTRY_MODULE = "__creek_entry.mjs";
 
 /**
+ * A module name for the entry that no uploaded server file uses: two parts of
+ * one upload cannot share a name, and the entry must not shadow the module it
+ * wraps.
+ */
+export function scheduledEntryModuleName(serverFileNames: readonly string[]): string {
+  const taken = new Set(serverFileNames.map((name) => name.replace(/^\.?\//, "")));
+  if (!taken.has(SCHEDULED_ENTRY_MODULE)) return SCHEDULED_ENTRY_MODULE;
+  for (let n = 2; ; n++) {
+    const name = `__creek_entry_${n}.mjs`;
+    if (!taken.has(name)) return name;
+  }
+}
+
+/**
  * Whether a deployment with this main module can be wrapped: an ES module.
  * (A CommonJS or service-worker main has no default export to wrap.)
  */

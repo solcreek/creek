@@ -13,8 +13,8 @@ import {
   workerAssetsOptions,
 } from "@solcreek/deploy-core";
 import {
-  SCHEDULED_ENTRY_MODULE,
   canWrapScheduled,
+  scheduledEntryModuleName,
   scheduledEntrySource,
 } from "@solcreek/deploy-core/scheduled-entry";
 
@@ -275,12 +275,14 @@ export async function deployWithAssets(
     // selector as the sandbox path, so the two pick the same entry.
     mainModule = selectMainModule(serverFileNames, input.mainModule);
     if (input.scheduledEntry && canWrapScheduled(mainModule)) {
+      // A name none of the project's own modules uses.
+      const entryModule = scheduledEntryModuleName(serverFileNames);
       workerFiles.push(
-        new File([scheduledEntrySource(mainModule)], SCHEDULED_ENTRY_MODULE, {
+        new File([scheduledEntrySource(mainModule)], entryModule, {
           type: "application/javascript+module",
         }),
       );
-      mainModule = SCHEDULED_ENTRY_MODULE;
+      mainModule = entryModule;
     }
   } else {
     // SPA: worker with embedded index.html for client-side routing fallback

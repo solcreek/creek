@@ -454,6 +454,34 @@ describe("runDeployJob (integration via MSW)", () => {
       }
     });
 
+    it("names the entry so it never collides with the project's own modules", async () => {
+      await testEnv.env.ASSETS.put(
+        "bundles/dep-1.json",
+        JSON.stringify({
+          manifest: {
+            assets: ["index.html"],
+            hasWorker: true,
+            entrypoint: null,
+            renderMode: "worker",
+            mainModule: "__creek_entry.mjs",
+          },
+          assets: { "index.html": btoa("<html>hi</html>") },
+          serverFiles: { "__creek_entry.mjs": btoa(worker) },
+          cron: ["0 * * * *"],
+        }),
+      );
+
+      await runDeployJob(testEnv.env, input);
+
+      expect(deploymentRow().status).toBe("active");
+      for (const u of uploads) {
+        expect(u.meta.main_module).toBe("__creek_entry_2.mjs");
+        expect(Object.keys(u.files).sort()).toEqual(["__creek_entry.mjs", "__creek_entry_2.mjs"]);
+        expect(u.files["__creek_entry_2.mjs"]).toContain('from "./__creek_entry.mjs"');
+        expect(u.files["__creek_entry.mjs"]).toBe(worker);
+      }
+    });
+
     it("leaves a deployment without cron unwrapped", async () => {
       await stage({});
 
