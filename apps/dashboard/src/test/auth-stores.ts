@@ -1,4 +1,5 @@
 import { authClient } from "@/lib/auth";
+import { server } from "./mocks/server.js";
 
 type QueryAtom = {
   get(): Record<string, unknown>;
@@ -7,9 +8,23 @@ type QueryAtom = {
 
 const QUERIES = ["session", "activeOrganization", "listOrganizations"];
 const SIGNALS = ["$sessionSignal", "$activeOrgSignal", "$listOrg"];
+const SETTLE_TIMEOUT_MS = 2000;
 
 const atoms = () => authClient.$store.atoms as unknown as Record<string, QueryAtom | undefined>;
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Every better-auth request in flight, counted one by one at the network (MSW)
+ * level. The stores' own isRefetching is one flag per query: with two requests
+ * for the same query overlapping, it turns false when either ends.
+ */
+const inFlight = new Set<string>();
+server.events.on("request:start", ({ request, requestId }) => {
+  if (new URL(request.url).pathname.startsWith("/api/auth/")) inFlight.add(requestId);
+});
+server.events.on("request:end", ({ requestId }) => {
+  inFlight.delete(requestId);
+});
 
 /**
  * better-auth keeps the session and the organization queries in module-level
@@ -21,12 +36,14 @@ const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
  * after its own reset. Under load the cloudflare-panel "no active team" test
  * did both, sending 'test-team' where it expected 'second-team'.
  *
- * This puts every query back to its never-loaded state (data null, pending),
- * asks for fresh answers from the handlers installed now, and waits until no
- * request is in flight, so nothing from before can land afterwards. Install a
- * test's handlers first, then await it.
+ * This first lets every auth request already in flight land, then puts the
+ * queries back to their never-loaded state (data null, pending), asks for
+ * fresh answers from the handlers installed now, and waits for those too: no
+ * answer from before can arrive afterwards. Install a test's handlers first,
+ * then await it.
  */
 export async function resetAuthStores(): Promise<void> {
+  await drained();
   for (const name of QUERIES) {
     const atom = atoms()[name];
     if (atom) {
@@ -34,15 +51,16 @@ export async function resetAuthStores(): Promise<void> {
     }
   }
   for (const signal of SIGNALS) authClient.$store.notify(signal);
-  await settled();
+  await drained();
 }
 
-/** Until no mounted query is fetching (bounded, so a stuck mock cannot hang a test). */
-async function settled(): Promise<void> {
-  await tick(); // let the refetches start: they set isRefetching on request
-  const deadline = Date.now() + 2000;
-  while (QUERIES.some((name) => atoms()[name]?.get().isRefetching === true)) {
+/** Until no auth request is in flight and the last answers have been applied. */
+async function drained(): Promise<void> {
+  await tick(); // let refetches just asked for start
+  const deadline = Date.now() + SETTLE_TIMEOUT_MS;
+  while (inFlight.size > 0) {
     if (Date.now() > deadline) return;
-    await tick(10);
+    await tick(5);
   }
+  await tick(); // the stores apply an answer after the response resolves
 }
