@@ -25,6 +25,15 @@ export interface ManagedAccessView {
   appliedMemberEmails: string[] | null;
   /** Whether Cloudflare still has the domains and members of the last sync. */
   outOfSync: { hostnames: boolean; members: boolean };
+  /** Login method ids the sign-in page offers; empty for all of the account's. */
+  loginMethods: string[];
+}
+
+/** A login method (identity provider) of the Cloudflare account. */
+export interface LoginMethod {
+  id: string;
+  name: string;
+  type: string;
 }
 
 /** GET /projects/:id/access. */
@@ -51,6 +60,8 @@ export type AccessStatus =
       noMxDomains: string[];
       /** Zero Trust seats taken in the account (all its Access apps); null when unreadable. */
       seats?: { used: number; freePlanLimit: number } | null;
+      /** Every login method of the account, to choose from; null when unreadable. */
+      accountLoginMethods?: LoginMethod[] | null;
     };
 
 interface ManagedBody {
@@ -58,6 +69,8 @@ interface ManagedBody {
   emails: string[];
   emailDomains: string[];
   teamMembers: boolean;
+  /** Left out keeps what is saved; [] offers all of the account's. */
+  loginMethods?: string[];
   bypassPaths: string[];
 }
 
@@ -457,6 +470,12 @@ function ManagedSummary({
           </dd>
         </div>
         <div>
+          <dt className="text-muted-foreground">Sign-in</dt>
+          <dd>
+            <SignInMethods chosen={m.loginMethods} all={status.accountLoginMethods ?? null} />
+          </dd>
+        </div>
+        <div>
           <dt className="text-muted-foreground">Public paths</dt>
           <dd className="font-mono text-xs">
             {status.bypassPaths.length ? status.bypassPaths.join(", ") : "None"}
@@ -515,6 +534,39 @@ function RevokeHint({ accountId }: { accountId: string }) {
       them out of every Access application in this account, not only this project's.
     </p>
   );
+}
+
+/** Which login methods the sign-in page offers, by name where the account's list is known. */
+function SignInMethods({ chosen, all }: { chosen: string[]; all: LoginMethod[] | null }) {
+  if (!chosen.length) {
+    return (
+      <>
+        Any login method of the account
+        {!!all?.length && (
+          <span className="block text-xs text-muted-foreground">
+            {all.map((x) => x.name).join(", ")}
+          </span>
+        )}
+      </>
+    );
+  }
+  if (!all) {
+    // Unreadable is not removed: say what was chosen without naming it.
+    return (
+      <>
+        {chosen.length === 1
+          ? "Straight to the one login method chosen"
+          : `A choice of ${chosen.length} chosen login methods`}
+        <span className="block text-xs text-muted-foreground">
+          Creek cannot read this account's login methods to name them.
+        </span>
+      </>
+    );
+  }
+  const names = chosen.map(
+    (id) => all.find((x) => x.id === id)?.name ?? "a login method the account no longer has",
+  );
+  return chosen.length === 1 ? <>Straight to {names[0]}</> : <>Choice of {names.join(", ")}</>;
 }
 
 /** Whether an email or email-domain rule lets this address in, as the dispatch worker matches it. */
@@ -617,6 +669,14 @@ function ProtectionForm({
   const [domains, setDomains] = useState((m?.emailDomains ?? []).join("\n"));
   const [paths, setPaths] = useState(bypassPaths.join("\n"));
   const [accountId, setAccountId] = useState(m?.accountId ?? accounts[0]?.id ?? "");
+  // Choosing needs the account's list, known once a setup exists and Creek
+  // may read it; until then the sign-in page offers all of them. Taken once,
+  // with the selection: a refresh while editing must not show a chooser the
+  // selection was not made from (an untouched save would then offer all).
+  const [methods] = useState(() => initial?.accountLoginMethods ?? []);
+  const [loginMethods, setLoginMethods] = useState<string[]>(
+    (m?.loginMethods ?? []).filter((id) => methods.some((x) => x.id === id)),
+  );
   const [localError, setLocalError] = useState<string | null>(null);
 
   const submit = (e: React.FormEvent) => {
@@ -626,6 +686,7 @@ function ProtectionForm({
       emailDomains: splitList(domains),
       teamMembers,
       bypassPaths: splitList(paths),
+      ...(methods.length > 1 ? { loginMethods } : {}),
     };
     if (!body.teamMembers && !body.emails.length && !body.emailDomains.length) {
       setLocalError("Say who can sign in: the team, some emails, or an email domain.");
@@ -699,6 +760,31 @@ function ProtectionForm({
           />
         </div>
       </fieldset>
+
+      {methods.length > 1 && (
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium">How people sign in</legend>
+          {methods.map((method) => (
+            <label key={method.id} className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="size-4 accent-primary"
+                checked={loginMethods.includes(method.id)}
+                onChange={(e) =>
+                  setLoginMethods((ids) =>
+                    e.target.checked ? [...ids, method.id] : ids.filter((id) => id !== method.id),
+                  )
+                }
+              />
+              {method.name}
+            </label>
+          ))}
+          <p className="text-xs text-muted-foreground">
+            With none checked, the sign-in page offers all of them. Check only one, say Google
+            Workspace, and people go straight to it. The list above still decides who gets in.
+          </p>
+        </fieldset>
+      )}
 
       <div className="space-y-1">
         <label htmlFor="protection-paths" className="text-sm font-medium">

@@ -21,7 +21,8 @@ import {
 import { getCloudflareAccessToken, grantClient } from "../cloudflare-connection/grant-object.js";
 import {
   CloudflareApiError,
-  countIdentityProviders,
+  listIdentityProviders,
+  type LoginMethod,
   createApp,
   createOneTimePin,
   createOrganization,
@@ -55,9 +56,16 @@ export interface ManagedAccess {
    * as pendingRevocations before Creek stopped ending sessions; read either.)
    */
   pendingSeatReleases: string[];
+  /**
+   * The login methods (identity provider ids) the sign-in page offers; empty
+   * for every one in the account. With exactly one, people go straight to it.
+   */
+  loginMethods: string[];
 }
 
 export const MAX_EMAILS = 100;
+export const MAX_LOGIN_METHODS = 20;
+const IDP_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const MAX_EMAIL_DOMAINS = 50;
 
 const EMAIL = /^[^\s@]{1,64}@[a-z0-9.-]{1,253}\.[a-z]{2,63}$/;
@@ -139,6 +147,8 @@ export type ManagedInput = {
   emails: string[];
   emailDomains: string[];
   teamMembers: boolean;
+  /** Login method ids to offer ([] for all), or null to keep what is saved. */
+  loginMethods: string[] | null;
 };
 
 type ParsedInput = { ok: true; input: ManagedInput } | { ok: false; message: string };
@@ -186,13 +196,24 @@ export function parseManagedInput(body: Record<string, unknown>): ParsedInput {
     accountId = body.accountId;
   }
 
+  let loginMethods: string[] | null = null;
+  if (body.loginMethods !== undefined && body.loginMethods !== null) {
+    const ids = stringList(body.loginMethods, MAX_LOGIN_METHODS, "loginMethods");
+    if (typeof ids === "string") return { ok: false, message: ids };
+    const badId = ids.find((i) => !IDP_ID.test(i));
+    if (badId !== undefined) {
+      return { ok: false, message: `Invalid login method id ${JSON.stringify(badId)}` };
+    }
+    loginMethods = ids.sort();
+  }
+
   if (!emails.length && !emailDomains.length && !teamMembers) {
     return {
       ok: false,
       message: "Say who may get in: emails, emailDomains, or teamMembers: true",
     };
   }
-  return { ok: true, input: { accountId, emails, emailDomains, teamMembers } };
+  return { ok: true, input: { accountId, emails, emailDomains, teamMembers, loginMethods } };
 }
 
 /** project.accessManaged, or null when absent or unreadable. */
@@ -214,6 +235,7 @@ export function readManaged(value: string | null | undefined): ManagedAccess | n
         stringsOrNull((m as { pendingSeatReleases?: unknown }).pendingSeatReleases) ??
         stringsOrNull((m as { pendingRevocations?: unknown }).pendingRevocations) ??
         [],
+      loginMethods: stringsOrNull(m.loginMethods) ?? [],
     };
   } catch {
     return null;
@@ -348,13 +370,25 @@ async function chooseAccount(
   return { accountId, accountName, scopes: status.grantedScopes };
 }
 
-/** The Zero Trust team domain, setting Zero Trust up first when the grant allows it. */
+/**
+ * The account's login methods, read once per change: what setup checks and
+ * what a choice of login methods is resolved against. "forbidden": the grant
+ * may not read them; "unavailable": Cloudflare failed, and the setup already
+ * exists (a first setup fails instead), so a sync keeps going with what is saved.
+ */
+type KnownLoginMethods = LoginMethod[] | "forbidden" | "unavailable";
+
+/**
+ * The Zero Trust team domain and the account's login methods, setting Zero
+ * Trust and a first login method (One-time PIN) up when the grant allows it.
+ */
 async function ensureZeroTrust(
   token: string,
   accountId: string,
   orgName: string,
   scopes: string[],
-): Promise<string> {
+  existing: boolean,
+): Promise<{ teamDomain: string; known: KnownLoginMethods }> {
   const canWrite = scopes.includes(ORG_WRITE_SCOPE);
   const setupUrl = `https://dash.cloudflare.com/${accountId}/one/onboarding`;
 
@@ -371,17 +405,26 @@ async function ensureZeroTrust(
     teamDomain = await createOrganization(token, accountId, orgName);
   }
 
-  let idps: number | null = null;
+  let known: KnownLoginMethods;
   try {
-    idps = await countIdentityProviders(token, accountId);
+    known = await listIdentityProviders(token, accountId);
   } catch (err) {
     // Without read access to login methods, assume the account has one:
-    // a login page with none fails visibly, not open.
-    if (!(err instanceof CloudflareApiError && (err.status === 401 || err.status === 403))) {
+    // a login page with none fails visibly, not open. An existing setup had
+    // one when it was made, so an outage need not stop it from syncing.
+    if (err instanceof CloudflareApiError && (err.status === 401 || err.status === 403)) {
+      known = "forbidden";
+    } else if (existing) {
+      console.warn(
+        `[access] could not list login methods of ${accountId}; keeping the saved choice:`,
+        err,
+      );
+      known = "unavailable";
+    } else {
       throw err;
     }
   }
-  if (idps === 0) {
+  if (Array.isArray(known) && !known.length) {
     if (!canWrite) {
       throw new ProvisionError(
         409,
@@ -394,7 +437,7 @@ async function ensureZeroTrust(
     }
     await createOneTimePin(token, accountId);
   }
-  return teamDomain;
+  return { teamDomain, known };
 }
 
 /** The team's members' emails, lowercased, de-duplicated and sorted. */
@@ -484,7 +527,14 @@ export async function provisionManagedAccess(
 
   const created: string[] = [];
   try {
-    const teamDomain = await ensureZeroTrust(token, accountId, accountName ?? ctx.teamSlug, scopes);
+    const { teamDomain, known } = await ensureZeroTrust(
+      token,
+      accountId,
+      accountName ?? ctx.teamSlug,
+      scopes,
+      ctx.previous !== null,
+    );
+    const loginMethods = resolveLoginMethods(known, ctx);
 
     const label = `Creek · ${ctx.teamSlug}/${ctx.project.slug}`;
 
@@ -521,6 +571,7 @@ export async function provisionManagedAccess(
         destinations: hostnames,
         decision: include.length ? "allow" : "deny",
         include,
+        loginMethods,
       },
       created,
     );
@@ -535,6 +586,7 @@ export async function provisionManagedAccess(
       appliedHostnames: hostnames,
       appliedMemberEmails: ctx.input.teamMembers ? members : null,
       pendingSeatReleases: [],
+      loginMethods,
     };
     // Whoever this list dropped, plus any still owed from an earlier change,
     // unless the new list lets them back in.
@@ -548,6 +600,60 @@ export async function provisionManagedAccess(
   } catch (err) {
     await deleteCreated(token, accountId, created);
     throw fromCloudflare(err);
+  }
+}
+
+/**
+ * The login methods to offer: what the request names, else what is saved.
+ * Ones the account no longer has are refused when a person names them, and
+ * dropped when only saved (Cloudflare refuses an update that names one):
+ * dropping every one offers all of the account's, which changes how people
+ * sign in, never who may.
+ */
+function resolveLoginMethods(known: KnownLoginMethods, ctx: ProvisionContext): string[] {
+  const wanted = ctx.input.loginMethods ?? ctx.previous?.loginMethods ?? [];
+  if (!wanted.length) return [];
+  if (!Array.isArray(known)) {
+    if (ctx.input.loginMethods === null) return wanted;
+    if (known === "forbidden") {
+      throw new ProvisionError(
+        409,
+        "login_methods_unreadable",
+        "Creek may not read this account's login methods: reconnect Cloudflare and allow every permission Creek asks for, or offer all of them",
+      );
+    }
+    throw new ProvisionError(
+      502,
+      "cloudflare_unavailable",
+      "Cloudflare did not list this account's login methods: try again in a moment",
+    );
+  }
+  const ids = new Set(known.map((m) => m.id));
+  const missing = wanted.filter((id) => !ids.has(id));
+  if (missing.length && ctx.input.loginMethods !== null) {
+    throw new ProvisionError(
+      400,
+      "login_method_unknown",
+      "This Cloudflare account has no such login method: reload and choose again",
+      { loginMethods: known },
+    );
+  }
+  return wanted.filter((id) => ids.has(id));
+}
+
+/**
+ * The login methods of the account a managed setup lives in, for display and
+ * choosing: null when they cannot be read.
+ */
+export async function teamLoginMethods(
+  env: Env,
+  teamId: string,
+  accountId: string,
+): Promise<LoginMethod[] | null> {
+  try {
+    return await listIdentityProviders(await teamToken(env, teamId), accountId);
+  } catch {
+    return null;
   }
 }
 

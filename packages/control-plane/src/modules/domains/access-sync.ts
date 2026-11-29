@@ -215,6 +215,8 @@ async function syncHoldingLease(env: Env, projectId: string): Promise<SyncOutcom
         emails: managed.emails,
         emailDomains: managed.emailDomains,
         teamMembers: managed.teamMembers,
+        // Keep what is saved, dropping any the account no longer has.
+        loginMethods: null,
       },
       bypassPaths,
       allowNobody: true,

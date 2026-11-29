@@ -11,6 +11,7 @@ import {
   acquireAccessLease,
   deleteCreated,
   settleSeatReleases,
+  teamLoginMethods,
   teamSeats,
   memberEmails,
   projectHostnames,
@@ -224,6 +225,7 @@ function managedView(m: ManagedAccess) {
     emails: m.emails,
     emailDomains: m.emailDomains,
     teamMembers: m.teamMembers,
+    loginMethods: m.loginMethods,
   };
 }
 
@@ -280,10 +282,11 @@ projectAccess.get(
     // Creek syncs these by itself (access-sync.ts); until it has, Cloudflare
     // still enforces the lists it was last given.
     const outOfSync = driftOf(managed, hostnames, members);
-    const [mail, seats] = await Promise.all([
+    const [mail, seats, accountLoginMethods] = await Promise.all([
       checkMailDomains([...[...managed.emails, ...members].map(domainOf), ...managed.emailDomains]),
       // Account-wide: every Access application of the customer's account.
       teamSeats(c.env, c.get("teamId"), managed.accountId),
+      teamLoginMethods(c.env, c.get("teamId"), managed.accountId),
     ]);
     return c.json({
       ...status,
@@ -298,6 +301,8 @@ projectAccess.get(
       noMailDomains: mail.noMail,
       noMxDomains: mail.noMx,
       seats,
+      // Every login method of the account, to choose from; null when unreadable.
+      accountLoginMethods,
     });
   },
 );
@@ -398,7 +403,9 @@ projectAccess.put(
  * Creek makes (or updates) the Access applications in the team's connected
  * Cloudflare account, then protects the project with them.
  *
- * Body: { accountId?, emails?, emailDomains?, teamMembers?, bypassPaths? }.
+ * Body: { accountId?, emails?, emailDomains?, teamMembers?, loginMethods?, bypassPaths? }.
+ * loginMethods: identity provider ids to offer ([] for all; left out keeps
+ * what is saved); with one, people go straight to it.
  * accountId may be left out when the grant covers one account, or once set.
  * teamMembers adds the Creek team's members' emails as of this call.
  */
@@ -518,6 +525,7 @@ projectAccess.put(
           emails: result.managed.emails,
           emailDomains: result.managed.emailDomains,
           teamMembers: result.managed.teamMembers,
+          loginMethods: result.managed.loginMethods,
           bypassPaths,
           seatRelease,
         },
