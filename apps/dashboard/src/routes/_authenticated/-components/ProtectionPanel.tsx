@@ -9,6 +9,11 @@ import type { CloudflareStatus, CloudflareTeam } from "./CloudflarePanel";
 
 /** The Cloudflare OAuth scope that lets Creek end Access sessions. */
 const REVOKE_SCOPE = "access-acct.revoke";
+/** The scopes that let Creek count Zero Trust seats and give them back. */
+const USERS_READ_SCOPE = "access-users.read";
+const SEATS_WRITE_SCOPE = "access-seats.write";
+/** Warn this many seats before the Free plan's limit. */
+const SEATS_WARN_MARGIN = 5;
 
 /** Who a Creek-managed setup lets in, as GET /projects/:id/access reports it. */
 export interface ManagedAccessView {
@@ -46,6 +51,8 @@ export type AccessStatus =
       noMailDomains: string[];
       /** Listed email domains with no MX record: mail most likely fails. */
       noMxDomains: string[];
+      /** Zero Trust seats taken in the account (all its Access apps); null when unreadable. */
+      seats?: { used: number; freePlanLimit: number } | null;
     };
 
 interface ManagedBody {
@@ -196,7 +203,7 @@ export function ProtectionPanel({
             status={status}
             syncing={save.isPending}
             syncError={save.error}
-            canEndSessions={connected ? cf.grantedScopes.includes(REVOKE_SCOPE) : null}
+            grantedScopes={connected ? cf.grantedScopes : null}
             onSync={() =>
               save.mutate({
                 accountId: status.managed.accountId,
@@ -345,16 +352,22 @@ function ManagedSummary({
   syncing,
   syncError,
   onSync,
-  canEndSessions,
+  grantedScopes,
 }: {
   status: Extract<AccessStatus, { managed: ManagedAccessView }>;
   syncing: boolean;
   syncError: unknown;
   onSync: () => void;
-  /** Whether the Cloudflare grant lets Creek end sessions; null when unknown. */
-  canEndSessions: boolean | null;
+  /** What the team's Cloudflare grant allows; null when unknown (not connected, loading). */
+  grantedScopes: string[] | null;
 }) {
   const m = status.managed;
+  const lacks = (...scopes: string[]) =>
+    grantedScopes !== null && scopes.some((s) => !grantedScopes.includes(s));
+  const cannotEndSessions = lacks(REVOKE_SCOPE);
+  const cannotFreeSeats = lacks(USERS_READ_SCOPE, SEATS_WRITE_SCOPE);
+  const seats = status.seats;
+  const seatsNearlyFull = !!seats && seats.used >= seats.freePlanLimit - SEATS_WARN_MARGIN;
   const changed = [
     m.outOfSync.hostnames && "custom domains",
     m.outOfSync.members && "team members",
@@ -376,14 +389,33 @@ function ManagedSummary({
       )}
       {!!syncError && <SaveError error={syncError} prefix="Update failed: " />}
 
-      {canEndSessions === false && (
+      {(cannotEndSessions || cannotFreeSeats) && (
         <Notice tone="warn">
-          Someone taken off this list stays signed in until their session ends (up to 24 hours):
-          Creek may not sign people out of Cloudflare Access.{" "}
+          {cannotEndSessions && (
+            <span className="block">
+              Someone taken off this list stays signed in until their session ends (up to 24 hours):
+              Creek may not sign people out of Cloudflare Access.
+            </span>
+          )}
+          {cannotFreeSeats && (
+            <span className="block">
+              Someone taken off this list keeps their Zero Trust seat: Creek may not read or give
+              back seats.
+            </span>
+          )}
           <Link to="/settings" className="underline">
             Reconnect Cloudflare
           </Link>{" "}
-          and allow ending Access sessions.
+          and allow every permission Creek asks for.
+        </Notice>
+      )}
+
+      {seatsNearlyFull && (
+        <Notice tone="warn">
+          This Cloudflare account has {seats.used} Zero Trust seats taken; the Free plan includes{" "}
+          {seats.freePlanLimit}. Once every seat is taken, new people cannot sign in. Creek gives a
+          seat back when it takes someone off a list; others can be removed under Zero Trust →
+          Users.
         </Notice>
       )}
 
@@ -446,6 +478,17 @@ function ManagedSummary({
           <dt className="text-muted-foreground">Cloudflare account</dt>
           <dd className="font-mono text-xs">{m.accountId}</dd>
         </div>
+        {seats && (
+          <div>
+            <dt className="text-muted-foreground">Zero Trust seats</dt>
+            <dd>
+              {seats.used} taken in this account{" "}
+              <span className="text-xs text-muted-foreground">
+                (the Free plan includes {seats.freePlanLimit}; a person takes one on first sign-in)
+              </span>
+            </dd>
+          </div>
+        )}
       </dl>
 
       <p className="text-xs text-muted-foreground">
