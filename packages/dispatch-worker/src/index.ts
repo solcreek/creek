@@ -14,7 +14,8 @@ import {
   type AccessConfig,
   accessDenied,
   accessUnavailable,
-  isAllowed,
+  allowedBy,
+  createMembershipLookup,
   createKeyLookup,
   isBypassed,
   parseAccessConfig,
@@ -213,6 +214,7 @@ interface AccessColumns {
   accessAud?: string | null;
   accessBypassPaths?: string | null;
   accessManaged?: string | null;
+  accessTeamId?: string | null;
 }
 
 interface ProductionRow extends AccessColumns {
@@ -226,11 +228,14 @@ interface ProductionRow extends AccessColumns {
 // runs again with NULLs in their place, so routing never depends on them.
 // accessManaged (0017) falls back on its own, so a database without it keeps
 // enforcing the token, only without the managed allow-list.
-const ACCESS_COLUMNS = "p.accessTeamDomain, p.accessAud, p.accessBypassPaths, p.accessManaged";
+// accessTeamId (the project's team) is what the team-member rule is checked
+// against, live, on each request (see enforceAccess).
+const ACCESS_COLUMNS =
+  "p.accessTeamDomain, p.accessAud, p.accessBypassPaths, p.accessManaged, p.organizationId AS accessTeamId";
 const ACCESS_COLUMNS_BEFORE_0017 =
-  "p.accessTeamDomain, p.accessAud, p.accessBypassPaths, NULL AS accessManaged";
+  "p.accessTeamDomain, p.accessAud, p.accessBypassPaths, NULL AS accessManaged, p.organizationId AS accessTeamId";
 const NO_ACCESS_COLUMNS =
-  "NULL AS accessTeamDomain, NULL AS accessAud, NULL AS accessBypassPaths, NULL AS accessManaged";
+  "NULL AS accessTeamDomain, NULL AS accessAud, NULL AS accessBypassPaths, NULL AS accessManaged, NULL AS accessTeamId";
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -585,16 +590,37 @@ function redirectToCanonical(requestUrl: URL, host: string): Response {
 /** Team signing keys, cached per isolate. */
 const accessKeys = createKeyLookup();
 
+/** Team membership answers, cached per isolate for a few seconds. */
+const membership = createMembershipLookup();
+
+function memberQuery(db: D1Database) {
+  return async (teamId: string, email: string): Promise<boolean> =>
+    !!(await db
+      .prepare(
+        `SELECT 1 AS ok FROM member m JOIN user u ON u.id = m.userId
+         WHERE m.organizationId = ? AND lower(trim(u.email)) = ? LIMIT 1`,
+      )
+      .bind(teamId, email)
+      .first<{ ok: number }>());
+}
+
 /**
  * The response refusing this request, or null to let it through. Runs on
  * every hostname of a protected project: only the customer's Access, on the
  * customer's own domain, can produce a token that passes.
+ *
+ * For a Creek-managed project the token's email must also be on the
+ * project's list. Someone on it by the team-member rule must still be a
+ * member of the team now: leaving the team takes effect on the next request,
+ * in every project of the team at once, not when each project's sync gives
+ * Cloudflare the new list. No Access session needs ending for that.
  */
 async function enforceAccess(
   request: Request,
   url: URL,
   access: AccessConfig,
   isCustomDomain: boolean,
+  db: D1Database,
 ): Promise<Response | null> {
   if (isBypassed(url.pathname, access.bypassPaths)) return null;
   try {
@@ -603,14 +629,24 @@ async function enforceAccess(
       access,
       accessKeys,
     );
-    // A valid token from someone a Creek-managed list no longer names (or
-    // never did) is refused like no token at all.
-    if (result.ok && (!access.allowed || isAllowed(access.allowed, result.email))) return null;
-    if (!result.ok && result.reason === "config") {
+    if (result.ok) {
+      if (!access.allowed) return null; // the customer's own application
+      const by = allowedBy(access.allowed, result.email);
+      if (by === "list") return null;
+      if (
+        by === "member" &&
+        access.teamId &&
+        (await membership(access.teamId, result.email!, memberQuery(db)))
+      ) {
+        return null;
+      }
+      // A valid token from someone the list no longer names (or never did),
+      // or a member who has left the team: refused like no token at all.
+    } else if (result.reason === "config") {
       console.error(`[dispatch] Access settings unusable for ${url.hostname}; refusing`);
     }
   } catch (e: unknown) {
-    console.error(`[dispatch] Access keys for ${access.teamDomain} unavailable: ${errorText(e)}`);
+    console.error(`[dispatch] Access check for ${url.hostname} unavailable: ${errorText(e)}`);
     return accessUnavailable();
   }
   return accessDenied(isCustomDomain);
@@ -691,7 +727,7 @@ export default {
     // after the canonical redirect, which reveals nothing and sends the visitor
     // to the domain Access guards.
     if (route.access) {
-      const denied = await enforceAccess(request, url, route.access, isCustomDomain);
+      const denied = await enforceAccess(request, url, route.access, isCustomDomain, env.DB);
       if (denied) return denied;
     }
 

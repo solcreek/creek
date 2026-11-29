@@ -25,6 +25,7 @@ interface AccessCols {
   accessAud?: string | null;
   accessBypassPaths?: string | null;
   accessManaged?: string | null;
+  accessTeamId?: string | null;
 }
 
 const PROTECTED: AccessCols = {
@@ -42,6 +43,10 @@ interface MockOptions {
   preAccessMigration?: boolean;
   /** Simulates a database with 0016 but before 0017 (no accessManaged). */
   preManagedMigration?: boolean;
+  /** The project team's members now, by email; a team-member check reads them. */
+  members?: string[];
+  /** Make the membership query fail. */
+  membersUnavailable?: boolean;
   /** More projects in team "acme", by slug, with their Access columns. */
   otherProjects?: Record<string, AccessCols>;
 }
@@ -59,6 +64,14 @@ function createMockD1(opts: MockOptions): D1Database {
           return exec;
         },
         async first<T>(): Promise<T | null> {
+          if (sql.includes("FROM member m JOIN user u")) {
+            d1Calls.push("member");
+            if (opts.membersUnavailable) throw new Error("D1_ERROR: network");
+            const [teamId, email] = bound as [string, string];
+            return teamId === "org-acme" && (opts.members ?? []).includes(email)
+              ? ({ ok: 1 } as T)
+              : null;
+          }
           const wantsAccess = sql.includes("p.accessTeamDomain");
           if (wantsAccess && opts.preAccessMigration) {
             throw new Error("D1_ERROR: no such column: p.accessTeamDomain: SQLITE_ERROR");
@@ -325,6 +338,7 @@ describe("Creek-managed allow-list", () => {
       teamMembers: true,
       appliedMemberEmails: ["owner@team.dev"],
     }),
+    accessTeamId: "org-acme",
   };
   const tokenFor = (email: string) => signer.sign({ ...validClaims(), email });
 
@@ -334,12 +348,42 @@ describe("Creek-managed allow-list", () => {
       for (const url of ["https://app.customer.com/", "https://site-a1b2c3d4-acme.bycreek.com/"]) {
         const res = await worker.fetch(
           get(url, await tokenFor(email)),
-          makeEnv({ access: MANAGED }),
+          makeEnv({ access: MANAGED, members: ["owner@team.dev"] }),
         );
         expect(res.status).toBe(200);
       }
     },
   );
+
+  test("a member who has left the team is refused at once, before any sync", async () => {
+    // The project's list still names them (no sync since they left), and
+    // their token is valid: only the team as it is now says no.
+    const res = await worker.fetch(
+      get("https://app.customer.com/", await tokenFor("owner@team.dev")),
+      makeEnv({ access: MANAGED, members: [] }),
+    );
+    expect(res.status).toBe(403);
+    expect(dispatched).toEqual([]);
+    expect(d1Calls).toContain("member");
+  });
+
+  test("someone listed by email is let in without asking about the team", async () => {
+    const res = await worker.fetch(
+      get("https://app.customer.com/", await tokenFor("guest@partner.io")),
+      makeEnv({ access: MANAGED, members: [] }),
+    );
+    expect(res.status).toBe(200);
+    expect(d1Calls).not.toContain("member");
+  });
+
+  test("a membership check that cannot be made answers 503, never a pass", async () => {
+    const res = await worker.fetch(
+      get("https://app.customer.com/", await tokenFor("owner@team.dev")),
+      makeEnv({ access: MANAGED, membersUnavailable: true }),
+    );
+    expect(res.status).toBe(503);
+    expect(dispatched).toEqual([]);
+  });
 
   test("a valid token from someone taken off the list is refused on a preview", async () => {
     // Still signed, unexpired and for this application: replayed after removal.

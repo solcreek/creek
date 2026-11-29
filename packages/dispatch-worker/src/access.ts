@@ -32,25 +32,67 @@ export interface AccessConfig {
    * Access does not front (previews, the default host) for up to a day.
    */
   allowed: AllowList | null;
+  /** The project's team, whose membership the team-member rule is checked against; null when unknown. */
+  teamId: string | null;
 }
 
 /** Emails and email domains, lowercased. */
 export interface AllowList {
+  /** Listed emails: let in for as long as the list names them. */
   emails: string[];
   emailDomains: string[];
+  /**
+   * The team's members as of the last sync (team-member rule). Each is let
+   * in only while still a member of the team now: a member who left is
+   * refused at once, not when the sync that drops them runs (up to minutes).
+   */
+  members: string[];
 }
 
-/** Whether the token's email is on a managed allow-list. No email: not on it. */
-export function isAllowed(list: AllowList, email: string | undefined): boolean {
-  if (!email) return false;
+/**
+ * Why a managed allow-list lets this email in: "list" (a listed email or
+ * domain), "member" (the team-member rule: still to be checked against the
+ * team as it is now), or null (not on it; also no email at all).
+ */
+export function allowedBy(list: AllowList, email: string | undefined): "list" | "member" | null {
+  if (!email) return null;
   const e = email.trim().toLowerCase();
-  return list.emails.includes(e) || list.emailDomains.includes(e.slice(e.lastIndexOf("@") + 1));
+  if (list.emails.includes(e) || list.emailDomains.includes(e.slice(e.lastIndexOf("@") + 1))) {
+    return "list";
+  }
+  return list.members.includes(e) ? "member" : null;
 }
 
 const strings = (v: unknown): string[] | null =>
   Array.isArray(v) && v.every((s) => typeof s === "string")
     ? v.map((s: string) => s.trim().toLowerCase())
     : null;
+
+/** Membership answers are reused this long per isolate: the lag of a member leaving. */
+const MEMBERSHIP_TTL_MS = 15 * 1000;
+const MEMBERSHIP_CACHE_MAX = 1000;
+
+/**
+ * Whether `email` is a member of `teamId` right now, read from D1 and kept a
+ * few seconds per isolate. Errors propagate: the caller refuses (503) rather
+ * than letting someone in on a guess.
+ */
+export function createMembershipLookup(now: () => number = Date.now) {
+  const cache = new Map<string, { member: boolean; at: number }>();
+  return async (
+    teamId: string,
+    email: string,
+    query: (teamId: string, email: string) => Promise<boolean>,
+  ): Promise<boolean> => {
+    const key = `${teamId}\n${email.trim().toLowerCase()}`;
+    const hit = cache.get(key);
+    if (hit && now() - hit.at < MEMBERSHIP_TTL_MS) return hit.member;
+    const member = await query(teamId, email.trim().toLowerCase());
+    if (cache.size >= MEMBERSHIP_CACHE_MAX) cache.clear();
+    cache.set(key, { member, at: now() });
+    return member;
+  };
+}
 
 /**
  * The allow-list in project.accessManaged (written by the control plane's
@@ -61,7 +103,7 @@ const strings = (v: unknown): string[] | null =>
  */
 export function parseAllowList(accessManaged: string | null | undefined): AllowList | null {
   if (accessManaged == null) return null;
-  const nobody: AllowList = { emails: [], emailDomains: [] };
+  const nobody: AllowList = { emails: [], emailDomains: [], members: [] };
   let m: Record<string, unknown>;
   try {
     const parsed: unknown = JSON.parse(accessManaged);
@@ -75,7 +117,7 @@ export function parseAllowList(accessManaged: string | null | undefined): AllowL
   if (!emails || !emailDomains) return nobody;
   const members = m.teamMembers === true ? strings(m.appliedMemberEmails) : [];
   if (members === null) return null;
-  return { emails: [...emails, ...members], emailDomains };
+  return { emails, emailDomains, members };
 }
 
 export const ACCESS_JWT_HEADER = "cf-access-jwt-assertion";
@@ -108,12 +150,14 @@ export function parseAccessConfig(row: {
   accessAud?: string | null;
   accessBypassPaths?: string | null;
   accessManaged?: string | null;
+  accessTeamId?: string | null;
 }): AccessConfig | null {
   const { accessTeamDomain: teamDomain, accessAud: aud, accessBypassPaths } = row;
   if (teamDomain == null && aud == null && accessBypassPaths == null) return null;
   const allowed = parseAllowList(row.accessManaged);
+  const teamId = row.accessTeamId ?? null;
   if (!isTeamDomain(teamDomain ?? "") || !isAud(aud ?? "")) {
-    return { teamDomain: teamDomain ?? "", aud: aud ?? "", bypassPaths: [], allowed };
+    return { teamDomain: teamDomain ?? "", aud: aud ?? "", bypassPaths: [], allowed, teamId };
   }
   let bypassPaths: string[] = [];
   if (accessBypassPaths) {
@@ -124,7 +168,7 @@ export function parseAccessConfig(row: {
       // Unreadable list: no bypass at all. Fail closed.
     }
   }
-  return { teamDomain, aud, bypassPaths, allowed } as AccessConfig;
+  return { teamDomain, aud, bypassPaths, allowed, teamId } as AccessConfig;
 }
 
 // --- Bypass paths ---
