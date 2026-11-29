@@ -29,7 +29,10 @@ export function scheduledProps(cron: string, scheduledTime: number): Record<stri
   return { [CREEK_PROPS_KEY]: props };
 }
 
-/** File name of the wrapping entry; the double underscore keeps it off user paths. */
+/**
+ * The entry's preferred file name. A project's own module can take it, so the
+ * name a deploy uses comes from {@link scheduledEntryModuleName}.
+ */
 export const SCHEDULED_ENTRY_MODULE = "__creek_entry.mjs";
 
 /**
