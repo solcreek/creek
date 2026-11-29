@@ -368,10 +368,9 @@ describe("LocalRealtimeServer integration", () => {
     expect(server.getRoomCount("proj:temp")).toBe(1);
 
     ws.close();
-    // Wait for close event processing
-    await new Promise((r) => setTimeout(r, 100));
-
-    expect(server.getRoomCount("proj:temp")).toBe(0);
+    // The server drops the room in its own close handler, which can run after
+    // any fixed delay under load; wait for it instead.
+    await vi.waitFor(() => expect(server.getRoomCount("proj:temp")).toBe(0), { timeout: 4000 });
   });
 
   it("stop() closes all connections", async () => {

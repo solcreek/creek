@@ -124,31 +124,63 @@ function deploy(
   });
 }
 
-describe.skipIf(!existsSync(CLI))("creek deploy with [release] migrations (#57)", () => {
-  test("stages the migrations in the production bundle", async () => {
-    const r = await deploy();
+// Each test spawns one `creek deploy`, which deploy() fails itself at 60 s.
+// Alone it takes about a second, but under the full parallel suite it took
+// over vitest's default 5 s, so the test timed out before the deploy did.
+describe.skipIf(!existsSync(CLI))(
+  "creek deploy with [release] migrations (#57)",
+  { timeout: 70_000 },
+  () => {
+    test("stages the migrations in the production bundle", async () => {
+      const r = await deploy();
 
-    expect(r.code, r.stderr).toBe(0);
-    const staged = requests.find((q) => q.method === "PUT" && q.path.endsWith("/bundle"));
-    expect(staged).toBeDefined();
-    const bundle = JSON.parse(staged!.body) as Record<string, unknown>;
-    expect(bundle.releaseMigrations).toBe(true);
-    expect(bundle.migrations).toEqual([
-      { name: "0001_users.sql", statements: ["CREATE TABLE users (id INTEGER);"] },
-      { name: "0002_posts.sql", statements: ["CREATE TABLE posts (id INTEGER);"] },
-    ]);
-  });
+      expect(r.code, r.stderr).toBe(0);
+      const staged = requests.find((q) => q.method === "PUT" && q.path.endsWith("/bundle"));
+      expect(staged).toBeDefined();
+      const bundle = JSON.parse(staged!.body) as Record<string, unknown>;
+      expect(bundle.releaseMigrations).toBe(true);
+      expect(bundle.migrations).toEqual([
+        { name: "0001_users.sql", statements: ["CREATE TABLE users (id INTEGER);"] },
+        { name: "0002_posts.sql", statements: ["CREATE TABLE posts (id INTEGER);"] },
+      ]);
+    });
 
-  describe("with a clean git checkout the build cache would serve", () => {
-    // A no-op build, so deploys without --skip-build can run one.
-    const BUILD = ["--prod", "--json"];
-    beforeEach(() => {
-      writeFileSync(
-        join(app, "package.json"),
-        JSON.stringify({ name: "app", private: true, scripts: { build: "node -e 0" } }),
-      );
-      const git = (...args: string[]) =>
-        execFileSync("git", args, {
+    describe("with a clean git checkout the build cache would serve", () => {
+      // A no-op build, so deploys without --skip-build can run one.
+      const BUILD = ["--prod", "--json"];
+      beforeEach(() => {
+        writeFileSync(
+          join(app, "package.json"),
+          JSON.stringify({ name: "app", private: true, scripts: { build: "node -e 0" } }),
+        );
+        const git = (...args: string[]) =>
+          execFileSync("git", args, {
+            cwd: app,
+            stdio: "pipe",
+            env: {
+              ...process.env,
+              GIT_AUTHOR_NAME: "t",
+              GIT_AUTHOR_EMAIL: "t@example.com",
+              GIT_COMMITTER_NAME: "t",
+              GIT_COMMITTER_EMAIL: "t@example.com",
+            },
+          });
+        git("init", "-q", "-b", "main");
+        git("add", "-A");
+        git("commit", "-qm", "init");
+      });
+
+      const turboRequests = () =>
+        requests.filter((q) => q.method === "POST" && q.body.includes("commitSha"));
+      const bundlePuts = () =>
+        requests.filter((q) => q.method === "PUT" && q.path.endsWith("/bundle"));
+
+      test("control: without [release] migrations the deploy is served from the cache", async () => {
+        writeFileSync(
+          join(app, "creek.toml"),
+          '[project]\nname = "app"\n\n[build]\noutput = "dist"\n\n[resources]\ndatabase = true\n',
+        );
+        execFileSync("git", ["commit", "-qam", "off"], {
           cwd: app,
           stdio: "pipe",
           env: {
@@ -159,91 +191,66 @@ describe.skipIf(!existsSync(CLI))("creek deploy with [release] migrations (#57)"
             GIT_COMMITTER_EMAIL: "t@example.com",
           },
         });
-      git("init", "-q", "-b", "main");
-      git("add", "-A");
-      git("commit", "-qm", "init");
-    });
 
-    const turboRequests = () =>
-      requests.filter((q) => q.method === "POST" && q.body.includes("commitSha"));
-    const bundlePuts = () =>
-      requests.filter((q) => q.method === "PUT" && q.path.endsWith("/bundle"));
+        const r = await deploy(BUILD);
 
-    test("control: without [release] migrations the deploy is served from the cache", async () => {
-      writeFileSync(
-        join(app, "creek.toml"),
-        '[project]\nname = "app"\n\n[build]\noutput = "dist"\n\n[resources]\ndatabase = true\n',
-      );
-      execFileSync("git", ["commit", "-qam", "off"], {
-        cwd: app,
-        stdio: "pipe",
-        env: {
-          ...process.env,
-          GIT_AUTHOR_NAME: "t",
-          GIT_AUTHOR_EMAIL: "t@example.com",
-          GIT_COMMITTER_NAME: "t",
-          GIT_COMMITTER_EMAIL: "t@example.com",
-        },
+        expect(r.code, r.stderr).toBe(0);
+        expect(turboRequests()).toHaveLength(1);
+        expect(bundlePuts()).toEqual([]);
       });
 
-      const r = await deploy(BUILD);
+      test("with [release] migrations the cache is skipped and the bundle staged", async () => {
+        const r = await deploy(BUILD);
 
-      expect(r.code, r.stderr).toBe(0);
-      expect(turboRequests()).toHaveLength(1);
-      expect(bundlePuts()).toEqual([]);
-    });
-
-    test("with [release] migrations the cache is skipped and the bundle staged", async () => {
-      const r = await deploy(BUILD);
-
-      expect(r.code, r.stderr).toBe(0);
-      expect(turboRequests()).toEqual([]);
-      expect(bundlePuts()).toHaveLength(1);
-      expect(JSON.parse(bundlePuts()[0].body)).toMatchObject({ releaseMigrations: true });
-    });
-
-    test("--skip-build uploads the local output, never the cached build", async () => {
-      // Migrations off, so only --skip-build can keep the deploy off the cache.
-      writeFileSync(
-        join(app, "creek.toml"),
-        '[project]\nname = "app"\n\n[build]\noutput = "dist"\n',
-      );
-      execFileSync("git", ["commit", "-qam", "off"], {
-        cwd: app,
-        stdio: "pipe",
-        env: {
-          ...process.env,
-          GIT_AUTHOR_NAME: "t",
-          GIT_AUTHOR_EMAIL: "t@example.com",
-          GIT_COMMITTER_NAME: "t",
-          GIT_COMMITTER_EMAIL: "t@example.com",
-        },
+        expect(r.code, r.stderr).toBe(0);
+        expect(turboRequests()).toEqual([]);
+        expect(bundlePuts()).toHaveLength(1);
+        expect(JSON.parse(bundlePuts()[0].body)).toMatchObject({ releaseMigrations: true });
       });
 
-      const r = await deploy(["--prod", "--skip-build", "--json"]);
+      test("--skip-build uploads the local output, never the cached build", async () => {
+        // Migrations off, so only --skip-build can keep the deploy off the cache.
+        writeFileSync(
+          join(app, "creek.toml"),
+          '[project]\nname = "app"\n\n[build]\noutput = "dist"\n',
+        );
+        execFileSync("git", ["commit", "-qam", "off"], {
+          cwd: app,
+          stdio: "pipe",
+          env: {
+            ...process.env,
+            GIT_AUTHOR_NAME: "t",
+            GIT_AUTHOR_EMAIL: "t@example.com",
+            GIT_COMMITTER_NAME: "t",
+            GIT_COMMITTER_EMAIL: "t@example.com",
+          },
+        });
 
-      expect(r.code, r.stderr).toBe(0);
-      expect(turboRequests()).toEqual([]);
-      expect(bundlePuts()).toHaveLength(1);
-      const log = requests
-        .filter((q) => q.method === "POST" && /^\/builds\/[^/]+\/logs$/.test(q.path))
-        .map((q) => q.body)
-        .join("\n");
-      expect(log).toContain("build skipped (--skip-build)");
+        const r = await deploy(["--prod", "--skip-build", "--json"]);
+
+        expect(r.code, r.stderr).toBe(0);
+        expect(turboRequests()).toEqual([]);
+        expect(bundlePuts()).toHaveLength(1);
+        const log = requests
+          .filter((q) => q.method === "POST" && /^\/builds\/[^/]+\/logs$/.test(q.path))
+          .map((q) => q.body)
+          .join("\n");
+        expect(log).toContain("build skipped (--skip-build)");
+      });
     });
-  });
 
-  test("an unreadable migration stops the deploy before anything is created", async () => {
-    mkdirSync(join(app, "db/migrations/0003_unreadable.sql"));
+    test("an unreadable migration stops the deploy before anything is created", async () => {
+      mkdirSync(join(app, "db/migrations/0003_unreadable.sql"));
 
-    const r = await deploy();
+      const r = await deploy();
 
-    expect(r.code).toBe(1);
-    expect(JSON.parse(r.stdout)).toMatchObject({
-      ok: false,
-      error: "migration_unreadable",
-      message: expect.stringContaining("0003_unreadable.sql"),
+      expect(r.code).toBe(1);
+      expect(JSON.parse(r.stdout)).toMatchObject({
+        ok: false,
+        error: "migration_unreadable",
+        message: expect.stringContaining("0003_unreadable.sql"),
+      });
+      expect(requests.filter((q) => q.method !== "GET")).toEqual([]);
     });
-    expect(requests.filter((q) => q.method !== "GET")).toEqual([]);
-  });
-});
+  },
+);
