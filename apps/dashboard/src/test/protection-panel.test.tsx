@@ -223,6 +223,7 @@ describe("ProtectionPanel", () => {
     const panel = await openPanel();
 
     expect(await panel.findByText(/custom domains and team members changed/)).toBeInTheDocument();
+    expect(panel.getByText(/does not cover yet is closed to everyone/)).toBeInTheDocument();
     await userEvent.click(panel.getByRole("button", { name: "Update Cloudflare" }));
 
     await waitFor(() =>
@@ -324,6 +325,16 @@ describe("ProtectionPanel", () => {
     const panel = await openPanel();
     expect(await panel.findByText("owner@acme.com")).toBeInTheDocument();
     expect(panel.queryByText(/until Cloudflare is updated/)).toBeNull();
+  });
+
+  test("members alone out of sync: no word about closed domains", async () => {
+    mock({
+      ...MANAGED,
+      managed: { ...(MANAGED as any).managed, outOfSync: { hostnames: false, members: true } },
+    } as AccessStatus);
+    const panel = await openPanel();
+    expect(await panel.findByText(/team members changed/)).toBeInTheDocument();
+    expect(panel.queryByText(/closed to everyone/)).toBeNull();
   });
 
   test("a refused update keeps the Cloudflare setup link", async () => {

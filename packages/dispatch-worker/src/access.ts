@@ -9,6 +9,9 @@
  * Access never passes through it, so the header is the only proof a request
  * was let in, and it is checked on every custom domain.
  *
+ * A Creek-managed application records which custom domains it covers; one
+ * added since its last sync is refused outright until the sync lands.
+ *
  * Creek's own hostnames (`{project}-{team}.bycreek.com`, branch and
  * deployment previews) serve only bypass paths, even with a valid token:
  * nobody can sign in there, so a token on them was copied from the custom
@@ -36,6 +39,13 @@ export interface AccessConfig {
   allowed: AllowList | null;
   /** The project's team, whose membership the team-member rule is checked against; null when unknown. */
   teamId: string | null;
+  /**
+   * The custom domains a Creek-managed application covered at its last sync;
+   * null when unknown (see parseCoveredHostnames). Any other custom domain
+   * has no Access in front, so a token there may be one Cloudflare has
+   * revoked: it is refused.
+   */
+  coveredHostnames: string[] | null;
 }
 
 /** Emails and email domains, lowercased. */
@@ -122,6 +132,27 @@ export function parseAllowList(accessManaged: string | null | undefined): AllowL
   return { emails, emailDomains, members };
 }
 
+/**
+ * The custom domains a Creek-managed application covered at its last sync
+ * (accessManaged.appliedHostnames), read apart from the allow-list so that a
+ * list Creek cannot use does not also lose them. Null for an application
+ * the customer made, or a row from before Creek recorded them (the next cron
+ * sync records them): no domain check. Unreadable settings, or a recorded
+ * value that is not a list of strings, cover no domain at all.
+ */
+export function parseCoveredHostnames(accessManaged: string | null | undefined): string[] | null {
+  if (accessManaged == null) return null;
+  let m: unknown;
+  try {
+    m = JSON.parse(accessManaged);
+  } catch {
+    return [];
+  }
+  if (!m || typeof m !== "object" || Array.isArray(m)) return [];
+  const value = (m as Record<string, unknown>).appliedHostnames;
+  return value == null ? null : (strings(value) ?? []);
+}
+
 export const ACCESS_JWT_HEADER = "cf-access-jwt-assertion";
 
 const TEAM_DOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/;
@@ -158,8 +189,16 @@ export function parseAccessConfig(row: {
   if (teamDomain == null && aud == null && accessBypassPaths == null) return null;
   const allowed = parseAllowList(row.accessManaged);
   const teamId = row.accessTeamId ?? null;
+  const coveredHostnames = parseCoveredHostnames(row.accessManaged);
   if (!isTeamDomain(teamDomain ?? "") || !isAud(aud ?? "")) {
-    return { teamDomain: teamDomain ?? "", aud: aud ?? "", bypassPaths: [], allowed, teamId };
+    return {
+      teamDomain: teamDomain ?? "",
+      aud: aud ?? "",
+      bypassPaths: [],
+      allowed,
+      teamId,
+      coveredHostnames,
+    };
   }
   let bypassPaths: string[] = [];
   if (accessBypassPaths) {
@@ -170,7 +209,7 @@ export function parseAccessConfig(row: {
       // Unreadable list: no bypass at all. Fail closed.
     }
   }
-  return { teamDomain, aud, bypassPaths, allowed, teamId } as AccessConfig;
+  return { teamDomain, aud, bypassPaths, allowed, teamId, coveredHostnames } as AccessConfig;
 }
 
 // --- Bypass paths ---

@@ -613,10 +613,11 @@ function memberQuery(db: D1Database) {
  * Cloudflare, or one their policy no longer allows, never gets this far. A
  * custom domain the customer left outside their application has only the
  * offline check, so a copied token works there until it expires; Creek
- * cannot tell the two apart. A Creek-managed application covers every
- * custom domain of the project once its sync has landed; a domain added
- * since is outside it until then. Creek's own hostnames (the default
- * one, branch and deployment previews) have no Access in front: a token
+ * cannot tell the two apart for an application the customer made. A
+ * Creek-managed one records the domains it covered at its last sync, and a
+ * domain added since is refused until the sync lands (and the route cache
+ * turns over). Creek's own hostnames (the default one, branch and
+ * deployment previews) have no Access in front: a token
  * there could only be replayed, and checking it offline cannot see that it
  * was revoked. So they serve bypass paths and nothing else, whoever made
  * the Access application.
@@ -636,6 +637,8 @@ async function enforceAccess(
 ): Promise<Response | null> {
   if (isBypassed(url.pathname, access.bypassPaths)) return null;
   if (!isCustomDomain) return accessDenied(false);
+  const covered = access.coveredHostnames;
+  if (covered && !covered.includes(url.hostname.toLowerCase())) return accessDenied(true);
   try {
     const result = await verifyAccessJwt(
       request.headers.get(ACCESS_JWT_HEADER),

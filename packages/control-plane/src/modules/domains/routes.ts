@@ -276,8 +276,9 @@ domains.post(
     // A project's first domain is its primary one.
     await claimPrimaryIfNone(c.env, project.id, id);
 
-    // Behind Creek-managed Access, the new domain refuses everyone until its
-    // Access application lists it.
+    // Behind Creek-managed Access, the new domain refuses everyone, with or
+    // without a token, until this sync puts it in the Access application (the
+    // dispatch worker checks the domains the last sync recorded).
     await afterResponse(c, syncManagedAccess(c.env, project.id));
 
     const domain = await c.env.DB.prepare("SELECT * FROM custom_domain WHERE id = ?")
