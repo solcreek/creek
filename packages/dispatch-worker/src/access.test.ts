@@ -9,6 +9,7 @@ import {
   isBypassed,
   parseAccessConfig,
   parseAllowList,
+  parseCoveredHostnames,
   verifyAccessJwt,
 } from "./access.js";
 import {
@@ -28,6 +29,7 @@ const config: AccessConfig = {
   bypassPaths: [],
   allowed: null,
   teamId: null,
+  coveredHostnames: null,
 };
 const keys: KeyLookup = async (team, kid) =>
   team === TEAM && kid === KID ? signer.publicKey : null;
@@ -197,6 +199,7 @@ describe("parseAccessConfig", () => {
       bypassPaths: ["/health"],
       allowed: null,
       teamId: null,
+      coveredHostnames: null,
     });
   });
 
@@ -280,15 +283,6 @@ describe("parseAllowList / allowedBy", () => {
     expect(allowedBy(list, "b@x.io")).toBeNull();
   });
 
-  test("the custom domains of the last sync, any case; null when never recorded", () => {
-    expect(parseAllowList(managed({ appliedHostnames: ["App.Customer.com"] }))!.hostnames).toEqual([
-      "app.customer.com",
-    ]);
-    expect(parseAllowList(managed({}))!.hostnames).toBeNull();
-    // Recorded but unreadable: no domain is covered.
-    expect(parseAllowList(managed({ appliedHostnames: [1] }))!.hostnames).toEqual([]);
-  });
-
   test("members never recorded cannot be checked: no list", () => {
     expect(parseAllowList(managed({ teamMembers: true }))).toBeNull();
   });
@@ -296,12 +290,42 @@ describe("parseAllowList / allowedBy", () => {
   test.each([["{not json"], ["[]"], ['{"emails":"a@x.io","emailDomains":[]}'], ["null"]])(
     "unreadable settings %s: nobody",
     (value) => {
-      expect(parseAllowList(value)).toEqual({
-        emails: [],
-        emailDomains: [],
-        members: [],
-        hostnames: [],
-      });
+      expect(parseAllowList(value)).toEqual({ emails: [], emailDomains: [], members: [] });
+    },
+  );
+});
+
+describe("parseCoveredHostnames", () => {
+  const managed = (m: Record<string, unknown>) =>
+    JSON.stringify({ accountId: "a", appId: "x", emailDomains: [], emails: [], ...m });
+
+  test("the custom domains of the last sync, any case", () => {
+    expect(parseCoveredHostnames(managed({ appliedHostnames: ["App.Customer.com"] }))).toEqual([
+      "app.customer.com",
+    ]);
+  });
+
+  test("a customer-made application, or a row that never recorded them: not checked", () => {
+    expect(parseCoveredHostnames(null)).toBeNull();
+    expect(parseCoveredHostnames(undefined)).toBeNull();
+    expect(parseCoveredHostnames(managed({}))).toBeNull();
+  });
+
+  test("kept when the member list cannot be used", () => {
+    // parseAllowList gives up on this row (members never recorded); the
+    // domains it did record must still be enforced.
+    const row = managed({ teamMembers: true, appliedHostnames: ["app.customer.com"] });
+    expect(parseAllowList(row)).toBeNull();
+    expect(parseCoveredHostnames(row)).toEqual(["app.customer.com"]);
+    expect(parseCoveredHostnames(managed({ teamMembers: true, appliedHostnames: [1] }))).toEqual(
+      [],
+    );
+  });
+
+  test.each([["{not json"], ["[]"], ["null"], [JSON.stringify({ appliedHostnames: [1] })]])(
+    "unreadable %s: no domain is covered",
+    (value) => {
+      expect(parseCoveredHostnames(value)).toEqual([]);
     },
   );
 });

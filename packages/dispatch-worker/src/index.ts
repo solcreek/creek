@@ -637,7 +637,7 @@ async function enforceAccess(
 ): Promise<Response | null> {
   if (isBypassed(url.pathname, access.bypassPaths)) return null;
   if (!isCustomDomain) return accessDenied(false);
-  const covered = access.allowed?.hostnames;
+  const covered = access.coveredHostnames;
   if (covered && !covered.includes(url.hostname.toLowerCase())) return accessDenied(true);
   try {
     const result = await verifyAccessJwt(

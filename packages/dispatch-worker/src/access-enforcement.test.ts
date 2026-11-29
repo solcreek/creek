@@ -443,6 +443,23 @@ describe("Creek-managed allow-list", () => {
       expect(res.status).toBe(200);
     });
 
+    test("an unusable member list does not lose the domain check", async () => {
+      // Members never recorded: the allow-list is not used, but the recorded
+      // domains still are.
+      const { appliedMemberEmails: _, ...managed } = JSON.parse(MANAGED.accessManaged!);
+      const res = await worker.fetch(
+        get("https://other.customer.com/", await tokenFor("guest@partner.io")),
+        makeEnv({
+          access: {
+            ...MANAGED,
+            accessManaged: JSON.stringify({ ...managed, appliedHostnames: ["app.customer.com"] }),
+          },
+        }),
+      );
+      expect(res.status).toBe(403);
+      expect(dispatched).toEqual([]);
+    });
+
     test("a row that never recorded its domains is not checked by domain", async () => {
       const res = await worker.fetch(
         get("https://other.customer.com/", await tokenFor("guest@partner.io")),
