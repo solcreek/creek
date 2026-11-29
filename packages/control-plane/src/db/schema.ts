@@ -339,6 +339,28 @@ export const auditLog = sqliteTable(
   ],
 );
 
+// One row per cron schedule dispatch-worker fired at production (migration
+// 0019), kept 7 days; GET /projects/:id/cron-logs reads it.
+export const cronRun = sqliteTable(
+  "cron_run",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("projectId").notNull(),
+    deploymentId: text("deploymentId").notNull(),
+    cron: text("cron").notNull(),
+    // The minute the schedule fired for, epoch ms.
+    scheduledTime: integer("scheduledTime").notNull(),
+    // The entry's HTTP status (204 ran); null when the call threw.
+    status: integer("status"),
+    error: text("error"),
+    durationMs: integer("durationMs").notNull(),
+  },
+  (table) => [
+    index("idx_cron_run_project_time").on(table.projectId, table.scheduledTime),
+    index("idx_cron_run_time").on(table.scheduledTime),
+  ],
+);
+
 export const auditIpLog = sqliteTable(
   "audit_ip_log",
   {

@@ -8,7 +8,7 @@
 
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { runCronTick, type CronEnv } from "./cron.js";
+import { CRON_RUN_RETENTION_MS, runCronTick, type CronEnv } from "./cron.js";
 
 const DEP_OLD = "1111aaaa-0000-4000-8000-000000000001";
 const DEP_NEW = "2222bbbb-0000-4000-8000-000000000002";
@@ -24,13 +24,41 @@ let answer: (script: string) => Response | Promise<Response>;
 function d1(db: DatabaseSync): D1Database {
   return {
     prepare(sql: string) {
-      return {
+      let params: unknown[] = [];
+      const stmt = {
+        bind(...args: unknown[]) {
+          params = args;
+          return stmt;
+        },
         async all() {
-          return { results: db.prepare(sql).all() };
+          return { results: db.prepare(sql).all(...(params as never[])) };
+        },
+        run() {
+          return db.prepare(sql).run(...(params as never[]));
         },
       };
+      return stmt;
+    },
+    // D1 runs a batch as one transaction.
+    async batch(statements: Array<{ run(): unknown }>) {
+      db.exec("BEGIN");
+      try {
+        for (const s of statements) s.run();
+        db.exec("COMMIT");
+      } catch (e) {
+        db.exec("ROLLBACK");
+        throw e;
+      }
     },
   } as unknown as D1Database;
+}
+
+function cronRuns() {
+  return sqlite
+    .prepare(
+      "SELECT projectId, deploymentId, cron, scheduledTime, status, error FROM cron_run ORDER BY projectId",
+    )
+    .all();
 }
 
 function env(): CronEnv {
@@ -56,7 +84,7 @@ function env(): CronEnv {
   };
 }
 
-function schema(withScheduledEntry = true) {
+function schema(withScheduledEntry = true, withCronRun = true) {
   sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`
     CREATE TABLE organization (id TEXT PRIMARY KEY, slug TEXT, plan TEXT);
@@ -66,6 +94,13 @@ function schema(withScheduledEntry = true) {
                              ${withScheduledEntry ? ", scheduledEntry INTEGER NOT NULL DEFAULT 0" : ""});
     INSERT INTO organization VALUES ('org-1', 'acme', 'pro');
   `);
+  if (withCronRun) {
+    sqlite.exec(`
+      CREATE TABLE cron_run (id TEXT PRIMARY KEY, projectId TEXT NOT NULL, deploymentId TEXT NOT NULL,
+                             cron TEXT NOT NULL, scheduledTime INTEGER NOT NULL, status INTEGER,
+                             error TEXT, durationMs INTEGER NOT NULL);
+    `);
+  }
 }
 
 function project(slug: string, pointer: string | null, cron: string[] | null) {
@@ -174,6 +209,75 @@ describe("runCronTick", () => {
         expect.objectContaining({ project: "app", status: 500 }),
       ]),
     );
+  });
+
+  test("records each run, failed or not, for cron-logs", async () => {
+    deployment(DEP_OLD, "broken", 1);
+    deployment(DEP_NEW, "app", 1);
+    project("broken", DEP_OLD, ["* * * * *"]);
+    project("app", DEP_NEW, ["0 9 * * 1-5"]);
+    answer = (script) => {
+      if (script.startsWith("broken")) throw new Error("Worker not found");
+      return new Response(null, { status: 204 });
+    };
+
+    await runCronTick(env(), MONDAY_9 + 1234);
+
+    expect(cronRuns()).toEqual([
+      {
+        projectId: "p-app",
+        deploymentId: DEP_NEW,
+        cron: "0 9 * * 1-5",
+        scheduledTime: MONDAY_9,
+        status: 204,
+        error: null,
+      },
+      {
+        projectId: "p-broken",
+        deploymentId: DEP_OLD,
+        cron: "* * * * *",
+        scheduledTime: MONDAY_9,
+        status: null,
+        error: "Worker not found",
+      },
+    ]);
+  });
+
+  test("records the entry's answer as the error when scheduled() fails", async () => {
+    deployment(DEP_NEW, "app", 1);
+    project("app", DEP_NEW, ["* * * * *"]);
+    answer = () => new Response("Error: job failed", { status: 500 });
+
+    await runCronTick(env(), MONDAY_9);
+
+    expect(cronRuns()).toEqual([
+      expect.objectContaining({ status: 500, error: "Error: job failed" }),
+    ]);
+  });
+
+  test("on the hour, drops runs older than the retention", async () => {
+    const insert = sqlite.prepare(
+      "INSERT INTO cron_run VALUES (?, 'p-old', 'd', '* * * * *', ?, 204, NULL, 1)",
+    );
+    insert.run("expired", MONDAY_9 - CRON_RUN_RETENTION_MS - 60_000);
+    insert.run("kept", MONDAY_9 - CRON_RUN_RETENTION_MS + 60_000);
+
+    await runCronTick(env(), MONDAY_9 + 60_000);
+    expect(sqlite.prepare("SELECT id FROM cron_run ORDER BY id").all()).toHaveLength(2);
+
+    await runCronTick(env(), MONDAY_9);
+    expect(sqlite.prepare("SELECT id FROM cron_run").all()).toEqual([{ id: "kept" }]);
+  });
+
+  test("still fires, and reports the runs, before migration 0019", async () => {
+    schema(true, false);
+    deployment(DEP_NEW, "app", 1);
+    project("app", DEP_NEW, ["* * * * *"]);
+
+    const runs = await runCronTick(env(), MONDAY_9);
+
+    expect(runs).toEqual([expect.objectContaining({ project: "app", status: 204 })]);
+    expect(calls).toHaveLength(1);
   });
 
   test("fires nothing, without throwing, before migration 0018", async () => {
