@@ -586,8 +586,13 @@ export interface SessionRevocation {
   revoked: string[];
   /** Emails Cloudflare refused to end; they keep their session until it expires. */
   failed: string[];
-  /** Set when nobody's sessions could be ended, and why. */
-  skipped: "scope_missing" | null;
+  /**
+   * Set when nobody's sessions could be ended, and why: the grant lacks the
+   * revoke scope, or the team has no usable Cloudflare connection. Neither is
+   * retried: it would only fail again until the team reconnects, and by then
+   * the sessions (24 h) have mostly run out.
+   */
+  skipped: "scope_missing" | "not_connected" | null;
 }
 
 /**
@@ -637,8 +642,17 @@ export async function settleRevocations(
     };
     result = await endSessions(token, saved.accountId, scopes, pending);
   } catch (err) {
-    console.error(`[access] could not end sessions for ${projectId}:`, err);
-    return { revoked: [], failed: pending, skipped: null };
+    const gone =
+      err instanceof ProvisionError &&
+      ["cloudflare_not_connected", "cloudflare_reauth_required", "not_configured"].includes(
+        err.code,
+      );
+    if (!gone) {
+      // Transient (Cloudflare or the grant store unreachable): keep them owed.
+      console.error(`[access] could not end sessions for ${projectId}:`, err);
+      return { revoked: [], failed: pending, skipped: null };
+    }
+    result = { revoked: [], failed: [], skipped: "not_connected" };
   }
   const left = result.skipped ? [] : result.failed;
   await env.DB.prepare("UPDATE project SET accessManaged = ? WHERE id = ? AND accessManaged IS ?")

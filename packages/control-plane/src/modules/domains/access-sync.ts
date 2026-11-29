@@ -172,6 +172,15 @@ async function syncHoldingLease(env: Env, projectId: string): Promise<SyncOutcom
       managed,
       row.accessManaged!,
     );
+    // Every one still owed (Cloudflare refused, or was unreachable): nothing
+    // changed, so nothing to audit; the next tick retries.
+    if (!sessions.revoked.length && !sessions.skipped) {
+      return {
+        status: "failed",
+        code: "revoke_failed",
+        message: `Could not end ${sessions.failed.length} Access session(s) yet`,
+      };
+    }
     await auditSync(env, row.organizationId, projectId, {
       managed: true,
       accountId: managed.accountId,

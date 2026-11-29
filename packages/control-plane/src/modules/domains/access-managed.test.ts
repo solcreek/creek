@@ -1171,6 +1171,41 @@ describe("ending the sessions of people who lose access", () => {
     expect(pending()).toEqual([]);
   });
 
+  test("a disconnected grant drops what is owed once, instead of retrying every tick", async () => {
+    await connect();
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    cf.fail = { method: "POST", path: /revoke_user$/, status: 500 };
+    await put({ emails: ["a@partner.io"] });
+    expect(pending()).toEqual(["b@partner.io"]);
+    await grantClient(testEnv.env, TEST_TEAM.id).disconnect();
+
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({
+      status: "synced",
+      sessions: { revoked: [], failed: [], skipped: "not_connected" },
+    });
+    expect(pending()).toEqual([]);
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toEqual({ status: "in_sync" });
+  });
+
+  test("a revoke Cloudflare keeps refusing is retried without an audit row each time", async () => {
+    await connect();
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    cf.fail = { method: "POST", path: /revoke_user$/, status: 500 };
+    await put({ emails: ["a@partner.io"] });
+
+    for (let i = 0; i < 2; i++) {
+      expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({
+        status: "failed",
+        code: "revoke_failed",
+      });
+    }
+    expect(pending()).toEqual(["b@partner.io"]);
+    const syncAudits = testEnv.db.db
+      .prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'domain.access_sync'")
+      .get() as { n: number };
+    expect(syncAudits.n).toBe(0);
+  });
+
   test("without the revoke scope nothing is kept owed: it could only fail again", async () => {
     await connect(NO_REVOKE);
     await put({ emails: ["a@partner.io", "b@partner.io"] });
