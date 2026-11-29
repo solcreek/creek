@@ -220,9 +220,10 @@ describe("dashboard shell interactions", () => {
       ),
     );
 
-    renderDashboardApp("/projects");
+    // The switcher is the header's last step on a project's pages only.
+    renderDashboardApp("/projects/demo-app");
 
-    const trigger = await screen.findByRole("button", { name: /All Projects/i });
+    const trigger = await screen.findByRole("button", { name: /demo-app/i });
     await user.click(trigger);
 
     const menu = await screen.findByRole("menu");
@@ -391,7 +392,9 @@ describe("dashboard shell interactions", () => {
 
       const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
       expect(sidebar).toBeTruthy();
-      expect(screen.getByRole("button", { name: /All Projects/i })).toBeInTheDocument();
+      // The header survives the crash: its breadcrumb places the page.
+      const crumbs = screen.getByRole("navigation", { name: "breadcrumb" });
+      expect(within(crumbs).getByRole("link", { name: "Resources" })).toBeInTheDocument();
 
       await user.click(within(sidebar).getByRole("link", { name: "Settings" }));
 

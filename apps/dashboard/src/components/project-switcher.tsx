@@ -45,7 +45,8 @@ function FrameworkIcon({ framework, slug }: { framework: string | null; slug: st
   );
 }
 
-export function ProjectSwitcher() {
+/** `current`: the switcher is the breadcrumb's current step (aria-current). */
+export function ProjectSwitcher({ current = false }: { current?: boolean } = {}) {
   const params = useParams({ strict: false });
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
@@ -71,7 +72,10 @@ export function ProjectSwitcher() {
     <Menu open={open} onOpenChange={setOpen}>
       <MenuTrigger
         render={
-          <button className="flex items-center gap-1.5 rounded-md px-2 py-1 text-sm hover:bg-secondary transition-colors">
+          <button
+            aria-current={current ? "page" : undefined}
+            className="flex items-center gap-1.5 rounded-md px-2 py-1 text-sm hover:bg-secondary transition-colors"
+          >
             {activeProject ? (
               <>
                 <FrameworkIcon framework={activeProject.framework} slug={activeProject.slug} />

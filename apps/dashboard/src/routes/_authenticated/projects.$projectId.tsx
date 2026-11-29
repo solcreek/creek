@@ -1,7 +1,7 @@
 import { createFileRoute, Link, Outlet } from "@tanstack/react-router";
 import { useFeatures, useApiMode } from "@/lib/api-context";
 import { RouteErrorFallback } from "@/components/route-error";
-import { backLinkClass, Page, PageHeader } from "@/components/page";
+import { Page, PageHeader } from "@/components/page";
 import { NavTabs, navTabClass } from "@/components/nav-tabs";
 
 export const Route = createFileRoute("/_authenticated/projects/$projectId")({
@@ -46,18 +46,10 @@ function ProjectLayout() {
           { to: "/projects/$projectId/settings", label: "Settings" },
         ];
 
-  const backLabel = mode === "creekd" ? "Apps" : "Projects";
-
   return (
     <Page>
-      <PageHeader
-        title={projectId}
-        back={
-          <Link to="/projects" className={backLinkClass}>
-            &larr; {backLabel}
-          </Link>
-        }
-      />
+      {/* The header's breadcrumb leads back to Projects. */}
+      <PageHeader title={projectId} />
 
       <NavTabs label={`${projectId} sections`}>
         {tabs.map((tab) => (
