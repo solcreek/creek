@@ -489,7 +489,8 @@ function ManagedSummary({
 
 /**
  * Taking someone off the list (or the team) is what keeps them out of this
- * project: Creek checks every request against it. Ending their sessions at
+ * project: Creek checks every request against it, as cached with the route
+ * (dispatch worker ROUTE_CACHE_TTL, 60 s). Ending their sessions at
  * once is a different act, for a lost laptop or a stolen account, and only
  * the customer can do it: Cloudflare can sign one person out of every Access
  * application in the account, never out of just this one, so Creek does not
@@ -498,8 +499,9 @@ function ManagedSummary({
 function RevokeHint({ accountId }: { accountId: string }) {
   return (
     <p className="text-xs text-muted-foreground">
-      Taking someone off this list keeps them out of this project from their next request. To also
-      end their sign-in everywhere at once, for example after a lost laptop, revoke them in{" "}
+      Taking someone off this list keeps them out of this project within a minute. To end their
+      sign-in everywhere at once, for example after a lost laptop or a stolen account, revoke them
+      in{" "}
       <a
         href={`https://dash.cloudflare.com/${encodeURIComponent(accountId)}`}
         target="_blank"

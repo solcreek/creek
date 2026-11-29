@@ -170,6 +170,8 @@ describe("ProtectionPanel", () => {
     expect(link).toHaveAttribute("href", `https://dash.cloudflare.com/${ACCOUNT}`);
     expect(link).toHaveAttribute("target", "_blank");
     const hint = link.closest("p")!;
+    // The route (and its list) is cached up to 60 s: never promise the next request.
+    expect(hint).toHaveTextContent("out of this project within a minute");
     expect(hint).toHaveTextContent("Team & Resources → Users");
     expect(hint).toHaveTextContent("Action → Revoke");
     expect(hint).toHaveTextContent("every Access application in this account");
