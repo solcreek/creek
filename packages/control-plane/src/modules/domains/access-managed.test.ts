@@ -1326,6 +1326,27 @@ describe("giving back the seats of people who lose access", () => {
     expect(syncAudits()).toEqual([]);
   });
 
+  test("a seat already free when retried settles what is owed, not a failure", async () => {
+    cf.users.set("b@partner.io", seated("s-b"));
+    await connect(SEAT_SCOPES);
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    cf.fail = { method: "PATCH", path: /\/seats$/, status: 500 };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await put({ emails: ["a@partner.io"] });
+    expect(pending()).toEqual(["b@partner.io"]);
+    // Freed meanwhile, outside this retry (in the dashboard, or by a cut-off attempt).
+    cf.fail = null;
+    cf.users.set("b@partner.io", { ...seated("s-b"), access_seat: false });
+
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({
+      status: "synced",
+      seatRelease: { freed: [], failed: [], skipped: null },
+    });
+    expect(pending()).toEqual([]);
+    expect(syncAudits()).toEqual([]);
+    expect(await sweepManagedAccess(testEnv.env)).toBe(0);
+  });
+
   test("a disconnected grant drops what is owed once, instead of retrying every tick", async () => {
     cf.users.set("b@partner.io", seated("s-b"));
     await connect(SEAT_SCOPES);

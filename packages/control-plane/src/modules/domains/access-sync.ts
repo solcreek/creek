@@ -172,14 +172,20 @@ async function syncHoldingLease(env: Env, projectId: string): Promise<SyncOutcom
       managed,
       row.accessManaged!,
     );
-    // None freed and none dropped (Cloudflare refused, or was unreachable):
-    // nothing changed, so nothing to audit; the next tick retries.
     if (!seatRelease.freed.length && !seatRelease.skipped) {
-      return {
-        status: "failed",
-        code: "seat_release_failed",
-        message: `Could not free ${seatRelease.failed.length} Zero Trust seat(s) yet`,
-      };
+      // Cloudflare refused, or was unreachable: still owed, nothing to
+      // audit, and the next tick retries.
+      if (seatRelease.failed.length) {
+        return {
+          status: "failed",
+          code: "seat_release_failed",
+          message: `Could not free ${seatRelease.failed.length} Zero Trust seat(s) yet`,
+        };
+      }
+      // Every seat was already free (an earlier attempt cut off after
+      // Cloudflare freed it, or freed in the dashboard): nothing is owed any
+      // more, and nothing changed in Cloudflare to audit.
+      return { status: "synced", hostnames: managed.appliedHostnames ?? [], seatRelease };
     }
     await auditSync(env, row.organizationId, projectId, {
       managed: true,
