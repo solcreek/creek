@@ -7,7 +7,7 @@ import {
 } from "../resources/service.js";
 import { setQueueConsumer } from "../resources/cloudflare.js";
 import { resolveDeployTarget } from "./target.js";
-import { wrapsScheduledEntry } from "./deploy.js";
+import { wrapsCreekEntry } from "./deploy.js";
 import { unsupportedCrons } from "@solcreek/deploy-core/cron";
 import {
   applyReleaseMigrations,
@@ -388,10 +388,10 @@ export async function runDeployJob(env: Env, input: DeployJobInput): Promise<voi
     // so only a target that installs it may set it. Decided before the
     // deploy, which empties serverFiles.
     const target = resolveDeployTarget(env);
-    const targetWraps = target.installsScheduledEntry?.(env) ?? false;
+    const targetWraps = target.installsCreekEntry?.(env) ?? false;
     const scheduledEntry =
       targetWraps &&
-      wrapsScheduledEntry(
+      wrapsCreekEntry(
         { renderMode, serverFiles: decodedServerFiles, mainModule: bundle.manifest.mainModule },
         bundle.cron,
       );

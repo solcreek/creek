@@ -13,10 +13,10 @@ import {
   workerAssetsOptions,
 } from "@solcreek/deploy-core";
 import {
-  canWrapScheduled,
-  scheduledEntryModuleName,
-  scheduledEntrySource,
-} from "@solcreek/deploy-core/scheduled-entry";
+  canWrapEntry,
+  creekEntryModuleName,
+  creekEntrySource,
+} from "@solcreek/deploy-core/creek-entry";
 
 /** Map file extension to CF Workers module type */
 function workerModuleType(name: string): string {
@@ -193,7 +193,7 @@ export interface DeployAssetsInput {
   /**
    * Wrap the main module in Creek's scheduled entry, so dispatch-worker can
    * fire the project's cron at this deployment. Decide with
-   * {@link wrapsScheduledEntry}; a target without dispatch-worker ignores it.
+   * {@link wrapsCreekEntry}; a target without dispatch-worker ignores it.
    */
   scheduledEntry?: boolean;
 }
@@ -203,14 +203,14 @@ export interface DeployAssetsInput {
  * server code whose main module is an ES module. Read it before the deploy,
  * which empties `serverFiles`.
  */
-export function wrapsScheduledEntry(
+export function wrapsCreekEntry(
   input: Pick<DeployAssetsInput, "renderMode" | "serverFiles" | "mainModule">,
   cron: readonly string[] | undefined,
 ): boolean {
   if (!cron?.length) return false;
   if (input.renderMode !== "ssr" && input.renderMode !== "worker") return false;
   if (!input.serverFiles) return false;
-  return canWrapScheduled(selectMainModule(Object.keys(input.serverFiles), input.mainModule));
+  return canWrapEntry(selectMainModule(Object.keys(input.serverFiles), input.mainModule));
 }
 
 /**
@@ -274,11 +274,11 @@ export async function deployWithAssets(
     // The bundle's declared main module, else the name-based guess. Same
     // selector as the sandbox path, so the two pick the same entry.
     mainModule = selectMainModule(serverFileNames, input.mainModule);
-    if (input.scheduledEntry && canWrapScheduled(mainModule)) {
+    if (input.scheduledEntry && canWrapEntry(mainModule)) {
       // A name none of the project's own modules uses.
-      const entryModule = scheduledEntryModuleName(serverFileNames);
+      const entryModule = creekEntryModuleName(serverFileNames);
       workerFiles.push(
-        new File([scheduledEntrySource(mainModule)], entryModule, {
+        new File([creekEntrySource(mainModule)], entryModule, {
           type: "application/javascript+module",
         }),
       );

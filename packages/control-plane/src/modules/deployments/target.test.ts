@@ -30,18 +30,18 @@ describe("resolveDeployTarget", () => {
   });
 });
 
-describe("installsScheduledEntry", () => {
+describe("installsCreekEntry", () => {
   // Only a target that uploads Creek's scheduled entry may mark a deployment
   // for dispatch-worker's cron.
   test("Cloudflare WfP installs it when it uploads at all (it has an API token)", () => {
-    expect(cloudflareWfpTarget.installsScheduledEntry?.({ CLOUDFLARE_API_TOKEN: "t" } as Env)).toBe(
+    expect(cloudflareWfpTarget.installsCreekEntry?.({ CLOUDFLARE_API_TOKEN: "t" } as Env)).toBe(
       true,
     );
-    expect(cloudflareWfpTarget.installsScheduledEntry?.({} as Env)).toBe(false);
+    expect(cloudflareWfpTarget.installsCreekEntry?.({} as Env)).toBe(false);
   });
 
   test("the local and creekd fleet targets never do", () => {
-    expect(localTarget.installsScheduledEntry).toBeUndefined();
-    expect(creekdFleetTarget.installsScheduledEntry).toBeUndefined();
+    expect(localTarget.installsCreekEntry).toBeUndefined();
+    expect(creekdFleetTarget.installsCreekEntry).toBeUndefined();
   });
 });

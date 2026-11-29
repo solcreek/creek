@@ -1,5 +1,5 @@
 import { cronMatches, parseCron } from "@solcreek/deploy-core/cron";
-import { scheduledProps } from "@solcreek/deploy-core/scheduled-entry";
+import { scheduledProps } from "@solcreek/deploy-core/creek-entry";
 import { getLimitsForPlan, productionScriptName } from "./parse.js";
 
 /**
@@ -10,7 +10,7 @@ import { getLimitsForPlan, productionScriptName } from "./parse.js";
  * project whose production deployment carries Creek's scheduled entry, every
  * schedule in `project.triggers` that matches the minute is sent to that
  * deployment's immutable script through the dispatch binding, with props naming
- * the schedule (deploy-core/scheduled-entry.ts). The script is chosen by the
+ * the schedule (deploy-core/creek-entry.ts). The script is chosen by the
  * production pointer at the time of the tick, so promote and rollback move
  * cron along with traffic.
  *
