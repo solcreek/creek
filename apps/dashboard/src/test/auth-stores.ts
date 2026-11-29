@@ -40,7 +40,8 @@ server.events.on("request:end", ({ requestId }) => {
  * queries back to their never-loaded state (data null, pending), asks for
  * fresh answers from the handlers installed now, and waits for those too: no
  * answer from before can arrive afterwards. Install a test's handlers first,
- * then await it.
+ * then await it. Throws if requests are still running after the timeout, so
+ * an incomplete reset never passes for a clean one.
  */
 export async function resetAuthStores(): Promise<void> {
   await drained();
@@ -59,7 +60,11 @@ async function drained(): Promise<void> {
   await tick(); // let refetches just asked for start
   const deadline = Date.now() + SETTLE_TIMEOUT_MS;
   while (inFlight.size > 0) {
-    if (Date.now() > deadline) return;
+    if (Date.now() > deadline) {
+      throw new Error(
+        `resetAuthStores: ${inFlight.size} auth request(s) still running after ${SETTLE_TIMEOUT_MS} ms`,
+      );
+    }
     await tick(5);
   }
   await tick(); // the stores apply an answer after the response resolves

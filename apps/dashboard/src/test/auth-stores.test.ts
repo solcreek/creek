@@ -46,4 +46,20 @@ describe("resetAuthStores", () => {
       unlisten();
     }
   });
+
+  test("a request still running at the deadline fails the reset", async () => {
+    const unlisten = activeOrg().listen(() => {});
+    try {
+      server.use(
+        http.get(ORG_URL, async () => {
+          await tick(2600);
+          return HttpResponse.json(null);
+        }),
+      );
+      await expect(resetAuthStores()).rejects.toThrow(/still running/);
+      await tick(700); // let it finish before the next test
+    } finally {
+      unlisten();
+    }
+  }, 10_000);
 });
