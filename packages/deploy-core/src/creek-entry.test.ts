@@ -424,6 +424,24 @@ export default {
     expect(() => wire(10n)).toThrow();
   });
 
+  it.each([
+    ["a Map", new Map([["a", 1]])],
+    ["a Set", new Set([1])],
+    ["a Map nested in an object", { tags: new Map() }],
+    ["a Set nested in an array", [new Set([1])]],
+    ["binary nested in an object", { data: new Uint8Array([1]) }],
+    ["a RegExp", /x/],
+    ["NaN", { n: Number.NaN }],
+  ])("refuses %s, which JSON would empty without complaint", (_label, body) => {
+    expect(() => wire(body)).toThrow(TypeError);
+  });
+
+  it("accepts plain values, null-prototype objects and Dates", () => {
+    const bare = Object.assign(Object.create(null), { a: 1 });
+    expect(wire({ a: [1, "x", null, true] }, bare, { at: new Date(0) }, null).map((m) => m.body))
+      .toEqual([{ a: [1, "x", null, true] }, bare, { at: new Date(0) }, null]);
+  });
+
   it("waits for queue() waitUntil work, and counts it failing as the handler failing", async () => {
     const mod = await loadEntry(
       "index.js",

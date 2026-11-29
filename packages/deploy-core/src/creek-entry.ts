@@ -52,7 +52,8 @@ export function queueProps(queue: string): Record<string, unknown> {
  * A queue message as it travels to the entry, in the request body. Bodies go
  * as JSON, so a body must be JSON-serializable: binary bodies (ArrayBuffer,
  * typed arrays) are carried as base64 and arrive as an ArrayBuffer; a Date
- * arrives as its ISO string; Map, Set and BigInt bodies cannot travel.
+ * arrives as its ISO string; Map, Set, BigInt, class instances, non-finite
+ * numbers and binary nested inside a body cannot travel.
  */
 export interface QueueWireMessage {
   id: string;
@@ -89,7 +90,27 @@ function base64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-/** A message ready for the wire; throws when its body cannot be sent as JSON. */
+// JSON.stringify turns a Map, Set, RegExp, Error or nested binary into {} (or
+// index keys) and NaN into null without complaint: the body would arrive with
+// its data gone. Only what JSON carries as it is may travel.
+function onlyJson(_key: string, value: unknown): unknown {
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new TypeError(`${value} cannot travel as JSON`);
+  }
+  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      const name = (proto && proto.constructor && proto.constructor.name) || "non-plain object";
+      throw new TypeError(`a ${name} cannot travel as JSON`);
+    }
+  }
+  return value;
+}
+
+/**
+ * A message ready for the wire; throws when its body cannot be sent as JSON
+ * unchanged (BigInt, Map, Set, a class instance or binary nested inside it).
+ */
 export function queueWireMessage(message: {
   id: string;
   timestamp: Date;
@@ -111,7 +132,7 @@ export function queueWireMessage(message: {
     wire.body = base64(new Uint8Array(body.buffer, body.byteOffset, body.byteLength));
   } else {
     // Fail here, per message, rather than for the whole batch.
-    JSON.stringify(body);
+    JSON.stringify(body, onlyJson);
   }
   return wire;
 }
