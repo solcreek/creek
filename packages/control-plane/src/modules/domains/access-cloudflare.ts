@@ -244,27 +244,13 @@ export async function deleteApp(token: string, accountId: string, appId: string)
   }
 }
 
-// --- Sessions ---
-
-/**
- * End every Access session of one person in the account's Zero Trust
- * organization, across all its applications (Cloudflare has no per-app call
- * for one person). Tokens stop being accepted within about 30 s. It does not
- * stop a new login: what they may still open, they can sign in to again.
- * Needs access-acct.revoke; an email with no sessions succeeds too (verified
- * 2026-11-28).
- */
-export async function revokeUser(token: string, accountId: string, email: string): Promise<void> {
-  await call(
-    token,
-    "POST",
-    `${accountPath(accountId)}/access/organizations/revoke_user`,
-    "ending the person's Access sessions",
-    { email },
-  );
-}
-
 // --- Seats ---
+//
+// Creek does not end Access sessions. Cloudflare's only calls are
+// organizations/revoke_user (one person, every application of the account)
+// and apps/:id/revoke_tokens (one application, everyone): both reach beyond
+// one person on one project, and the dispatch worker already refuses a
+// managed project's token whose email is off the list.
 
 /** A Zero Trust user and the seats they hold (GET /access/users, verified 2026-11-29). */
 export interface AccessUser {

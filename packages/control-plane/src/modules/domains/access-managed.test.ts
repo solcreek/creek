@@ -28,8 +28,7 @@ const ACCOUNT = "a".repeat(32);
 const OTHER_ACCOUNT = "b".repeat(32);
 const CF_TOKEN = "cf-access-token";
 const TEAM_DOMAIN = "acme-zt.cloudflareaccess.com";
-const ALL_SCOPES = ["access.write", "access-acct.read", "access-acct.write", "access-acct.revoke"];
-const NO_REVOKE = ALL_SCOPES.filter((s) => s !== "access-acct.revoke");
+const ALL_SCOPES = ["access.write", "access-acct.read", "access-acct.write"];
 
 interface FakeApp {
   aud: string;
@@ -46,8 +45,6 @@ let cf: {
   idps: number;
   apps: Map<string, FakeApp>;
   calls: string[];
-  /** Emails whose sessions revoke_user ended. */
-  revoked: string[];
   /** Zero Trust users by email, as GET /access/users lists them. */
   users: Map<string, { seat_uid: string; access_seat: boolean; gateway_seat: boolean }>;
   /** Bodies of PATCH /access/seats. */
@@ -125,11 +122,6 @@ function fakeAccount(method: string, path: string, body: any): Response {
       success: true,
       result: { auth_domain: cf.org, name: body.name },
     });
-  }
-  // Succeeds for any email, with or without sessions (as probed 2026-11-28).
-  if (rest === "/organizations/revoke_user" && method === "POST") {
-    cf.revoked.push(body.email);
-    return cfJson(200, { success: true, result: true });
   }
   // Shapes as probed 2026-11-29 on a real account.
   if (rest === "/users" && method === "GET") {
@@ -255,7 +247,6 @@ beforeEach(async () => {
     idps: 1,
     apps: new Map(),
     calls: [],
-    revoked: [],
     users: new Map(),
     seatPatches: [],
     fail: null,
@@ -384,11 +375,9 @@ describe("PUT /projects/:id/access/managed", () => {
 
     const res = await put({ emailDomains: ["acme.com"] });
     expect(res.status).toBe(200);
-    expect(mutations()).toEqual([
-      `PUT /client/v4/accounts/${ACCOUNT}/access/apps/app-1`,
-      // a@example.com is off the list: its session ends.
-      `POST /client/v4/accounts/${ACCOUNT}/access/organizations/revoke_user`,
-    ]);
+    // a@example.com is off the list, but no session is ended (the dispatch
+    // worker refuses it), and without the seat scopes no seat is touched.
+    expect(mutations()).toEqual([`PUT /client/v4/accounts/${ACCOUNT}/access/apps/app-1`]);
     expect(cf.apps.get("app-1")!.body.policies[0].include).toEqual([
       { email_domain: { domain: "acme.com" } },
     ]);
@@ -1162,283 +1151,212 @@ describe("keeping Cloudflare in sync", () => {
   });
 });
 
-describe("ending the sessions of people who lose access", () => {
-  const syncSessions = () =>
-    (
-      testEnv.db.db
-        .prepare("SELECT metadata FROM audit_log WHERE action = 'domain.access_sync'")
-        .all() as { metadata: string }[]
-    ).map((r) => JSON.parse(r.metadata).sessions);
-
-  test("a member who left is signed out when the sync drops them", async () => {
-    addMember("leaver@acme.com");
-    await connect();
-    await put({ teamMembers: true, emails: ["guest@partner.io"] });
-    testEnv.db.db.exec("DELETE FROM member WHERE id = 'm-leaver@acme.com'");
-
-    const outcome = await syncManagedAccess(testEnv.env, PROJECT_ID);
-    expect(outcome).toMatchObject({
-      status: "synced",
-      sessions: { revoked: ["leaver@acme.com"], failed: [], skipped: null },
-    });
-    expect(cf.revoked).toEqual(["leaver@acme.com"]);
-    expect(syncSessions()).toEqual([
-      { revoked: ["leaver@acme.com"], failed: [], skipped: null, seatsFreed: [] },
-    ]);
-  });
-
-  test("a person's save signs out whoever it takes off the list", async () => {
-    addMember("member@acme.com");
-    await connect();
-    await put({ teamMembers: true, emails: ["a@partner.io", "b@partner.io"] });
-
-    // Team members off, b@ dropped; a@ stays, and c@ is covered by a domain.
-    const res = await put({ emails: ["a@partner.io"], emailDomains: ["acme.com"] });
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as any;
-    // member@acme.com and the test user (if on acme.com) keep access by domain.
-    const expected = ["b@partner.io", TEST_USER.email]
-      .filter((e) => !e.endsWith("@acme.com"))
-      .sort();
-    expect(body.sessions).toEqual({ revoked: expected, failed: [], skipped: null, seatsFreed: [] });
-    expect(cf.revoked.sort()).toEqual(expected);
-  });
-
-  test("nobody is signed out when nobody lost access", async () => {
-    await connect();
-    await put({ emails: ["a@partner.io"] });
-    const res = await put({ emails: ["a@partner.io", "new@partner.io"] });
-    expect(((await res.json()) as any).sessions).toEqual({
-      revoked: [],
-      failed: [],
-      skipped: null,
-      seatsFreed: [],
-    });
-    expect(cf.calls.filter((c) => c.includes("revoke_user"))).toEqual([]);
-  });
-
-  test("without the revoke scope the change still applies, and says who stays signed in", async () => {
-    await connect(NO_REVOKE);
-    await put({ emails: ["a@partner.io", "b@partner.io"] });
-    const res = await put({ emails: ["a@partner.io"] });
-    expect(res.status).toBe(200);
-    expect(((await res.json()) as any).sessions).toEqual({
-      revoked: [],
-      failed: [],
-      skipped: "scope_missing",
-      seatsFreed: [],
-    });
-    expect(cf.revoked).toEqual([]);
-    expect(allowedEmails()).toEqual(["a@partner.io"]);
-  });
-
-  test("a refused revoke is reported and does not undo the change", async () => {
-    await connect();
-    await put({ emails: ["a@partner.io", "b@partner.io"] });
-    cf.fail = { method: "POST", path: /revoke_user$/, status: 403 };
-    const res = await put({ emails: ["a@partner.io"] });
-    expect(res.status).toBe(200);
-    expect(((await res.json()) as any).sessions).toEqual({
-      revoked: [],
-      failed: ["b@partner.io"],
-      skipped: null,
-      seatsFreed: [],
-    });
-    expect(allowedEmails()).toEqual(["a@partner.io"]);
-  });
-
-  const pending = () => readManaged(stored().accessManaged)!.pendingRevocations;
-
-  test("revocations a request never got to are finished by the next sync", async () => {
-    await connect();
-    await put({ emails: ["a@partner.io"] });
-    // As if a request saved a change dropping b@ and died before signing them out.
-    const m = JSON.parse(stored().accessManaged!);
-    m.pendingRevocations = ["b@partner.io"];
-    testEnv.db.db
-      .prepare("UPDATE project SET accessManaged = ? WHERE id = ?")
-      .run(JSON.stringify(m), PROJECT_ID);
-    cf.calls = [];
-
-    expect(await sweepManagedAccess(testEnv.env)).toBe(1);
-    expect(cf.revoked).toEqual(["b@partner.io"]);
-    expect(mutations()).toEqual([
-      `POST /client/v4/accounts/${ACCOUNT}/access/organizations/revoke_user`,
-    ]);
-    expect(pending()).toEqual([]);
-    expect(await sweepManagedAccess(testEnv.env)).toBe(0);
-  });
-
-  test("a refused revoke stays owed and is retried", async () => {
-    await connect();
-    await put({ emails: ["a@partner.io", "b@partner.io"] });
-    cf.fail = { method: "POST", path: /revoke_user$/, status: 500 };
-    await put({ emails: ["a@partner.io"] });
-    expect(pending()).toEqual(["b@partner.io"]);
-
-    cf.fail = null;
-    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({
-      status: "synced",
-      sessions: { revoked: ["b@partner.io"], failed: [] },
-    });
-    expect(pending()).toEqual([]);
-  });
-
-  test("a disconnected grant drops what is owed once, instead of retrying every tick", async () => {
-    await connect();
-    await put({ emails: ["a@partner.io", "b@partner.io"] });
-    cf.fail = { method: "POST", path: /revoke_user$/, status: 500 };
-    await put({ emails: ["a@partner.io"] });
-    expect(pending()).toEqual(["b@partner.io"]);
-    await grantClient(testEnv.env, TEST_TEAM.id).disconnect();
-
-    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({
-      status: "synced",
-      sessions: { revoked: [], failed: [], skipped: "not_connected" },
-    });
-    expect(pending()).toEqual([]);
-    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toEqual({ status: "in_sync" });
-  });
-
-  test("a retry that frees a seat is audited, though every revoke still fails", async () => {
-    cf.users.set("b@partner.io", {
-      seat_uid: "s-b",
-      access_seat: true,
-      gateway_seat: false,
-    });
-    await connect([...ALL_SCOPES, "access-users.read", "access-seats.write"]);
-    await put({ emails: ["a@partner.io", "b@partner.io"] });
-    // The change: both the revoke and the seat refused, so b@ stays owed.
-    cf.fail = { method: "POST", path: /revoke_user$/, status: 500 };
-    cf.onCall = (method, path) => {
-      if (method === "PATCH" && path.endsWith("/seats")) throw new Error("seat refused");
-    };
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    await put({ emails: ["a@partner.io"] });
-    expect(pending()).toEqual(["b@partner.io"]);
-    expect(cf.users.get("b@partner.io")!.access_seat).toBe(true);
-
-    // The retry: the seat goes through now, the revoke still fails.
-    cf.onCall = undefined;
-    const outcome = await syncManagedAccess(testEnv.env, PROJECT_ID);
-    expect(outcome).toMatchObject({
-      status: "synced",
-      sessions: { revoked: [], failed: ["b@partner.io"], seatsFreed: ["b@partner.io"] },
-    });
-    expect(pending()).toEqual(["b@partner.io"]);
-    const audits = testEnv.db.db
-      .prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'domain.access_sync'")
-      .get() as { n: number };
-    expect(audits.n).toBe(1);
-  });
-
-  test("a revoke Cloudflare keeps refusing is retried without an audit row each time", async () => {
-    await connect();
-    await put({ emails: ["a@partner.io", "b@partner.io"] });
-    cf.fail = { method: "POST", path: /revoke_user$/, status: 500 };
-    await put({ emails: ["a@partner.io"] });
-
-    for (let i = 0; i < 2; i++) {
-      expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({
-        status: "failed",
-        code: "revoke_failed",
-      });
-    }
-    expect(pending()).toEqual(["b@partner.io"]);
-    const syncAudits = testEnv.db.db
-      .prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'domain.access_sync'")
-      .get() as { n: number };
-    expect(syncAudits.n).toBe(0);
-  });
-
-  test("without the revoke scope nothing is kept owed: it could only fail again", async () => {
-    await connect(NO_REVOKE);
-    await put({ emails: ["a@partner.io", "b@partner.io"] });
-    await put({ emails: ["a@partner.io"] });
-    expect(pending()).toEqual([]);
-  });
-
-  test("someone let back in before their sessions ended is no longer owed a revoke", async () => {
-    await connect();
-    await put({ emails: ["a@partner.io", "b@partner.io"] });
-    cf.fail = { method: "POST", path: /revoke_user$/, status: 500 };
-    await put({ emails: ["a@partner.io"] });
-    expect(pending()).toEqual(["b@partner.io"]);
-
-    cf.fail = null;
-    cf.revoked = [];
-    await put({ emails: ["a@partner.io", "b@partner.io"] });
-    expect(pending()).toEqual([]);
-    expect(cf.revoked).toEqual([]);
-  });
-
+describe("giving back the seats of people who lose access", () => {
   const SEAT_SCOPES = [...ALL_SCOPES, "access-users.read", "access-seats.write"];
   const seated = (uid: string, gateway = false) => ({
     seat_uid: uid,
     access_seat: true,
     gateway_seat: gateway,
   });
+  const pending = () => readManaged(stored().accessManaged)!.pendingSeatReleases;
+  const syncAudits = () =>
+    (
+      testEnv.db.db
+        .prepare("SELECT metadata FROM audit_log WHERE action = 'domain.access_sync'")
+        .all() as { metadata: string }[]
+    ).map((r) => JSON.parse(r.metadata).seatRelease);
 
-  test("whoever is taken off the list also gives back their seat", async () => {
+  test("nobody is signed out: Creek ends no Access session", async () => {
+    cf.users.set("b@partner.io", seated("s-b"));
+    await connect(SEAT_SCOPES);
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    await put({ emails: ["a@partner.io"] });
+    // Neither revoke_user (the person, every app) nor revoke_tokens (the app,
+    // everyone): the dispatch worker refuses whoever is off the list.
+    expect(cf.calls.filter((c) => /revoke/.test(c))).toEqual([]);
+  });
+
+  test("a person's save gives back the seat of whoever it takes off the list", async () => {
     cf.users.set("a@partner.io", seated("s-a"));
     cf.users.set("b@partner.io", seated("s-b", true));
     await connect(SEAT_SCOPES);
     await put({ emails: ["a@partner.io", "b@partner.io"] });
 
     const res = await put({ emails: ["a@partner.io"] });
-    expect(((await res.json()) as any).sessions).toMatchObject({
-      revoked: ["b@partner.io"],
-      seatsFreed: ["b@partner.io"],
+    expect(((await res.json()) as any).seatRelease).toEqual({
+      freed: ["b@partner.io"],
+      failed: [],
+      skipped: null,
     });
     // Only the Access seat goes; a Gateway seat is not Creek's to give back.
     expect(cf.seatPatches).toEqual([[{ seat_uid: "s-b", access_seat: false, gateway_seat: true }]]);
     expect(cf.users.get("a@partner.io")!.access_seat).toBe(true);
+    expect(pending()).toEqual([]);
   });
 
-  test("seats are given back even without the revoke scope", async () => {
-    cf.users.set("b@partner.io", seated("s-b"));
-    await connect([...NO_REVOKE, "access-users.read", "access-seats.write"]);
-    await put({ emails: ["a@partner.io", "b@partner.io"] });
+  test("a member who left gives back their seat when the sync drops them", async () => {
+    addMember("leaver@acme.com");
+    cf.users.set("leaver@acme.com", seated("s-l"));
+    await connect(SEAT_SCOPES);
+    await put({ teamMembers: true, emails: ["guest@partner.io"] });
+    testEnv.db.db.exec("DELETE FROM member WHERE id = 'm-leaver@acme.com'");
 
-    const res = await put({ emails: ["a@partner.io"] });
-    expect(((await res.json()) as any).sessions).toEqual({
-      revoked: [],
-      failed: [],
-      skipped: "scope_missing",
-      seatsFreed: ["b@partner.io"],
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({
+      status: "synced",
+      seatRelease: { freed: ["leaver@acme.com"], failed: [], skipped: null },
     });
+    expect(syncAudits()).toEqual([{ freed: ["leaver@acme.com"], failed: [], skipped: null }]);
+  });
+
+  test("whoever still gets in by email or domain keeps their seat", async () => {
+    addMember("member@acme.com");
+    cf.users.set("member@acme.com", seated("s-m"));
+    await connect(SEAT_SCOPES);
+    await put({ teamMembers: true, emails: ["a@partner.io"] });
+
+    // Team members off, but acme.com is allowed by domain now.
+    await put({ emails: ["a@partner.io"], emailDomains: ["acme.com"] });
+    expect(cf.users.get("member@acme.com")!.access_seat).toBe(true);
   });
 
   test("someone who never signed in holds no seat, and nothing is sent for them", async () => {
     await connect(SEAT_SCOPES);
     await put({ emails: ["a@partner.io", "b@partner.io"] });
     const res = await put({ emails: ["a@partner.io"] });
-    expect(((await res.json()) as any).sessions.seatsFreed).toEqual([]);
+    expect(((await res.json()) as any).seatRelease.freed).toEqual([]);
     expect(cf.seatPatches).toEqual([]);
+    expect(pending()).toEqual([]);
   });
 
-  test("without the seat scopes no seat is read or touched", async () => {
+  test("without the seat scopes nothing is read, touched or kept owed", async () => {
     cf.users.set("b@partner.io", seated("s-b"));
     await connect();
     await put({ emails: ["a@partner.io", "b@partner.io"] });
-    await put({ emails: ["a@partner.io"] });
+    const res = await put({ emails: ["a@partner.io"] });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).seatRelease).toEqual({
+      freed: [],
+      failed: [],
+      skipped: "scope_missing",
+    });
     expect(cf.calls.filter((c) => /\/(users|seats)$/.test(c))).toEqual([]);
     expect(cf.users.get("b@partner.io")!.access_seat).toBe(true);
+    expect(pending()).toEqual([]);
   });
 
-  test("a seat Cloudflare will not free leaves the change and the revoke in place", async () => {
+  test("a seat Cloudflare will not free stays owed, and the change stands", async () => {
     cf.users.set("b@partner.io", seated("s-b"));
     await connect(SEAT_SCOPES);
     await put({ emails: ["a@partner.io", "b@partner.io"] });
     cf.fail = { method: "PATCH", path: /\/seats$/, status: 500 };
+    vi.spyOn(console, "error").mockImplementation(() => {});
 
     const res = await put({ emails: ["a@partner.io"] });
     expect(res.status).toBe(200);
-    expect(((await res.json()) as any).sessions).toMatchObject({
-      revoked: ["b@partner.io"],
-      seatsFreed: [],
+    expect(((await res.json()) as any).seatRelease).toEqual({
+      freed: [],
+      failed: ["b@partner.io"],
+      skipped: null,
     });
     expect(allowedEmails()).toEqual(["a@partner.io"]);
+    expect(pending()).toEqual(["b@partner.io"]);
+
+    // The next sync frees it.
+    cf.fail = null;
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({
+      status: "synced",
+      seatRelease: { freed: ["b@partner.io"], failed: [] },
+    });
+    expect(pending()).toEqual([]);
+    expect(cf.users.get("b@partner.io")!.access_seat).toBe(false);
+  });
+
+  test("seat releases a request never got to are finished by the next sync", async () => {
+    cf.users.set("b@partner.io", seated("s-b"));
+    await connect(SEAT_SCOPES);
+    await put({ emails: ["a@partner.io"] });
+    // As if a request saved a change dropping b@ and died before freeing the seat.
+    const m = JSON.parse(stored().accessManaged!);
+    m.pendingSeatReleases = ["b@partner.io"];
+    testEnv.db.db
+      .prepare("UPDATE project SET accessManaged = ? WHERE id = ?")
+      .run(JSON.stringify(m), PROJECT_ID);
+    cf.calls = [];
+
+    expect(await sweepManagedAccess(testEnv.env)).toBe(1);
+    expect(mutations()).toEqual([`PATCH /client/v4/accounts/${ACCOUNT}/access/seats`]);
+    expect(pending()).toEqual([]);
+    expect(await sweepManagedAccess(testEnv.env)).toBe(0);
+  });
+
+  test("a row saved as owing revocations is read as owing seats", async () => {
+    cf.users.set("b@partner.io", seated("s-b"));
+    await connect(SEAT_SCOPES);
+    await put({ emails: ["a@partner.io"] });
+    // Rows from before Creek stopped ending sessions name the list differently.
+    const m = JSON.parse(stored().accessManaged!);
+    delete m.pendingSeatReleases;
+    m.pendingRevocations = ["b@partner.io"];
+    testEnv.db.db
+      .prepare("UPDATE project SET accessManaged = ? WHERE id = ?")
+      .run(JSON.stringify(m), PROJECT_ID);
+
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({
+      status: "synced",
+      seatRelease: { freed: ["b@partner.io"] },
+    });
+    expect(pending()).toEqual([]);
+  });
+
+  test("a seat Cloudflare keeps refusing is retried without an audit row each time", async () => {
+    cf.users.set("b@partner.io", seated("s-b"));
+    await connect(SEAT_SCOPES);
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    cf.fail = { method: "PATCH", path: /\/seats$/, status: 500 };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await put({ emails: ["a@partner.io"] });
+
+    for (let i = 0; i < 2; i++) {
+      expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({
+        status: "failed",
+        code: "seat_release_failed",
+      });
+    }
+    expect(pending()).toEqual(["b@partner.io"]);
+    expect(syncAudits()).toEqual([]);
+  });
+
+  test("a disconnected grant drops what is owed once, instead of retrying every tick", async () => {
+    cf.users.set("b@partner.io", seated("s-b"));
+    await connect(SEAT_SCOPES);
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    cf.fail = { method: "PATCH", path: /\/seats$/, status: 500 };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await put({ emails: ["a@partner.io"] });
+    expect(pending()).toEqual(["b@partner.io"]);
+    await grantClient(testEnv.env, TEST_TEAM.id).disconnect();
+
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toMatchObject({
+      status: "synced",
+      seatRelease: { freed: [], failed: [], skipped: "not_connected" },
+    });
+    expect(pending()).toEqual([]);
+    expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toEqual({ status: "in_sync" });
+  });
+
+  test("someone let back in before their seat was freed is no longer owed a release", async () => {
+    cf.users.set("b@partner.io", seated("s-b"));
+    await connect(SEAT_SCOPES);
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    cf.fail = { method: "PATCH", path: /\/seats$/, status: 500 };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await put({ emails: ["a@partner.io"] });
+    expect(pending()).toEqual(["b@partner.io"]);
+
+    cf.fail = null;
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    expect(pending()).toEqual([]);
+    expect(cf.users.get("b@partner.io")!.access_seat).toBe(true);
   });
 
   function allowedEmails() {
@@ -1457,7 +1375,7 @@ describe("lostAccess", () => {
     teamMembers: false,
     appliedHostnames: [],
     appliedMemberEmails: null,
-    pendingRevocations: [],
+    pendingSeatReleases: [],
     ...over,
   });
 
