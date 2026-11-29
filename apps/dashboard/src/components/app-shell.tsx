@@ -54,9 +54,14 @@ function Header() {
               {i > 0 && <BreadcrumbSeparator />}
               <BreadcrumbItem className="min-w-0">
                 {"projectSwitcher" in crumb ? (
-                  <ProjectSwitcher />
+                  // The selected project is where you are.
+                  <ProjectSwitcher current />
                 ) : crumb.to ? (
-                  <BreadcrumbLink render={<Link to={crumb.to} />}>{crumb.label}</BreadcrumbLink>
+                  // A step above the page: never the current one, so the
+                  // router must not mark it current on the pages below it.
+                  <BreadcrumbLink render={<Link to={crumb.to} activeOptions={{ exact: true }} />}>
+                    {crumb.label}
+                  </BreadcrumbLink>
                 ) : i === crumbs.length - 1 ? (
                   <BreadcrumbPage className="truncate">{crumb.label}</BreadcrumbPage>
                 ) : (

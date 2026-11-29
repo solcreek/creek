@@ -26,6 +26,11 @@ describe("header breadcrumb", () => {
       "href",
       "/projects",
     );
-    expect(await within(crumbs).findByRole("button", { name: /site/ })).toBeInTheDocument();
+    const switcher = await within(crumbs).findByRole("button", { name: /site/ });
+    // The selected project is the current step, not the Projects listing above it.
+    expect(switcher).toHaveAttribute("aria-current", "page");
+    expect(within(crumbs).getByRole("link", { name: "Projects" })).not.toHaveAttribute(
+      "aria-current",
+    );
   });
 });
