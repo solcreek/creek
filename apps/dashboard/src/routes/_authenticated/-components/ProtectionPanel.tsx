@@ -550,8 +550,21 @@ function SignInMethods({ chosen, all }: { chosen: string[]; all: LoginMethod[] |
       </>
     );
   }
+  if (!all) {
+    // Unreadable is not removed: say what was chosen without naming it.
+    return (
+      <>
+        {chosen.length === 1
+          ? "Straight to the one login method chosen"
+          : `A choice of ${chosen.length} chosen login methods`}
+        <span className="block text-xs text-muted-foreground">
+          Creek cannot read this account's login methods to name them.
+        </span>
+      </>
+    );
+  }
   const names = chosen.map(
-    (id) => all?.find((x) => x.id === id)?.name ?? "a login method the account no longer has",
+    (id) => all.find((x) => x.id === id)?.name ?? "a login method the account no longer has",
   );
   return chosen.length === 1 ? <>Straight to {names[0]}</> : <>Choice of {names.join(", ")}</>;
 }

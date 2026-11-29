@@ -418,6 +418,14 @@ describe("ProtectionPanel: how people sign in", () => {
     expect(await panel.findByText("Straight to Google Workspace")).toBeInTheDocument();
   });
 
+  test("an unreadable list names nothing, and claims nothing was removed", async () => {
+    mock(withMethods([GOOGLE.id], null));
+    const panel = await openPanel();
+    expect(await panel.findByText(/Straight to the one login method chosen/)).toBeInTheDocument();
+    expect(panel.getByText(/cannot read this account's login methods/)).toBeInTheDocument();
+    expect(panel.queryByText(/no longer has/)).toBeNull();
+  });
+
   test("a saved method the account no longer has is named as such", async () => {
     mock(withMethods(["gone-id", GOOGLE.id]));
     const panel = await openPanel();
