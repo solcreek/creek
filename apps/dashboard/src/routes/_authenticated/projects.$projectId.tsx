@@ -1,74 +1,50 @@
-import { createFileRoute, Link, Outlet, useLocation } from "@tanstack/react-router";
+import { createFileRoute, Link, Outlet } from "@tanstack/react-router";
 import { useFeatures, useApiMode } from "@/lib/api-context";
 import { RouteErrorFallback } from "@/components/route-error";
 import { backLinkClass, Page, PageHeader } from "@/components/page";
+import { NavTabs, navTabClass } from "@/components/nav-tabs";
 
 export const Route = createFileRoute("/_authenticated/projects/$projectId")({
   component: ProjectLayout,
   errorComponent: RouteErrorFallback,
 });
 
+type Tab = {
+  to:
+    | "/projects/$projectId"
+    | "/projects/$projectId/analytics"
+    | "/projects/$projectId/logs"
+    | "/projects/$projectId/env"
+    | "/projects/$projectId/domains"
+    | "/projects/$projectId/settings";
+  label: string;
+};
+
 function ProjectLayout() {
   const { projectId } = Route.useParams();
-  const location = useLocation();
   const mode = useApiMode();
   const features = useFeatures();
-  const path = location.pathname;
 
-  const tabs =
+  const tabs: Tab[] =
     mode === "creekd"
       ? [
-          { to: "" as const, label: "Overview", match: (p: string) => !p.endsWith("/logs") },
-          { to: "logs" as const, label: "Logs", match: (p: string) => p.endsWith("/logs") },
+          { to: "/projects/$projectId", label: "Overview" },
+          { to: "/projects/$projectId/logs", label: "Logs" },
         ]
       : [
-          {
-            to: "" as const,
-            label: "Deployments",
-            match: (p: string) =>
-              !p.endsWith("/analytics") &&
-              !p.endsWith("/logs") &&
-              !p.endsWith("/env") &&
-              !p.endsWith("/domains") &&
-              !p.endsWith("/settings"),
-          },
+          { to: "/projects/$projectId", label: "Deployments" },
           ...(features.analytics
-            ? [
-                {
-                  to: "analytics" as const,
-                  label: "Analytics",
-                  match: (p: string) => p.endsWith("/analytics"),
-                },
-              ]
+            ? [{ to: "/projects/$projectId/analytics", label: "Analytics" } as const]
             : []),
-          { to: "logs" as const, label: "Logs", match: (p: string) => p.endsWith("/logs") },
+          { to: "/projects/$projectId/logs", label: "Logs" },
           ...(features.envVars
-            ? [
-                {
-                  to: "env" as const,
-                  label: "Environment",
-                  match: (p: string) => p.endsWith("/env"),
-                },
-              ]
+            ? [{ to: "/projects/$projectId/env", label: "Environment" } as const]
             : []),
           ...(features.customDomains
-            ? [
-                {
-                  to: "domains" as const,
-                  label: "Domains",
-                  match: (p: string) => p.endsWith("/domains"),
-                },
-              ]
+            ? [{ to: "/projects/$projectId/domains", label: "Domains" } as const]
             : []),
-          {
-            to: "settings" as const,
-            label: "Settings",
-            match: (p: string) => p.endsWith("/settings"),
-          },
+          { to: "/projects/$projectId/settings", label: "Settings" },
         ];
-
-  const tabClass = (active: boolean) =>
-    `pb-2 text-sm ${active ? "border-b-2 border-foreground font-medium" : "text-muted-foreground hover:text-foreground"}`;
 
   const backLabel = mode === "creekd" ? "Apps" : "Projects";
 
@@ -83,73 +59,23 @@ function ProjectLayout() {
         }
       />
 
-      {/* Scrolls sideways on narrow screens instead of pushing the page wider. */}
-      <div className="mb-6 -mx-4 flex gap-4 overflow-x-auto border-b border-border px-4 [scrollbar-width:none] md:mx-0 md:px-0">
+      <NavTabs label={`${projectId} sections`}>
         {tabs.map((tab) => (
-          <TabLink key={tab.label} projectId={projectId} to={tab.to} active={tab.match(path)}>
+          <Link
+            key={tab.to}
+            to={tab.to}
+            params={{ projectId }}
+            // The first tab is the project's index page: active only there,
+            // not on every page under it.
+            activeOptions={{ exact: tab.to === "/projects/$projectId" }}
+            className={navTabClass}
+          >
             {tab.label}
-          </TabLink>
+          </Link>
         ))}
-      </div>
+      </NavTabs>
 
       <Outlet />
     </Page>
   );
-}
-
-function TabLink({
-  projectId,
-  to,
-  active,
-  children,
-}: {
-  projectId: string;
-  to: string;
-  active: boolean;
-  children: React.ReactNode;
-}) {
-  const cls = `shrink-0 whitespace-nowrap pb-2 text-sm ${active ? "border-b-2 border-foreground font-medium" : "text-muted-foreground hover:text-foreground"}`;
-  if (to === "") {
-    return (
-      <Link to="/projects/$projectId" params={{ projectId }} className={cls}>
-        {children}
-      </Link>
-    );
-  }
-  if (to === "logs") {
-    return (
-      <Link to="/projects/$projectId/logs" params={{ projectId }} className={cls}>
-        {children}
-      </Link>
-    );
-  }
-  if (to === "analytics") {
-    return (
-      <Link to="/projects/$projectId/analytics" params={{ projectId }} className={cls}>
-        {children}
-      </Link>
-    );
-  }
-  if (to === "env") {
-    return (
-      <Link to="/projects/$projectId/env" params={{ projectId }} className={cls}>
-        {children}
-      </Link>
-    );
-  }
-  if (to === "domains") {
-    return (
-      <Link to="/projects/$projectId/domains" params={{ projectId }} className={cls}>
-        {children}
-      </Link>
-    );
-  }
-  if (to === "settings") {
-    return (
-      <Link to="/projects/$projectId/settings" params={{ projectId }} className={cls}>
-        {children}
-      </Link>
-    );
-  }
-  return <span className={cls}>{children}</span>;
 }
