@@ -21,6 +21,7 @@ import { ConfirmAction } from "@/components/confirm-action";
 import { Page, PageHeader } from "@/components/page";
 import { EmptyFrame, LoadingState } from "@/components/states";
 import { queryKeys } from "@/lib/query-keys";
+import { NativeSelect } from "@/components/native-select";
 
 interface Resource {
   id: string;
@@ -113,16 +114,12 @@ export function ResourcesPanel({ kind }: { kind?: string } = {}) {
             <CardPanel className="space-y-3 p-4">
               <div className="flex gap-2">
                 {!kind && (
-                  <select
-                    value={kind ?? "database"}
-                    disabled
-                    className="rounded-md border border-border bg-background px-2 py-1 text-sm"
-                  >
+                  <NativeSelect aria-label="Kind" value={kind ?? "database"} disabled size="sm">
                     <option value="database">database</option>
                     <option value="storage">storage</option>
                     <option value="cache">cache</option>
                     <option value="ai">ai</option>
-                  </select>
+                  </NativeSelect>
                 )}
                 <Input
                   placeholder="name (lowercase, dash/underscore)"

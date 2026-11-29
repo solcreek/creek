@@ -7,6 +7,7 @@ import { Input } from "@solcreek/ui/components/input";
 import { Loader2, ArrowLeft, Rocket } from "lucide-react";
 import { backLinkClass, Page, PageHeader } from "@/components/page";
 import { queryKeys } from "@/lib/query-keys";
+import { NativeSelect } from "@/components/native-select";
 
 export const Route = createFileRoute("/_authenticated/new/configure")({
   component: ConfigurePage,
@@ -168,9 +169,12 @@ function ConfigurePage() {
 
         {/* Framework */}
         <div>
-          <label className="mb-1 block text-sm font-medium">Framework</label>
-          <select
-            className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+          <label htmlFor="configure-framework" className="mb-1 block text-sm font-medium">
+            Framework
+          </label>
+          <NativeSelect
+            id="configure-framework"
+            className="w-full"
             value={framework}
             onChange={(e) => setFramework(e.target.value)}
           >
@@ -180,7 +184,7 @@ function ConfigurePage() {
                 {scanData?.framework === f.value ? " (detected)" : ""}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </div>
 
         {/* Production branch */}

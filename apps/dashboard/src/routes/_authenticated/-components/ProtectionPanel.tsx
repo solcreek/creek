@@ -9,6 +9,7 @@ import type { CloudflareStatus, CloudflareTeam } from "./CloudflarePanel";
 import { PageSection } from "@/components/page";
 import { LoadingState } from "@/components/states";
 import { queryKeys } from "@/lib/query-keys";
+import { NativeSelect } from "@/components/native-select";
 
 /** The scopes that let Creek count Zero Trust seats and give them back. */
 const USERS_READ_SCOPE = "access-users.read";
@@ -699,9 +700,9 @@ function ProtectionForm({
           <label htmlFor="protection-account" className="text-sm font-medium">
             Cloudflare account
           </label>
-          <select
+          <NativeSelect
             id="protection-account"
-            className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+            className="w-full"
             value={accountId}
             disabled={!!m}
             onChange={(e) => setAccountId(e.target.value)}
@@ -711,7 +712,7 @@ function ProtectionForm({
                 {a.name}
               </option>
             ))}
-          </select>
+          </NativeSelect>
           {m && (
             <p className="text-xs text-muted-foreground">
               To move to another account, turn protection off first.

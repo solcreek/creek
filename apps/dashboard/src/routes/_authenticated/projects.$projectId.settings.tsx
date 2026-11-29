@@ -14,6 +14,7 @@ import { useCurrentTeam } from "@/lib/auth";
 import { PageSection } from "@/components/page";
 import { LoadingState } from "@/components/states";
 import { queryKeys } from "@/lib/query-keys";
+import { NativeSelect } from "@/components/native-select";
 
 function GithubIcon({ className }: { className?: string }) {
   return (
@@ -196,9 +197,12 @@ function ConnectPicker({ projectId }: { projectId: string }) {
     <div className="space-y-3">
       {installations.length > 1 && (
         <div className="space-y-1">
-          <label className="text-xs text-muted-foreground">Installation</label>
-          <select
-            className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+          <label htmlFor="github-installation" className="text-xs text-muted-foreground">
+            Installation
+          </label>
+          <NativeSelect
+            id="github-installation"
+            className="w-full"
             value={selectedInstallId ?? ""}
             onChange={(e) => setSelectedInstallId(Number(e.target.value))}
           >
@@ -208,7 +212,7 @@ function ConnectPicker({ projectId }: { projectId: string }) {
                 {inst.accountLogin}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </div>
       )}
 
