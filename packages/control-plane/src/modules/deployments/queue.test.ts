@@ -89,12 +89,26 @@ describe("PATCH /projects/:id/triggers", () => {
     expect(json.error).toBe("validation");
   });
 
-  test("updates cron schedules and persists to DB", async () => {
-    const projId = seedAppProject("my-app", '{"cron":["0 0 * * *"],"queue":false}');
+  /** Give the project a production deployment, with or without the scheduled entry. */
+  function seedProduction(projId: string, scheduledEntry: 0 | 1) {
+    const now = Date.now();
+    testEnv.db.db
+      .prepare(
+        `INSERT INTO deployment (id, projectId, version, status, triggerType, scheduledEntry, createdAt, updatedAt)
+         VALUES ('dep-prod', ?, 1, 'active', 'cli', ?, ?, ?)`,
+      )
+      .run(projId, scheduledEntry, now, now);
+    testEnv.db.db
+      .prepare("UPDATE project SET productionDeploymentId = 'dep-prod' WHERE id = ?")
+      .run(projId);
+  }
 
-    globalThis.fetch = vi
-      .fn()
-      .mockResolvedValue(new Response(JSON.stringify({ success: true, result: {} })));
+  test("updates cron schedules in the DB only: dispatch-worker reads them each minute", async () => {
+    const projId = seedAppProject("my-app", '{"cron":["0 0 * * *"],"queue":false}');
+    seedProduction(projId, 1);
+
+    const fetchSpy = vi.fn();
+    globalThis.fetch = fetchSpy;
 
     const res = await patchTriggers("my-app", { cron: ["*/15 * * * *", "0 0 * * *"] });
     expect(res.status).toBe(200);
@@ -102,14 +116,11 @@ describe("PATCH /projects/:id/triggers", () => {
     expect(json.ok).toBe(true);
     expect(json.cron).toEqual(["*/15 * * * *", "0 0 * * *"]);
     expect(json.queue).toBe(false);
+    expect(json.cronRequiresRedeploy).toBe(false);
     expect(json.queueRequiresRedeploy).toBe(false);
 
-    // Verify CF API call
-    const fetchCall = (globalThis.fetch as any).mock.calls[0];
-    expect(fetchCall[0]).toContain(`/scripts/my-app-${TEST_TEAM.slug}/schedules`);
-    expect(fetchCall[1].method).toBe("PUT");
-    const body = JSON.parse(fetchCall[1].body);
-    expect(body.schedules).toEqual([{ cron: "*/15 * * * *" }, { cron: "0 0 * * *" }]);
+    // No Cloudflare call: Cloudflare cannot schedule a namespaced script.
+    expect(fetchSpy).not.toHaveBeenCalled();
 
     // Verify DB update
     const row = testEnv.db.db
@@ -140,7 +151,7 @@ describe("PATCH /projects/:id/triggers", () => {
     expect(json.queue).toBe(true);
     expect(json.queueRequiresRedeploy).toBe(true);
 
-    // Should NOT have called CF schedules API for queue-only update
+    // A queue toggle is recorded intent only: no Cloudflare call
     expect(fetchSpy).not.toHaveBeenCalled();
 
     // DB should have the new queue value
@@ -175,19 +186,40 @@ describe("PATCH /projects/:id/triggers", () => {
     expect(json.queueRequiresRedeploy).toBe(true);
   });
 
-  test("returns 500 when CF API fails", async () => {
+  test("says a redeploy is needed when production lacks the scheduled entry", async () => {
+    const projId = seedAppProject("my-app", '{"cron":[],"queue":false}');
+    seedProduction(projId, 0);
+
+    const json = (await (await patchTriggers("my-app", { cron: ["0 * * * *"] })).json()) as any;
+    expect(json.cronRequiresRedeploy).toBe(true);
+  });
+
+  test("says a redeploy is needed when there is no production deployment", async () => {
     seedAppProject("my-app");
 
-    globalThis.fetch = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ success: false, errors: [{ message: "script not found" }] })),
-      );
+    const json = (await (await patchTriggers("my-app", { cron: ["0 * * * *"] })).json()) as any;
+    expect(json.cronRequiresRedeploy).toBe(true);
+  });
 
-    const res = await patchTriggers("my-app", { cron: ["* * * * *"] });
-    expect(res.status).toBe(500);
+  test("clearing cron never asks for a redeploy", async () => {
+    seedAppProject("my-app", '{"cron":["0 * * * *"],"queue":false}');
+
+    const json = (await (await patchTriggers("my-app", { cron: [] })).json()) as any;
+    expect(json.cronRequiresRedeploy).toBe(false);
+  });
+
+  test("rejects a schedule Creek cannot run, and stores nothing", async () => {
+    const projId = seedAppProject("my-app", '{"cron":["0 0 * * *"],"queue":false}');
+
+    const res = await patchTriggers("my-app", { cron: ["0 0 * * *", "59 23 LW * *"] });
+    expect(res.status).toBe(400);
     const json = (await res.json()) as any;
-    expect(json.error).toBe("update_failed");
+    expect(json.error).toBe("validation");
+    expect(json.message).toContain("59 23 LW * *");
+    const row = testEnv.db.db
+      .prepare("SELECT triggers FROM project WHERE id = ?")
+      .get(projId) as any;
+    expect(JSON.parse(row.triggers).cron).toEqual(["0 0 * * *"]);
   });
 });
 

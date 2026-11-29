@@ -380,7 +380,11 @@ function TriggersSection({ projectId }: { projectId: string }) {
   const [draftQueue, setDraftQueue] = useState(false);
   const [newSchedule, setNewSchedule] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [requiresRedeploy, setRequiresRedeploy] = useState(false);
+  // Which saved trigger changes wait for the next deployment.
+  const [requiresRedeploy, setRequiresRedeploy] = useState<{ cron: boolean; queue: boolean }>({
+    cron: false,
+    queue: false,
+  });
 
   const startEdit = () => {
     setDraftCron([...triggers.cron]);
@@ -391,19 +395,25 @@ function TriggersSection({ projectId }: { projectId: string }) {
 
   const updateMutation = useMutation({
     mutationFn: (patch: { cron: string[]; queue: boolean }) =>
-      api<{ ok: boolean; cron: string[]; queue: boolean; queueRequiresRedeploy: boolean }>(
-        `/projects/${projectId}/triggers`,
-        {
-          method: "PATCH",
-          body: JSON.stringify(patch),
-        },
-      ),
+      api<{
+        ok: boolean;
+        cron: string[];
+        queue: boolean;
+        cronRequiresRedeploy?: boolean;
+        queueRequiresRedeploy: boolean;
+      }>(`/projects/${projectId}/triggers`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["project", projectId] });
       setEditing(false);
       setNewSchedule("");
       setError(null);
-      setRequiresRedeploy(data.queueRequiresRedeploy);
+      setRequiresRedeploy({
+        cron: Boolean(data.cronRequiresRedeploy),
+        queue: data.queueRequiresRedeploy,
+      });
     },
     onError: (err: Error) => {
       setError(err.message);
@@ -416,20 +426,30 @@ function TriggersSection({ projectId }: { projectId: string }) {
         Triggers
       </h2>
 
-      {/* Persistent warning when queue change requires redeploy */}
-      {requiresRedeploy && (
+      {/* Persistent warning when a saved change waits for a redeploy */}
+      {(requiresRedeploy.cron || requiresRedeploy.queue) && (
         <div className="mb-3 flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm">
           <span className="text-warning-foreground">⚠</span>
           <div className="flex-1">
             <p className="font-medium text-warning-foreground">Redeploy required</p>
+            {requiresRedeploy.cron && (
+              <p className="mt-1 text-xs text-warning-foreground/80">
+                Cron schedules run only on a deployment built with them: the current production
+                deployment cannot receive them.
+              </p>
+            )}
+            {requiresRedeploy.queue && (
+              <p className="mt-1 text-xs text-warning-foreground/80">
+                Queue binding changes only take effect after the next deployment.
+              </p>
+            )}
             <p className="mt-1 text-xs text-warning-foreground/80">
-              Queue binding changes only take effect after the next deployment. Run{" "}
-              <code className="rounded bg-warning/20 px-1">creek deploy</code> from your project
+              Run <code className="rounded bg-warning/20 px-1">creek deploy</code> from your project
               directory.
             </p>
           </div>
           <button
-            onClick={() => setRequiresRedeploy(false)}
+            onClick={() => setRequiresRedeploy({ cron: false, queue: false })}
             className="text-xs text-warning-foreground/60 hover:text-warning-foreground"
           >
             ×

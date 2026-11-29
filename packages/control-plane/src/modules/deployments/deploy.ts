@@ -12,6 +12,11 @@ import {
   selectMainModule,
   workerAssetsOptions,
 } from "@solcreek/deploy-core";
+import {
+  canWrapScheduled,
+  scheduledEntryModuleName,
+  scheduledEntrySource,
+} from "@solcreek/deploy-core/scheduled-entry";
 
 /** Map file extension to CF Workers module type */
 function workerModuleType(name: string): string {
@@ -185,7 +190,27 @@ export interface DeployAssetsInput {
   compatibilityFlags?: string[];
   /** Framework name — used to auto-inject DO bindings (e.g., "nextjs" → ISR cache DOs) */
   framework?: string | null;
-  cronSchedules?: string[];
+  /**
+   * Wrap the main module in Creek's scheduled entry, so dispatch-worker can
+   * fire the project's cron at this deployment. Decide with
+   * {@link wrapsScheduledEntry}; a target without dispatch-worker ignores it.
+   */
+  scheduledEntry?: boolean;
+}
+
+/**
+ * Whether a deployment declaring `cron` gets the scheduled entry: only one with
+ * server code whose main module is an ES module. Read it before the deploy,
+ * which empties `serverFiles`.
+ */
+export function wrapsScheduledEntry(
+  input: Pick<DeployAssetsInput, "renderMode" | "serverFiles" | "mainModule">,
+  cron: readonly string[] | undefined,
+): boolean {
+  if (!cron?.length) return false;
+  if (input.renderMode !== "ssr" && input.renderMode !== "worker") return false;
+  if (!input.serverFiles) return false;
+  return canWrapScheduled(selectMainModule(Object.keys(input.serverFiles), input.mainModule));
 }
 
 /**
@@ -249,6 +274,16 @@ export async function deployWithAssets(
     // The bundle's declared main module, else the name-based guess. Same
     // selector as the sandbox path, so the two pick the same entry.
     mainModule = selectMainModule(serverFileNames, input.mainModule);
+    if (input.scheduledEntry && canWrapScheduled(mainModule)) {
+      // A name none of the project's own modules uses.
+      const entryModule = scheduledEntryModuleName(serverFileNames);
+      workerFiles.push(
+        new File([scheduledEntrySource(mainModule)], entryModule, {
+          type: "application/javascript+module",
+        }),
+      );
+      mainModule = entryModule;
+    }
   } else {
     // SPA: worker with embedded index.html for client-side routing fallback
     // WfP Static Assets doesn't support not_found_handling, so the worker handles it
@@ -345,9 +380,9 @@ export default {
       );
     }
 
-    // Step 3: Deploy worker with assets, tags, and per-tenant bindings
-    // Only attach cron triggers to the production script (not preview/branch)
-    const isProduction = script.name === `${projectSlug}-${teamSlug}`;
+    // Step 3: Deploy worker with assets, tags, and per-tenant bindings. No cron
+    // triggers: Cloudflare does not fire them for namespaced scripts, so
+    // dispatch-worker fires a project's cron itself (scheduledEntry above).
     await deployScriptWithAssets(
       env,
       script.name,
@@ -357,7 +392,6 @@ export default {
       tags,
       workerAssets.bindings,
       workerAssets.assetsConfig,
-      isProduction ? input.cronSchedules : undefined,
       input.compatibilityDate,
       input.compatibilityFlags,
       input.framework,

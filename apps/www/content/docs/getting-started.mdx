@@ -155,6 +155,8 @@ queue = true              # Auto-provisions a CF Queue
 
 In your worker, export `scheduled()` and `queue()` handlers alongside `fetch()`. Creek wires the bindings automatically. See [CLI Reference](/docs/cli) and [Realtime](/docs/realtime).
 
+Creek runs each due cron schedule once a minute, on whatever deployment is production at that moment: after `creek rollback`, cron runs the older code too. Schedules use standard cron in UTC, with Sunday = 0. Changing them with the API or dashboard takes effect from the next minute, as long as production was deployed with at least one schedule; otherwise redeploy once. A scheduled run is invoked like a request to your worker, so it has the same CPU limit as one.
+
 ## Next Steps
 
 - [CLI Reference](/docs/cli) — all commands and flags

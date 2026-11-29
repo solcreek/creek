@@ -70,7 +70,7 @@ function workerFiles(): File[] {
 }
 
 // deployScriptWithAssets(env, scriptName, workerFiles, mainModule, completionJwt,
-//   tags, bindings, assetsConfig?, cronSchedules?, compatibilityDate?, compatibilityFlags?, framework?)
+//   tags, bindings, assetsConfig?, compatibilityDate?, compatibilityFlags?, framework?)
 function deploy(
   opts: {
     framework?: string | null;
@@ -87,7 +87,6 @@ function deploy(
     "jwt",
     ["app:creek-app"],
     opts.bindings ?? [],
-    undefined,
     undefined,
     opts.date,
     opts.flags,

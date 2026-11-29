@@ -388,6 +388,154 @@ describe("runDeployJob (integration via MSW)", () => {
     });
   });
 
+  describe("scheduled entry (cron)", () => {
+    const worker = "export default { fetch() { return new Response('w'); }, scheduled() {} };";
+    let uploads: Array<{ meta: Record<string, unknown>; files: Record<string, string> }>;
+
+    beforeEach(() => {
+      uploads = [];
+      server.use(
+        http.post(`${NS}/assets-upload-session`, () =>
+          HttpResponse.json({ success: true, result: { jwt: "j", buckets: [] }, errors: [] }),
+        ),
+        http.put(NS, async ({ request }) => {
+          const fd = await (request as unknown as { formData(): Promise<FormData> }).formData();
+          const meta = JSON.parse(await (fd.get("metadata") as unknown as File).text());
+          const files: Record<string, string> = {};
+          for (const key of fd.keys()) {
+            if (key !== "metadata") files[key] = await (fd.get(key) as unknown as File).text();
+          }
+          uploads.push({ meta, files });
+          return HttpResponse.json({ success: true, result: { id: "s" }, errors: [] });
+        }),
+      );
+    });
+
+    async function stage(extra: Record<string, unknown>, renderMode = "worker") {
+      await testEnv.env.ASSETS.put(
+        "bundles/dep-1.json",
+        JSON.stringify({
+          manifest: {
+            assets: ["index.html"],
+            hasWorker: renderMode !== "spa",
+            entrypoint: null,
+            renderMode,
+            mainModule: renderMode === "spa" ? undefined : "app.mjs",
+          },
+          assets: { "index.html": btoa("<html>hi</html>") },
+          ...(renderMode === "spa" ? {} : { serverFiles: { "app.mjs": btoa(worker) } }),
+          ...extra,
+        }),
+      );
+    }
+
+    function scheduledEntry(): number {
+      return (
+        testEnv.db.db.prepare("SELECT scheduledEntry FROM deployment WHERE id = 'dep-1'").get() as {
+          scheduledEntry: number;
+        }
+      ).scheduledEntry;
+    }
+
+    it("wraps the main module of a deployment that declares cron, and records it", async () => {
+      await stage({ cron: ["*/5 * * * *"] });
+
+      await runDeployJob(testEnv.env, input);
+
+      expect(deploymentRow().status).toBe("active");
+      expect(scheduledEntry()).toBe(1);
+      expect(uploads.length).toBeGreaterThan(0);
+      for (const u of uploads) {
+        expect(u.meta.main_module).toBe("__creek_entry.mjs");
+        expect(Object.keys(u.files).sort()).toEqual(["__creek_entry.mjs", "app.mjs"]);
+        expect(u.files["__creek_entry.mjs"]).toContain('from "./app.mjs"');
+        // Cloudflare ignores cron in upload metadata; Creek fires it instead.
+        expect(u.meta).not.toHaveProperty("triggers");
+      }
+    });
+
+    it("names the entry so it never collides with the project's own modules", async () => {
+      await testEnv.env.ASSETS.put(
+        "bundles/dep-1.json",
+        JSON.stringify({
+          manifest: {
+            assets: ["index.html"],
+            hasWorker: true,
+            entrypoint: null,
+            renderMode: "worker",
+            mainModule: "__creek_entry.mjs",
+          },
+          assets: { "index.html": btoa("<html>hi</html>") },
+          serverFiles: { "__creek_entry.mjs": btoa(worker) },
+          cron: ["0 * * * *"],
+        }),
+      );
+
+      await runDeployJob(testEnv.env, input);
+
+      expect(deploymentRow().status).toBe("active");
+      expect(uploads.length).toBeGreaterThan(0);
+      for (const u of uploads) {
+        expect(u.meta.main_module).toBe("__creek_entry_2.mjs");
+        expect(Object.keys(u.files).sort()).toEqual(["__creek_entry.mjs", "__creek_entry_2.mjs"]);
+        expect(u.files["__creek_entry_2.mjs"]).toContain('from "./__creek_entry.mjs"');
+        expect(u.files["__creek_entry.mjs"]).toBe(worker);
+      }
+    });
+
+    it("never marks a deployment whose target uploaded no entry", async () => {
+      // Without a token the Cloudflare target uploads nothing (local dev mode).
+      delete (testEnv.env as { CLOUDFLARE_API_TOKEN?: string }).CLOUDFLARE_API_TOKEN;
+      await stage({ cron: ["*/5 * * * *"] });
+
+      await runDeployJob(testEnv.env, input);
+
+      expect(deploymentRow().status).toBe("active");
+      expect(uploads).toEqual([]);
+      expect(scheduledEntry()).toBe(0);
+      const lines = await readLogEntries();
+      expect(
+        lines.some((l) => l.level === "warn" && l.msg.includes("this server has no edge")),
+      ).toBe(true);
+    });
+
+    it("leaves a deployment without cron unwrapped", async () => {
+      await stage({});
+
+      await runDeployJob(testEnv.env, input);
+
+      expect(scheduledEntry()).toBe(0);
+      for (const u of uploads) {
+        expect(u.meta.main_module).toBe("app.mjs");
+        expect(Object.keys(u.files)).toEqual(["app.mjs"]);
+      }
+    });
+
+    it("cannot wrap a static site, and says its cron will not run", async () => {
+      await stage({ cron: ["0 * * * *"] }, "spa");
+
+      await runDeployJob(testEnv.env, input);
+
+      expect(deploymentRow().status).toBe("active");
+      expect(scheduledEntry()).toBe(0);
+      const lines = await readLogEntries();
+      expect(
+        lines.some((l) => l.level === "warn" && l.msg.includes("Cron schedules will not run")),
+      ).toBe(true);
+    });
+
+    it("names a schedule Creek cannot run", async () => {
+      await stage({ cron: ["0 18 * * 6L", "0 * * * *"] });
+
+      await runDeployJob(testEnv.env, input);
+
+      expect(scheduledEntry()).toBe(1);
+      const lines = await readLogEntries();
+      const warning = lines.find((l) => l.level === "warn" && l.msg.includes("will not run"));
+      expect(warning?.msg).toContain("Cron schedule(s) 0 18 * * 6L will not run");
+    });
+  });
+
   it("fails at the uploading step when the bundle is missing from staging", async () => {
     // No stageBundle() — R2 has no bundle for dep-1.
     await runDeployJob(testEnv.env, input);
