@@ -29,7 +29,6 @@ import {
   getTeamDomain,
   freeAccessSeats,
   listAccessUsers,
-  revokeUser,
   updateApp,
   type AccessRule,
   type AppSpec,
@@ -50,11 +49,12 @@ export interface ManagedAccess {
   appliedHostnames: string[] | null;
   appliedMemberEmails: string[] | null;
   /**
-   * People this list stopped admitting whose Access sessions are not ended
-   * yet. Saved together with the list that dropped them, so a revocation an
-   * interrupted request never got to is picked up by the next sync.
+   * People this list stopped admitting whose Zero Trust seats are not given
+   * back yet. Saved together with the list that dropped them, so a release an
+   * interrupted request never got to is picked up by the next sync. (Stored
+   * as pendingRevocations before Creek stopped ending sessions; read either.)
    */
-  pendingRevocations: string[];
+  pendingSeatReleases: string[];
 }
 
 export const MAX_EMAILS = 100;
@@ -68,9 +68,6 @@ export const TEAM_DOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareacc
 
 /** The scope that lets Creek set up Zero Trust and its login method. */
 export const ORG_WRITE_SCOPE = "access-acct.write";
-
-/** The scope that lets Creek end the Access sessions of someone it took off a list. */
-export const REVOKE_SCOPE = "access-acct.revoke";
 
 /** The scopes that let Creek count Zero Trust seats and free them. */
 export const USERS_READ_SCOPE = "access-users.read";
@@ -213,7 +210,10 @@ export function readManaged(value: string | null | undefined): ManagedAccess | n
       teamMembers: m.teamMembers === true,
       appliedHostnames: stringsOrNull(m.appliedHostnames),
       appliedMemberEmails: stringsOrNull(m.appliedMemberEmails),
-      pendingRevocations: stringsOrNull(m.pendingRevocations) ?? [],
+      pendingSeatReleases:
+        stringsOrNull((m as { pendingSeatReleases?: unknown }).pendingSeatReleases) ??
+        stringsOrNull((m as { pendingRevocations?: unknown }).pendingRevocations) ??
+        [],
     };
   } catch {
     return null;
@@ -534,12 +534,12 @@ export async function provisionManagedAccess(
       teamMembers: ctx.input.teamMembers,
       appliedHostnames: hostnames,
       appliedMemberEmails: ctx.input.teamMembers ? members : null,
-      pendingRevocations: [],
+      pendingSeatReleases: [],
     };
     // Whoever this list dropped, plus any still owed from an earlier change,
     // unless the new list lets them back in.
-    next.pendingRevocations = [
-      ...new Set([...(ctx.previous?.pendingRevocations ?? []), ...lostAccess(ctx.previous, next)]),
+    next.pendingSeatReleases = [
+      ...new Set([...(ctx.previous?.pendingSeatReleases ?? []), ...lostAccess(ctx.previous, next)]),
     ]
       .filter((e) => !admits(next, e))
       .sort();
@@ -586,31 +586,37 @@ export async function removeManagedApps(
   return left.length ? { ok: false, message, appIds: left } : { ok: true };
 }
 
-/** What ending the sessions of people who lost access came to. */
-export interface SessionRevocation {
-  /** Emails whose Access sessions were ended. */
-  revoked: string[];
-  /** Emails Cloudflare refused to end; they keep their session until it expires. */
+/**
+ * What giving back the Zero Trust seats of people who lost access came to.
+ *
+ * Creek does not end their Access sessions: Cloudflare can only sign a person
+ * out of every application in the customer's account (revoke_user) or sign
+ * everyone out of one application (revoke_tokens), and neither is needed
+ * here, since the dispatch worker refuses a managed project's token whose
+ * email is off the list, on every hostname. What a revoke never did is free
+ * the person's seat, which counts against the plan until given back.
+ */
+export interface SeatRelease {
+  /** Emails whose seat Creek gave back. */
+  freed: string[];
+  /** Emails whose seat Cloudflare would not free; retried by the next sync. */
   failed: string[];
   /**
-   * Set when nobody's sessions could be ended, and why: the grant lacks the
-   * revoke scope, or the team has no usable Cloudflare connection. Neither is
-   * retried: it would only fail again until the team reconnects, and by then
-   * the sessions (24 h) have mostly run out.
+   * Set when no seat could be read or freed, and why: the grant lacks
+   * access-users.read or access-seats.write, or the team has no usable
+   * Cloudflare connection. Not retried: it would only fail again until the
+   * team reconnects.
    */
   skipped: "scope_missing" | "not_connected" | null;
-  /**
-   * Emails whose Zero Trust seat Creek gave back (a revoke does not free it).
-   * Empty without access-users.read and access-seats.write.
-   */
-  seatsFreed: string[];
 }
+
+const NOTHING_RELEASED: SeatRelease = { freed: [], failed: [], skipped: null };
 
 /**
  * The emails an allow-list named before a change and no longer lets in after
  * it: listed emails and (team-member rule) members, minus anyone the new list
  * still admits by email or email domain. Who an email-domain rule let in
- * cannot be listed, so dropping a domain ends no sessions.
+ * cannot be listed, so dropping a domain frees no seats.
  */
 export function lostAccess(before: ManagedAccess | null, after: ManagedAccess): string[] {
   if (!before) return [];
@@ -629,29 +635,29 @@ export function admits(managed: ManagedAccess, email: string): boolean {
 }
 
 /**
- * End the sessions a saved setup still owes, then record what is left: the
- * ones Cloudflare refused, for the next sync to retry. Without the revoke
- * scope nothing is retried (it would only fail again until the team
- * reconnects). The write is conditional on the row still being `savedJson`,
- * so it never overwrites a newer change. Never throws.
+ * Give back the seats a saved setup still owes, then record what is left: the
+ * ones Cloudflare would not free, for the next sync to retry. Without the
+ * seat scopes or a connection nothing is kept (it would only fail again until
+ * the team reconnects). The write is conditional on the row still being
+ * `savedJson`, so it never overwrites a newer change. Never throws.
  */
-export async function settleRevocations(
+export async function settleSeatReleases(
   env: Env,
   projectId: string,
   teamId: string,
   saved: ManagedAccess,
   savedJson: string,
   grant?: { token: string; scopes: string[] },
-): Promise<SessionRevocation> {
-  const pending = saved.pendingRevocations;
-  if (!pending.length) return { revoked: [], failed: [], skipped: null, seatsFreed: [] };
-  let result: SessionRevocation;
+): Promise<SeatRelease> {
+  const pending = saved.pendingSeatReleases;
+  if (!pending.length) return NOTHING_RELEASED;
+  let result: SeatRelease;
   try {
     const { token, scopes } = grant ?? {
       token: await teamToken(env, teamId),
       scopes: (await grantClient(env, teamId).status())?.grantedScopes ?? [],
     };
-    result = await endSessions(token, saved.accountId, scopes, pending);
+    result = await releaseSeats(token, saved.accountId, scopes, pending);
   } catch (err) {
     const gone =
       err instanceof ProvisionError &&
@@ -660,74 +666,48 @@ export async function settleRevocations(
       );
     if (!gone) {
       // Transient (Cloudflare or the grant store unreachable): keep them owed.
-      console.error(`[access] could not end sessions for ${projectId}:`, err);
-      return { revoked: [], failed: pending, skipped: null, seatsFreed: [] };
+      console.error(`[access] could not free seats for ${projectId}:`, err);
+      return { freed: [], failed: pending, skipped: null };
     }
-    result = { revoked: [], failed: [], skipped: "not_connected", seatsFreed: [] };
+    result = { freed: [], failed: [], skipped: "not_connected" };
   }
   const left = result.skipped ? [] : result.failed;
   await env.DB.prepare("UPDATE project SET accessManaged = ? WHERE id = ? AND accessManaged IS ?")
-    .bind(JSON.stringify({ ...saved, pendingRevocations: left }), projectId, savedJson)
+    .bind(JSON.stringify({ ...saved, pendingSeatReleases: left }), projectId, savedJson)
     .run()
-    .catch((err) => console.error(`[access] could not record revocations for ${projectId}:`, err));
+    .catch((err) =>
+      console.error(`[access] could not record seat releases for ${projectId}:`, err),
+    );
   return result;
 }
 
 /**
- * End the Access sessions of those who lost access, when the grant allows it.
- * Cloudflare has no per-application call for one person, so this signs them
- * out of every Access application in the customer's account; anything they
- * may still open, they can sign in to again. Never throws.
+ * Give back the Access seats these people hold in the customer's account
+ * (their Gateway seats stay). A seat is account-wide: someone still allowed
+ * into another of the account's applications takes one again on their next
+ * sign-in there; nobody is signed out or blocked by this. Someone who holds
+ * no seat (never signed in, or already freed) is done, not failed. Never throws.
  */
-export async function endSessions(
+export async function releaseSeats(
   token: string,
   accountId: string,
   scopes: string[],
   emails: string[],
-): Promise<SessionRevocation> {
-  if (!emails.length) return { revoked: [], failed: [], skipped: null, seatsFreed: [] };
-  // Seats first: freeing one needs no revoke, and a revoke leaves it taken.
-  const seatsFreed = await freeSeatsOf(token, accountId, scopes, emails);
-  if (!scopes.includes(REVOKE_SCOPE)) {
-    return { revoked: [], failed: [], skipped: "scope_missing", seatsFreed };
+): Promise<SeatRelease> {
+  if (!emails.length) return NOTHING_RELEASED;
+  if (!scopes.includes(USERS_READ_SCOPE) || !scopes.includes(SEATS_WRITE_SCOPE)) {
+    return { freed: [], failed: [], skipped: "scope_missing" };
   }
-  const revoked: string[] = [];
-  const failed: string[] = [];
-  for (const email of emails) {
-    try {
-      await revokeUser(token, accountId, email);
-      revoked.push(email);
-    } catch (err) {
-      console.error("[access] could not end the Access sessions of a removed person:", err);
-      failed.push(email);
-    }
-  }
-  return { revoked, failed, skipped: null, seatsFreed };
-}
-
-/**
- * Give back the Access seats these people hold in the customer's account. A
- * seat is account-wide: someone still allowed into another of the account's
- * applications takes one again on their next login there. Best effort: a
- * failure is logged and the seat stays taken. Returns whose seats were freed.
- */
-async function freeSeatsOf(
-  token: string,
-  accountId: string,
-  scopes: string[],
-  emails: string[],
-): Promise<string[]> {
-  if (!scopes.includes(USERS_READ_SCOPE) || !scopes.includes(SEATS_WRITE_SCOPE)) return [];
   try {
     const wanted = new Set(emails.map((e) => e.toLowerCase()));
     const holding = (await listAccessUsers(token, accountId)).filter(
       (u) => u.accessSeat && wanted.has(u.email),
     );
     await freeAccessSeats(token, accountId, holding);
-    return holding.map((u) => u.email).sort();
+    return { freed: holding.map((u) => u.email).sort(), failed: [], skipped: null };
   } catch (err) {
     console.error("[access] could not free the seats of removed people:", err);
-    return [];
+    return { freed: [], failed: [...emails].sort(), skipped: null };
   }
 }
 

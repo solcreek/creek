@@ -228,41 +228,27 @@ describe("ProtectionPanel", () => {
     expect(stillIn).toHaveTextContent("left@acme.com");
   });
 
-  test("a grant that may not end sessions says who stays signed in, and how to fix it", async () => {
+  test("a grant that may not free seats says so, and how to fix it", async () => {
     mock(MANAGED);
     const panel = await openPanel();
-    const line = await panel.findByText(/stays signed in until their session ends/);
-    const notice = line.parentElement!;
+    const notice = await panel.findByText(/keeps their Zero Trust seat/);
     expect(within(notice).getByRole("link", { name: "Reconnect Cloudflare" })).toHaveAttribute(
       "href",
       "/settings",
     );
-    // The same grant lacks the seat scopes too: one notice says both.
-    expect(within(notice).getByText(/keeps their Zero Trust seat/)).toBeInTheDocument();
+    // Creek ends no sessions any more: nothing about signing people out.
+    expect(panel.queryByText(/signed in until their session ends/)).toBeNull();
   });
 
-  test("a grant with every scope shows no such notice", async () => {
+  test("a grant with the seat scopes shows no such notice", async () => {
     mock(MANAGED, {
       ...CONNECTED,
-      grantedScopes: [
-        "access.write",
-        "access-acct.revoke",
-        "access-users.read",
-        "access-seats.write",
-      ],
+      grantedScopes: ["access.write", "access-users.read", "access-seats.write"],
     });
     const panel = await openPanel();
     expect(await panel.findByText("guest@partner.io")).toBeInTheDocument();
-    expect(panel.queryByText(/stays signed in until their session ends/)).toBeNull();
     expect(panel.queryByText(/keeps their Zero Trust seat/)).toBeNull();
     expect(panel.queryByRole("link", { name: "Reconnect Cloudflare" })).toBeNull();
-  });
-
-  test("a grant that may end sessions but not free seats says only the seat part", async () => {
-    mock(MANAGED, { ...CONNECTED, grantedScopes: ["access.write", "access-acct.revoke"] });
-    const panel = await openPanel();
-    expect(await panel.findByText(/keeps their Zero Trust seat/)).toBeInTheDocument();
-    expect(panel.queryByText(/stays signed in until their session ends/)).toBeNull();
   });
 
   test("shows the account's Zero Trust seats in use", async () => {

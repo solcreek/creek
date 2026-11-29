@@ -27,15 +27,15 @@ export const CLOUDFLARE_API_ORIGIN = "https://api.cloudflare.com";
  *   zone.read         — list the customer's zones to pick a hostname from
  *   dns.write         — create the proxied CNAME that points at Creek
  *   account-settings.read — name the accounts the user granted
- *   access-acct.revoke — end the Access sessions of someone Creek took off
- *                       an allow-list (optional on the client: may be declined)
  *   access-acct.write  — set up Zero Trust (organization and a One-time PIN
  *                       login) on an account that has none, so protecting a
  *                       project needs no trip to the Cloudflare dashboard
  *                       (optional: it can change the whole organization)
  *   access-users.read, access-seats.write — count Zero Trust seats and free
- *                       the seat of someone Creek took off a list (a revoke
- *                       does not); optional
+ *                       the seat of someone Creek took off a list; optional
+ * Creek no longer asks for access-acct.revoke: it does not end sessions (the
+ * dispatch worker refuses whoever is off the list). The OAuth client may keep
+ * it registered; asking for fewer scopes than registered is fine.
  * Override with CLOUDFLARE_OAUTH_SCOPES (space-separated) to match the scopes
  * registered on the OAuth client.
  */
@@ -46,7 +46,6 @@ export const DEFAULT_SCOPES = [
   "dns.write",
   "access.write",
   "access-acct.read",
-  "access-acct.revoke",
   "access-acct.write",
   "access-users.read",
   "access-seats.write",

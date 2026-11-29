@@ -21,7 +21,7 @@ import {
   TEAM_DOMAIN,
   acquireAccessLease,
   deleteCreated,
-  settleRevocations,
+  settleSeatReleases,
   memberEmails,
   normalizeMemberEmails,
   projectHostnames,
@@ -29,7 +29,7 @@ import {
   readManaged,
   releaseAccessLease,
   type ManagedAccess,
-  type SessionRevocation,
+  type SeatRelease,
 } from "./access-managed.js";
 
 /** Same members or domains, in any order, repeats ignored. */
@@ -59,7 +59,7 @@ export function driftOf(
 
 export type SyncOutcome =
   | { status: "not_managed" | "in_sync" | "busy" | "conflict" }
-  | { status: "synced"; hostnames: string[]; sessions: SessionRevocation }
+  | { status: "synced"; hostnames: string[]; seatRelease: SeatRelease }
   | { status: "failed"; code: string; message: string };
 
 /** Who the audit log names for a change Creek made by itself. */
@@ -138,10 +138,10 @@ async function readState(env: Env, projectId: string) {
 
 /** Whether a managed project needs a sync, given its domains and members now. */
 function isStale(managed: ManagedAccess, hostnames: string[], members: string[]): boolean {
-  return needsPolicySync(managed, hostnames, members) || managed.pendingRevocations.length > 0;
+  return needsPolicySync(managed, hostnames, members) || managed.pendingSeatReleases.length > 0;
 }
 
-/** Whether Cloudflare's applications must be rewritten (not just sessions ended). */
+/** Whether Cloudflare's applications must be rewritten (not just seats given back). */
 function needsPolicySync(managed: ManagedAccess, hostnames: string[], members: string[]): boolean {
   // With no custom domain left there is nothing to put Access on: the old
   // applications stay (they guard domains Creek no longer serves) and the
@@ -163,31 +163,36 @@ async function syncHoldingLease(env: Env, projectId: string): Promise<SyncOutcom
   if (!state.stale) return { status: "in_sync" };
   const { row, managed } = state;
 
-  // The applications are current; only sessions an earlier change owes are left.
+  // The applications are current; only seats an earlier change owes are left.
   if (!state.policy) {
-    const sessions = await settleRevocations(
+    const seatRelease = await settleSeatReleases(
       env,
       projectId,
       row.organizationId,
       managed,
       row.accessManaged!,
     );
-    // Every one still owed (Cloudflare refused, or was unreachable) and no
-    // seat freed either: nothing changed, so nothing to audit; the next tick
-    // retries. A freed seat changed the customer's account: that is audited.
-    if (!sessions.revoked.length && !sessions.skipped && !sessions.seatsFreed.length) {
-      return {
-        status: "failed",
-        code: "revoke_failed",
-        message: `Could not end ${sessions.failed.length} Access session(s) yet`,
-      };
+    if (!seatRelease.freed.length && !seatRelease.skipped) {
+      // Cloudflare refused, or was unreachable: still owed, nothing to
+      // audit, and the next tick retries.
+      if (seatRelease.failed.length) {
+        return {
+          status: "failed",
+          code: "seat_release_failed",
+          message: `Could not free ${seatRelease.failed.length} Zero Trust seat(s) yet`,
+        };
+      }
+      // Every seat was already free (an earlier attempt cut off after
+      // Cloudflare freed it, or freed in the dashboard): nothing is owed any
+      // more, and nothing changed in Cloudflare to audit.
+      return { status: "synced", hostnames: managed.appliedHostnames ?? [], seatRelease };
     }
     await auditSync(env, row.organizationId, projectId, {
       managed: true,
       accountId: managed.accountId,
-      sessions,
+      seatRelease,
     });
-    return { status: "synced", hostnames: managed.appliedHostnames ?? [], sessions };
+    return { status: "synced", hostnames: managed.appliedHostnames ?? [], seatRelease };
   }
 
   let bypassPaths: string[] = [];
@@ -248,9 +253,10 @@ async function syncHoldingLease(env: Env, projectId: string): Promise<SyncOutcom
     return { status: "conflict" };
   }
 
-  // The new list is live, and whoever it dropped is saved as owed: end their
-  // sessions now. If this is cut short, the next sync finishes it.
-  const sessions = await settleRevocations(
+  // The new list is live (and the dispatch worker refuses whoever it dropped),
+  // and their seats are saved as owed: give those back now. If this is cut
+  // short, the next sync finishes it.
+  const seatRelease = await settleSeatReleases(
     env,
     projectId,
     row.organizationId,
@@ -266,9 +272,9 @@ async function syncHoldingLease(env: Env, projectId: string): Promise<SyncOutcom
     memberEmails: result.managed.appliedMemberEmails,
     previousHostnames: managed.appliedHostnames,
     previousMemberEmails: managed.appliedMemberEmails,
-    sessions,
+    seatRelease,
   });
-  return { status: "synced", hostnames: result.hostnames, sessions };
+  return { status: "synced", hostnames: result.hostnames, seatRelease };
 }
 
 function auditSync(

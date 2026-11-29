@@ -10,7 +10,7 @@ import {
   TEAM_DOMAIN,
   acquireAccessLease,
   deleteCreated,
-  settleRevocations,
+  settleSeatReleases,
   teamSeats,
   memberEmails,
   projectHostnames,
@@ -489,12 +489,17 @@ projectAccess.put(
       return concurrentChange(c);
     }
 
-    // Who this change dropped was saved with it (pendingRevocations): if this
-    // request dies before they are signed out, the next sync does it.
-    const sessions = await settleRevocations(c.env, project.id, teamId, result.managed, savedJson, {
-      token: result.token,
-      scopes: result.scopes,
-    });
+    // Whoever this change dropped is already refused by the dispatch worker
+    // (it checks the list), and was saved with the change as owing a seat
+    // (pendingSeatReleases): give those back now, or the next sync will.
+    const seatRelease = await settleSeatReleases(
+      c.env,
+      project.id,
+      teamId,
+      result.managed,
+      savedJson,
+      { token: result.token, scopes: result.scopes },
+    );
 
     await recordAudit(
       c.env.DB,
@@ -514,7 +519,7 @@ projectAccess.put(
           emailDomains: result.managed.emailDomains,
           teamMembers: result.managed.teamMembers,
           bypassPaths,
-          sessions,
+          seatRelease,
         },
       },
       c.get("auditCtx"),
@@ -528,8 +533,8 @@ projectAccess.put(
       bypassPaths,
       hostnames: result.hostnames,
       managed: managedView(result.managed),
-      // Who lost access with this change, and whether their sessions ended.
-      sessions,
+      // Whose Zero Trust seats this change gave back.
+      seatRelease,
     });
   },
 );

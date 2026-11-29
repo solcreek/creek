@@ -4,7 +4,8 @@ import {
   type KeyLookup,
   createKeyLookup,
   isBypassPath,
-  isAllowed,
+  allowedBy,
+  createMembershipLookup,
   isBypassed,
   parseAccessConfig,
   parseAllowList,
@@ -21,7 +22,13 @@ import {
 
 let signer: TestSigner;
 let other: TestSigner;
-const config: AccessConfig = { teamDomain: TEAM, aud: AUD, bypassPaths: [], allowed: null };
+const config: AccessConfig = {
+  teamDomain: TEAM,
+  aud: AUD,
+  bypassPaths: [],
+  allowed: null,
+  teamId: null,
+};
 const keys: KeyLookup = async (team, kid) =>
   team === TEAM && kid === KID ? signer.publicKey : null;
 
@@ -184,7 +191,13 @@ describe("parseAccessConfig", () => {
         accessAud: AUD,
         accessBypassPaths: '["/health","/"]',
       }),
-    ).toEqual({ teamDomain: TEAM, aud: AUD, bypassPaths: ["/health"], allowed: null });
+    ).toEqual({
+      teamDomain: TEAM,
+      aud: AUD,
+      bypassPaths: ["/health"],
+      allowed: null,
+      teamId: null,
+    });
   });
 
   test("half a setting stays protected, with a config no token can satisfy", async () => {
@@ -222,7 +235,7 @@ describe("parseAccessConfig", () => {
   });
 });
 
-describe("parseAllowList / isAllowed", () => {
+describe("parseAllowList / allowedBy", () => {
   const managed = (m: Record<string, unknown>) =>
     JSON.stringify({ accountId: "a", appId: "x", emailDomains: [], emails: [], ...m });
 
@@ -240,19 +253,31 @@ describe("parseAllowList / isAllowed", () => {
         appliedMemberEmails: ["owner@team.dev"],
       }),
     )!;
-    expect(isAllowed(list, "guest@partner.io")).toBe(true);
-    expect(isAllowed(list, "OWNER@team.dev")).toBe(true);
-    expect(isAllowed(list, "anyone@acme.com")).toBe(true);
-    expect(isAllowed(list, "left@team.dev")).toBe(false);
-    expect(isAllowed(list, "x@notacme.com")).toBe(false);
-    expect(isAllowed(list, undefined)).toBe(false);
+    expect(allowedBy(list, "guest@partner.io")).toBe("list");
+    expect(allowedBy(list, "anyone@acme.com")).toBe("list");
+    // On by the team-member rule only: to be checked against the team now.
+    expect(allowedBy(list, "OWNER@team.dev")).toBe("member");
+    expect(allowedBy(list, "left@team.dev")).toBeNull();
+    expect(allowedBy(list, "x@notacme.com")).toBeNull();
+    expect(allowedBy(list, undefined)).toBeNull();
+  });
+
+  test("a member also listed by email is let in by the list, member or not", () => {
+    const list = parseAllowList(
+      managed({
+        emails: ["owner@team.dev"],
+        teamMembers: true,
+        appliedMemberEmails: ["owner@team.dev"],
+      }),
+    )!;
+    expect(allowedBy(list, "owner@team.dev")).toBe("list");
   });
 
   test("members are not trusted with the member rule off", () => {
     const list = parseAllowList(
       managed({ emails: ["a@x.io"], teamMembers: false, appliedMemberEmails: ["b@x.io"] }),
     )!;
-    expect(isAllowed(list, "b@x.io")).toBe(false);
+    expect(allowedBy(list, "b@x.io")).toBeNull();
   });
 
   test("members never recorded cannot be checked: no list", () => {
@@ -262,9 +287,39 @@ describe("parseAllowList / isAllowed", () => {
   test.each([["{not json"], ["[]"], ['{"emails":"a@x.io","emailDomains":[]}'], ["null"]])(
     "unreadable settings %s: nobody",
     (value) => {
-      expect(parseAllowList(value)).toEqual({ emails: [], emailDomains: [] });
+      expect(parseAllowList(value)).toEqual({ emails: [], emailDomains: [], members: [] });
     },
   );
+});
+
+describe("createMembershipLookup", () => {
+  test("asks D1, then reuses the answer for a few seconds, per team and email", async () => {
+    let t = 0;
+    const lookup = createMembershipLookup(() => t);
+    const asked: string[] = [];
+    const query = async (team: string, email: string) => {
+      asked.push(`${team} ${email}`);
+      return email === "in@x.io";
+    };
+    expect(await lookup("t1", "In@X.io", query)).toBe(true);
+    expect(await lookup("t1", "in@x.io", query)).toBe(true);
+    expect(await lookup("t1", "out@x.io", query)).toBe(false);
+    expect(asked).toEqual(["t1 in@x.io", "t1 out@x.io"]);
+
+    t += 16_000; // past the reuse window: a member who left is seen
+    await lookup("t1", "in@x.io", query);
+    expect(asked).toHaveLength(3);
+  });
+
+  test("a failed lookup is not cached and propagates", async () => {
+    const lookup = createMembershipLookup();
+    await expect(
+      lookup("t1", "a@x.io", async () => {
+        throw new Error("D1 down");
+      }),
+    ).rejects.toThrow("D1 down");
+    expect(await lookup("t1", "a@x.io", async () => true)).toBe(true);
+  });
 });
 
 describe("createKeyLookup", () => {

@@ -7,8 +7,6 @@ import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, ShieldCheck } from 
 import { api, ApiError } from "@/lib/api";
 import type { CloudflareStatus, CloudflareTeam } from "./CloudflarePanel";
 
-/** The Cloudflare OAuth scope that lets Creek end Access sessions. */
-const REVOKE_SCOPE = "access-acct.revoke";
 /** The scopes that let Creek count Zero Trust seats and give them back. */
 const USERS_READ_SCOPE = "access-users.read";
 const SEATS_WRITE_SCOPE = "access-seats.write";
@@ -364,7 +362,6 @@ function ManagedSummary({
   const m = status.managed;
   const lacks = (...scopes: string[]) =>
     grantedScopes !== null && scopes.some((s) => !grantedScopes.includes(s));
-  const cannotEndSessions = lacks(REVOKE_SCOPE);
   const cannotFreeSeats = lacks(USERS_READ_SCOPE, SEATS_WRITE_SCOPE);
   const seats = status.seats;
   const seatsNearlyFull = !!seats && seats.used >= seats.freePlanLimit - SEATS_WARN_MARGIN;
@@ -389,20 +386,10 @@ function ManagedSummary({
       )}
       {!!syncError && <SaveError error={syncError} prefix="Update failed: " />}
 
-      {(cannotEndSessions || cannotFreeSeats) && (
+      {cannotFreeSeats && (
         <Notice tone="warn">
-          {cannotEndSessions && (
-            <span className="block">
-              Someone taken off this list stays signed in until their session ends (up to 24 hours):
-              Creek may not sign people out of Cloudflare Access.
-            </span>
-          )}
-          {cannotFreeSeats && (
-            <span className="block">
-              Someone taken off this list keeps their Zero Trust seat: Creek may not read or give
-              back seats.
-            </span>
-          )}
+          Someone taken off this list keeps their Zero Trust seat: Creek may not read or give back
+          seats.{" "}
           <Link to="/settings" className="underline">
             Reconnect Cloudflare
           </Link>{" "}

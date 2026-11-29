@@ -111,17 +111,23 @@ export const organization = sqliteTable("organization", {
   createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
 });
 
-export const member = sqliteTable("member", {
-  id: text("id").primaryKey(),
-  userId: text("userId")
-    .notNull()
-    .references(() => user.id),
-  organizationId: text("organizationId")
-    .notNull()
-    .references(() => organization.id),
-  role: text("role").notNull(),
-  createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
-});
+export const member = sqliteTable(
+  "member",
+  {
+    id: text("id").primaryKey(),
+    userId: text("userId")
+      .notNull()
+      .references(() => user.id),
+    organizationId: text("organizationId")
+      .notNull()
+      .references(() => organization.id),
+    role: text("role").notNull(),
+    createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
+  },
+  // The dispatch worker asks "is this email a member of this team" on
+  // requests to projects whose Access list includes the team.
+  (table) => [index("idx_member_org_user").on(table.organizationId, table.userId)],
+);
 
 export const invitation = sqliteTable("invitation", {
   id: text("id").primaryKey(),
