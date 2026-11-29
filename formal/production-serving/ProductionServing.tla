@@ -80,8 +80,9 @@ UploadImmutable(d) ==
     /\ UNCHANGED <<status, edgeProd, prodPtr>>
 
 (* deployments/deploy.ts deployWithAssets: then the mutable production     *)
-(* script {project}-{team}. Cron triggers and the queue consumer run there; *)
-(* under the old routing, production traffic did too.                       *)
+(* script {project}-{team}. Under the old routing, production traffic ran  *)
+(* there. (Cron and queue no longer do: dispatch-worker delivers them to   *)
+(* the pointer's immutable script, #174 and #179.)                          *)
 UploadProduction(d) ==
     /\ pc[d] = "uploadProduction"
     /\ edgeProd' = d
@@ -99,7 +100,9 @@ Activate(d) ==
     /\ UNCHANGED <<scripts, edgeProd>>
 
 (* deployments/deploy-job.ts: env.ASSETS.put(manifest) after the batch.    *)
-(* Success ends the job.                                                   *)
+(* The job ends either way: a failed put is caught and logged as a        *)
+(* warning, since the batch already made the deployment active (and       *)
+(* production). So Fail below never applies at this step.                 *)
 WriteManifest(d) ==
     /\ pc[d] = "manifest"
     /\ pc' = [pc EXCEPT ![d] = "none"]
@@ -108,10 +111,11 @@ WriteManifest(d) ==
 (* The step the job is at throws (Cloudflare API, D1 or R2 error). The     *)
 (* catch in runDeployJob calls failDeployment: an unconditional UPDATE      *)
 (* ... SET status = 'failed' WHERE id = ?. The throwing step has no effect; *)
-(* steps already done are not undone.                                      *)
+(* steps already done are not undone. The manifest step cannot fail the    *)
+(* job (see WriteManifest).                                                *)
 Fail(d) ==
     /\ WithFailures
-    /\ pc[d] # "none"
+    /\ pc[d] \notin {"none", "manifest"}
     /\ status' = [status EXCEPT ![d] = "failed"]
     /\ pc' = [pc EXCEPT ![d] = "none"]
     /\ UNCHANGED <<scripts, edgeProd, prodPtr>>

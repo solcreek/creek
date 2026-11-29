@@ -193,6 +193,7 @@ describe("replay ProductionServing counterexamples", () => {
     await job("dep-1");
     console.log("failures-active:", { pointer: pointer(), dep1: statusOf("dep-1") });
     expect(pointer()).toBe("dep-1");
-    expect(statusOf("dep-1")).toBe("failed");
+    // Fixed: the manifest write after activation is best-effort.
+    expect(statusOf("dep-1")).toBe("active");
   });
 });
