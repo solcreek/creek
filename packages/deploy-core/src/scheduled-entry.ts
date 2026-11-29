@@ -108,15 +108,29 @@ async function runScheduled(run, event, ctx) {
     noRetry() {},
   };
   const pending = [];
+  let failed = false;
+  let failure;
   try {
     await run(controller, trackingContext(ctx, pending));
-    // Work can hand more work to waitUntil: drain until none is left.
-    while (pending.length > 0) await Promise.all(pending.splice(0));
-    return new Response(null, { status: 204 });
   } catch (err) {
-    const message = err && err.stack ? err.stack : String(err);
+    failed = true;
+    failure = err;
+  }
+  // Answer only once every piece of waitUntil work has settled, failed or
+  // not: the answer ends the invocation, and work can hand on more work.
+  while (pending.length > 0) {
+    for (const result of await Promise.allSettled(pending.splice(0))) {
+      if (result.status === "rejected" && !failed) {
+        failed = true;
+        failure = result.reason;
+      }
+    }
+  }
+  if (failed) {
+    const message = failure && failure.stack ? failure.stack : String(failure);
     return new Response(message, { status: 500 });
   }
+  return new Response(null, { status: 204 });
 }
 
 function noScheduledHandler() {

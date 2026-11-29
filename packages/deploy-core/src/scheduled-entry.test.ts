@@ -147,6 +147,52 @@ export default {
     expect(await res.text()).toContain("job failed");
   });
 
+  it("still waits for longer work when one job fails early, then answers 500", async () => {
+    const mod = await loadEntry(
+      "index.js",
+      `export const log = [];
+export default {
+  fetch() {},
+  scheduled(controller, env, ctx) {
+    ctx.waitUntil(Promise.reject(new Error("quick job failed")));
+    ctx.waitUntil(new Promise((r) => setTimeout(r, 30)).then(() => log.push("slow job done")));
+  },
+};`,
+    );
+    const res = await mod.default.fetch(
+      new Request("https://app.example/"),
+      {},
+      { props: CRON, waitUntil: () => {} },
+    );
+    mod.log.push(`answered ${res.status}`);
+
+    expect(mod.log).toEqual(["slow job done", "answered 500"]);
+    expect(await res.text()).toContain("quick job failed");
+  });
+
+  it("waits for work handed off before scheduled() threw", async () => {
+    const mod = await loadEntry(
+      "index.js",
+      `export const log = [];
+export default {
+  fetch() {},
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(new Promise((r) => setTimeout(r, 20)).then(() => log.push("job done")));
+    throw new Error("handler failed");
+  },
+};`,
+    );
+    const res = await mod.default.fetch(
+      new Request("https://app.example/"),
+      {},
+      { props: CRON, waitUntil: () => {} },
+    );
+    mod.log.push(`answered ${res.status}`);
+
+    expect(mod.log).toEqual(["job done", "answered 500"]);
+    expect(await res.text()).toContain("handler failed");
+  });
+
   it("leaves the rest of the context as it was", async () => {
     const mod = await loadEntry(
       "index.js",
