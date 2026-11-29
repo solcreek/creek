@@ -395,9 +395,13 @@ function CronLogsPanel({ projectId }: { projectId: string }) {
             </span>
           </div>
           {inv.errors > 0 && inv.status !== "no_handler" && inv.error ? (
-            <pre className="mt-1 line-clamp-3 whitespace-pre-wrap break-all font-mono text-destructive-foreground">
-              {inv.error}
-            </pre>
+            // A disclosure, so the whole error is reachable by keyboard and touch.
+            <details className="mt-1 text-destructive-foreground">
+              <summary className="cursor-pointer truncate font-mono">
+                {inv.error.split("\n")[0]}
+              </summary>
+              <pre className="mt-1 whitespace-pre-wrap break-all font-mono">{inv.error}</pre>
+            </details>
           ) : null}
         </div>
       ))}
