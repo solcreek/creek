@@ -282,6 +282,8 @@ beforeEach(async () => {
 afterEach(() => {
   testEnv.cleanup();
   globalThis.fetch = originalFetch;
+  // Tests that silence console.error must not silence it for the next ones.
+  vi.restoreAllMocks();
 });
 
 function req(method: string, path: string, body?: unknown) {
@@ -1281,6 +1283,38 @@ describe("ending the sessions of people who lose access", () => {
     });
     expect(pending()).toEqual([]);
     expect(await syncManagedAccess(testEnv.env, PROJECT_ID)).toEqual({ status: "in_sync" });
+  });
+
+  test("a retry that frees a seat is audited, though every revoke still fails", async () => {
+    cf.users.set("b@partner.io", {
+      seat_uid: "s-b",
+      access_seat: true,
+      gateway_seat: false,
+    });
+    await connect([...ALL_SCOPES, "access-users.read", "access-seats.write"]);
+    await put({ emails: ["a@partner.io", "b@partner.io"] });
+    // The change: both the revoke and the seat refused, so b@ stays owed.
+    cf.fail = { method: "POST", path: /revoke_user$/, status: 500 };
+    cf.onCall = (method, path) => {
+      if (method === "PATCH" && path.endsWith("/seats")) throw new Error("seat refused");
+    };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await put({ emails: ["a@partner.io"] });
+    expect(pending()).toEqual(["b@partner.io"]);
+    expect(cf.users.get("b@partner.io")!.access_seat).toBe(true);
+
+    // The retry: the seat goes through now, the revoke still fails.
+    cf.onCall = undefined;
+    const outcome = await syncManagedAccess(testEnv.env, PROJECT_ID);
+    expect(outcome).toMatchObject({
+      status: "synced",
+      sessions: { revoked: [], failed: ["b@partner.io"], seatsFreed: ["b@partner.io"] },
+    });
+    expect(pending()).toEqual(["b@partner.io"]);
+    const audits = testEnv.db.db
+      .prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'domain.access_sync'")
+      .get() as { n: number };
+    expect(audits.n).toBe(1);
   });
 
   test("a revoke Cloudflare keeps refusing is retried without an audit row each time", async () => {
