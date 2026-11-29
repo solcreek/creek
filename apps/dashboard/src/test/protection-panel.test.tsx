@@ -38,10 +38,23 @@ const MANAGED: AccessStatus = {
     memberEmails: ["owner@acme.com"],
     appliedMemberEmails: ["owner@acme.com"],
     outOfSync: { hostnames: false, members: false },
+    loginMethods: [],
   },
   noMailDomains: [],
   noMxDomains: [],
 };
+
+const OTP = { id: "otp-id", name: "One-time PIN", type: "onetimepin" };
+const GOOGLE = { id: "google-id", name: "Google Workspace", type: "google-apps" };
+
+/** MANAGED, with the account's login methods and the saved choice. */
+function withMethods(chosen: string[], all: (typeof OTP)[] | null = [OTP, GOOGLE]): AccessStatus {
+  return {
+    ...MANAGED,
+    managed: { ...(MANAGED as any).managed, loginMethods: chosen },
+    accountLoginMethods: all,
+  } as AccessStatus;
+}
 
 function mock(access: AccessStatus, cloudflare: object = CONNECTED) {
   server.use(
@@ -388,6 +401,94 @@ describe("ProtectionPanel", () => {
     expect(panel.getByText("ab".repeat(32))).toBeInTheDocument();
     await userEvent.click(panel.getByRole("button", { name: "Let Creek manage it" }));
     expect(panel.getByRole("button", { name: "Turn on protection" })).toBeInTheDocument();
+  });
+});
+
+describe("ProtectionPanel: how people sign in", () => {
+  test("with no choice saved it offers any login method, naming them", async () => {
+    mock(withMethods([]));
+    const panel = await openPanel();
+    expect(await panel.findByText("Any login method of the account")).toBeInTheDocument();
+    expect(panel.getByText("One-time PIN, Google Workspace")).toBeInTheDocument();
+  });
+
+  test("one chosen: people go straight to it", async () => {
+    mock(withMethods([GOOGLE.id]));
+    const panel = await openPanel();
+    expect(await panel.findByText("Straight to Google Workspace")).toBeInTheDocument();
+  });
+
+  test("a saved method the account no longer has is named as such", async () => {
+    mock(withMethods(["gone-id", GOOGLE.id]));
+    const panel = await openPanel();
+    expect(
+      await panel.findByText(
+        "Choice of a login method the account no longer has, Google Workspace",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  test("editing sends the checked methods; checking only Google sends just it", async () => {
+    mock(withMethods([]));
+    let sent: any = null;
+    server.use(
+      http.put(`${ACCESS_URL}/managed`, async ({ request }) => {
+        sent = await request.json();
+        return HttpResponse.json({ ok: true });
+      }),
+    );
+    const panel = await openPanel();
+    await userEvent.click(await panel.findByRole("button", { name: "Edit" }));
+    expect(panel.getByText("How people sign in")).toBeInTheDocument();
+    expect(panel.getByRole("checkbox", { name: "Google Workspace" })).not.toBeChecked();
+    await userEvent.click(panel.getByRole("checkbox", { name: "Google Workspace" }));
+    await userEvent.click(panel.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sent).not.toBeNull());
+    expect(sent.loginMethods).toEqual([GOOGLE.id]);
+  });
+
+  test("the edit form starts from the saved choice, and unchecking all sends []", async () => {
+    mock(withMethods([GOOGLE.id]));
+    let sent: any = null;
+    server.use(
+      http.put(`${ACCESS_URL}/managed`, async ({ request }) => {
+        sent = await request.json();
+        return HttpResponse.json({ ok: true });
+      }),
+    );
+    const panel = await openPanel();
+    await userEvent.click(await panel.findByRole("button", { name: "Edit" }));
+    const google = panel.getByRole("checkbox", { name: "Google Workspace" });
+    expect(google).toBeChecked();
+    await userEvent.click(google);
+    await userEvent.click(panel.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sent).not.toBeNull());
+    expect(sent.loginMethods).toEqual([]);
+  });
+
+  async function saveWithoutChoosing(all: (typeof OTP)[] | null) {
+    mock(withMethods([], all));
+    let sent: any = null;
+    server.use(
+      http.put(`${ACCESS_URL}/managed`, async ({ request }) => {
+        sent = await request.json();
+        return HttpResponse.json({ ok: true });
+      }),
+    );
+    const panel = await openPanel();
+    await userEvent.click(await panel.findByRole("button", { name: "Edit" }));
+    expect(panel.queryByText("How people sign in")).toBeNull();
+    await userEvent.click(panel.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sent).not.toBeNull());
+    return sent;
+  }
+
+  test("with one login method there is nothing to choose, and the save keeps what is saved", async () => {
+    expect(await saveWithoutChoosing([OTP])).not.toHaveProperty("loginMethods");
+  });
+
+  test("with an unreadable list there is nothing to choose, and the save keeps what is saved", async () => {
+    expect(await saveWithoutChoosing(null)).not.toHaveProperty("loginMethods");
   });
 });
 
