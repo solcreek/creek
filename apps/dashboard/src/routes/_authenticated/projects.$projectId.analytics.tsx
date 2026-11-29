@@ -377,26 +377,28 @@ function CronLogsPanel({ projectId }: { projectId: string }) {
   return (
     <div className="max-h-64 space-y-1 overflow-y-auto">
       {data.invocations.map((inv, i) => (
-        <div
-          key={i}
-          className="flex items-center justify-between rounded bg-code-bg px-2 py-1.5 text-xs"
-        >
-          <span className="text-muted-foreground">
-            {new Date(inv.datetime).toLocaleString()}
-            <span className="ml-2 font-mono">{inv.cron}</span>
-          </span>
-          <span className="flex items-center gap-3">
-            {inv.status === "no_handler" ? (
-              <span className="text-destructive-foreground">no scheduled() handler</span>
-            ) : inv.errors > 0 ? (
-              <span className="text-destructive-foreground" title={inv.error ?? undefined}>
-                failed
-              </span>
-            ) : (
-              <span className="text-success-foreground">ok</span>
-            )}
-            <span className="text-muted-foreground">{inv.durationMs.toFixed(0)}ms</span>
-          </span>
+        <div key={i} className="rounded bg-code-bg px-2 py-1.5 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-muted-foreground">
+              {new Date(inv.datetime).toLocaleString()}
+              <span className="ml-2 font-mono">{inv.cron}</span>
+            </span>
+            <span className="flex items-center gap-3">
+              {inv.status === "no_handler" ? (
+                <span className="text-destructive-foreground">no scheduled() handler</span>
+              ) : inv.errors > 0 ? (
+                <span className="text-destructive-foreground">failed</span>
+              ) : (
+                <span className="text-success-foreground">ok</span>
+              )}
+              <span className="text-muted-foreground">{inv.durationMs.toFixed(0)}ms</span>
+            </span>
+          </div>
+          {inv.errors > 0 && inv.status !== "no_handler" && inv.error ? (
+            <pre className="mt-1 line-clamp-3 whitespace-pre-wrap break-all font-mono text-destructive-foreground">
+              {inv.error}
+            </pre>
+          ) : null}
         </div>
       ))}
     </div>
