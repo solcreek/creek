@@ -21,7 +21,9 @@ describe("cliEnv", () => {
     });
     const env = cliEnv("/run/home", "http://localhost:1234", "crk_local_key");
     assert.deepEqual(
-      Object.keys(env).filter((k) => k.startsWith("CREEK")).sort(),
+      Object.keys(env)
+        .filter((k) => k.startsWith("CREEK"))
+        .sort(),
       ["CREEK_API_URL", "CREEK_SANDBOX_API_URL", "CREEK_TOKEN"],
     );
     assert.equal(env.CREEK_TOKEN, "crk_local_key");

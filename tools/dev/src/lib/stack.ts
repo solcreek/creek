@@ -27,7 +27,7 @@ const CLI = join(REPO, "packages", "creek", "bin.js");
 // and hosts registry) is the run's too.
 export function cliEnv(home: string, api: string, token: string): NodeJS.ProcessEnv {
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(([k]) => !/^CREEK/.test(k)),
+    Object.entries(process.env).filter(([k]) => !k.startsWith("CREEK")),
   ) as NodeJS.ProcessEnv;
   return {
     ...env,

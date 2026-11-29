@@ -26,7 +26,12 @@ export async function model(values: Values): Promise<number> {
   // Its traces in a directory of this run's own, under this tool's cache (so
   // CREEK_DEV_HOME moves them, and two runs in one second never share one).
   // The tla2tools.jar download stays in run.sh's shared, checksum-pinned cache.
-  const out = mkdtempSync(join(ownDir("cache", "model"), `${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}-`));
+  const out = mkdtempSync(
+    join(
+      ownDir("cache", "model"),
+      `${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}-`,
+    ),
+  );
   const r = await run("bash", [`${DIR}/run.sh`], {
     mode: "stream",
     cwd: REPO,
