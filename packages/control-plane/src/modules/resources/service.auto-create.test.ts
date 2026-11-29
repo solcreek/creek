@@ -14,7 +14,7 @@ vi.mock("./cloudflare.js", () => ({
   findExistingCFResource: vi.fn(async () => null),
   createQueue: vi.fn(async () => "new-queue-id"),
   getQueue: vi.fn(async () => null),
-  setQueueConsumer: vi.fn(),
+  ensureQueueConsumer: vi.fn(async () => true),
 }));
 
 let testEnv: LocalTestEnv;

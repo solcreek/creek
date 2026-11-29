@@ -157,6 +157,8 @@ In your worker, export `scheduled()` and `queue()` handlers alongside `fetch()`.
 
 Creek runs each due cron schedule once a minute, on whatever deployment is production at that moment: after `creek rollback`, cron runs the older code too. Schedules use standard cron in UTC, with Sunday = 0. Changing them with the API or dashboard takes effect from the next minute, as long as production was deployed with at least one schedule; otherwise redeploy once. A scheduled run is invoked like a request to your worker, so it has the same CPU limit as one.
 
+Queue messages go to whatever deployment is production when they arrive, so a rollback moves consumption too. Each batch reaches `queue()` with the usual `ack()`, `retry()`, `ackAll()` and `retryAll()`; a message you leave undecided is acknowledged when `queue()` succeeds and retried when it throws. Message bodies travel as JSON: binary bodies arrive as an `ArrayBuffer`, a `Date` as its ISO string, and a body JSON cannot carry unchanged (`Map`, `Set`, `BigInt`, a class instance, or binary nested inside an object) is not delivered: it is retried and then dropped. A batch that cannot be delivered (for example, production predates queue support) is retried after five minutes, three times at most: redeploy once after adding `queue = true`.
+
 ## Next Steps
 
 - [CLI Reference](/docs/cli) — all commands and flags

@@ -10,7 +10,7 @@ vi.mock("./cloudflare.js", () => ({
   findExistingCFResource: vi.fn(async () => null),
   createQueue: vi.fn(),
   getQueue: vi.fn(),
-  setQueueConsumer: vi.fn(),
+  ensureQueueConsumer: vi.fn(async () => true),
 }));
 
 type Row = {

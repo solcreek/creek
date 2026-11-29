@@ -8,5 +8,5 @@
   "include": ["src"],
   // Read apps/www's pricing page with node:fs, and run SQL with node:sqlite,
   // which the Workers types don't declare; vitest still runs them.
-  "exclude": ["src/pricing-page.test.ts", "src/cron.test.ts"]
+  "exclude": ["src/pricing-page.test.ts", "src/cron.test.ts", "src/queue.test.ts"]
 }

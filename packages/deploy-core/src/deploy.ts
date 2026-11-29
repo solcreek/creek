@@ -129,7 +129,7 @@ export async function deployScriptWithAssets(
   // NOTE: no cron triggers here either. The upload metadata has no triggers
   // field and Cloudflare never fires cron for a namespaced script (verified
   // 2026-11-28); dispatch-worker fires a project's cron itself
-  // (scheduled-entry.ts).
+  // (creek-entry.ts).
 
   async function attemptDeploy(meta: Record<string, unknown>): Promise<void> {
     const form = new FormData();

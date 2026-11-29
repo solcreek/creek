@@ -31,7 +31,6 @@ import {
   findExistingCFResource,
   createQueue,
   getQueue,
-  setQueueConsumer,
 } from "./cloudflare.js";
 
 // --- Types ---

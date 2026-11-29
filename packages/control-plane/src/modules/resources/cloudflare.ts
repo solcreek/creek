@@ -251,21 +251,48 @@ export async function sendQueueMessage(env: Env, queueId: string, body: unknown)
   });
 }
 
+/** The dispatch worker's script name when QUEUE_CONSUMER_SCRIPT is unset. */
+export const DEFAULT_QUEUE_CONSUMER_SCRIPT = "creek-dispatch";
+
 /**
- * Register a WfP dispatch namespace script as a queue consumer.
+ * Make the dispatch worker the consumer of a project queue, idempotently.
+ *
+ * The Queues API cannot register a script in a dispatch namespace (it answers
+ * 10007, "This Worker does not exist", with or without a dispatch_namespace
+ * field — verified 2026-11-28), so a project's own script can never consume.
+ * The dispatch worker consumes instead and delivers each batch to the
+ * project's production deployment. A queue has at most one consumer, so any
+ * other is replaced. A consumer registered here survives `wrangler deploy` of
+ * the dispatch worker (verified 2026-11-29).
+ *
+ * Returns whether a consumer was created (false: it was already in place).
  */
-export async function setQueueConsumer(
-  env: Env,
-  queueId: string,
-  scriptName: string,
-): Promise<void> {
-  await cfApi(env, "POST", `/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/queues/${queueId}/consumers`, {
+export async function ensureQueueConsumer(env: Env, queueId: string): Promise<boolean> {
+  const script = env.QUEUE_CONSUMER_SCRIPT || DEFAULT_QUEUE_CONSUMER_SCRIPT;
+  const path = `/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/queues/${queueId}/consumers`;
+  const consumers = ((await cfApi(env, "GET", path)) ?? []) as Array<{
+    consumer_id: string;
+    type?: string;
+    script?: string;
+    script_name?: string;
+  }>;
+  let present = false;
+  for (const consumer of consumers) {
+    if (consumer.type === "worker" && (consumer.script ?? consumer.script_name) === script) {
+      present = true;
+    } else {
+      await cfApi(env, "DELETE", `${path}/${consumer.consumer_id}`);
+    }
+  }
+  if (present) return false;
+  await cfApi(env, "POST", path, {
     type: "worker",
-    script_name: scriptName,
+    script_name: script,
     settings: {
       batch_size: 10,
       max_retries: 3,
       max_wait_time_ms: 5000,
     },
   });
+  return true;
 }

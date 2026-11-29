@@ -4,6 +4,7 @@ import type { AuditRequestContext } from "../audit/types.js";
 import { mainModuleProblem } from "@solcreek/deploy-core";
 import { unsupportedCrons } from "@solcreek/deploy-core/cron";
 import { shortDeployId } from "./deploy.js";
+import { ensureConsumerAfterPointerMove } from "./queue-consumer.js";
 import {
   runDeployJob,
   serverFileKey,
@@ -845,6 +846,8 @@ deployments.post(
       .bind(deploymentId, Date.now(), project.id)
       .run();
 
+    await ensureConsumerAfterPointerMove(c.env, project.id, deploymentId!);
+
     await recordAudit(
       c.env.DB,
       c.get("user"),
@@ -1003,6 +1006,8 @@ deployments.post(
         "UPDATE project SET productionDeploymentId = ?, updatedAt = ? WHERE id = ?",
       ).bind(targetId, now, project.id),
     ]);
+
+    await ensureConsumerAfterPointerMove(c.env, project.id, targetId);
 
     await recordAudit(
       c.env.DB,
@@ -1306,7 +1311,7 @@ async function hasScheduledEntry(db: D1Database, deploymentId: string | null): P
       .prepare("SELECT scheduledEntry FROM deployment WHERE id = ?")
       .bind(deploymentId)
       .first<{ scheduledEntry: number }>();
-    return row?.scheduledEntry === 1;
+    return (row?.scheduledEntry ?? 0) >= 1;
   } catch {
     return false;
   }

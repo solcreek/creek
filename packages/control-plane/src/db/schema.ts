@@ -204,6 +204,8 @@ export const deployment = sqliteTable(
     errorMessage: text("errorMessage"),
     // 1: main module wrapped in Creek's scheduled entry, so dispatch-worker
     // fires the project's cron at it while it is production (migration 0018).
+    // 2: wrapped and deployed with the project's queue, so queue batches are
+    // delivered to it too (deployments/queue-consumer.ts QUEUE_ENTRY).
     scheduledEntry: integer("scheduledEntry").notNull().default(0),
     createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
     updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),

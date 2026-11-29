@@ -18,6 +18,11 @@ export interface Env {
   CLOUDFLARE_ZONE_ID: string;
   CLOUDFLARE_ACCOUNT_ID: string;
   DISPATCH_NAMESPACE: string;
+  /**
+   * The dispatch worker's script name, registered as the consumer of every
+   * project queue (dispatch-worker queue.ts). Default: creek-dispatch.
+   */
+  QUEUE_CONSUMER_SCRIPT?: string;
 
   /**
    * Which execution substrate this Creek instance deploys to. Absent /

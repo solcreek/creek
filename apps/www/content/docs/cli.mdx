@@ -370,7 +370,7 @@ Every supported key. Unknown keys are ignored on parse.
 | `[release] command` | string | — | `creekd` targets only: command run once per deploy after build (e.g. migrations). |
 | `[release] timeout` | number | `60` | Release-command timeout, in seconds. |
 | `[triggers] cron` | string[] | `[]` | Cron schedules for the worker's `scheduled()` handler, run on the production deployment. Standard five fields in UTC (`minute hour day month weekday`); weekdays count from Sunday = 0 (7 is Sunday too), unlike Cloudflare's 1 = Sunday, and `SUN`–`SAT` work either way. `L`, `W`, `#` and `?` are not supported. Needs server code (render mode `ssr` or `worker`). |
-| `[triggers] queue` | bool | `false` | Enable the queue producer/consumer binding. |
+| `[triggers] queue` | bool | `false` | Provision a queue, bound as `QUEUE`, whose messages reach the worker's `queue()` handler on the production deployment. Message bodies travel as JSON: binary bodies arrive as an `ArrayBuffer`, a `Date` as its ISO string, and a body JSON cannot carry unchanged (`Map`, `Set`, `BigInt`, a class instance, or binary nested inside an object) is not delivered: it is retried and then dropped. Needs server code (render mode `ssr` or `worker`). |
 
 Use the semantic `[resources]` names (`database`/`cache`/`storage`/`ai`) — **not** the
 Cloudflare service names (`d1`/`kv`/`r2`); the CF-native names are silently ignored.

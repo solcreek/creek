@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach } from "vitest";
+import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   createLocalTestEnv,
   seedTestData,
@@ -7,11 +7,19 @@ import {
 } from "../../local/test-env.js";
 import { createTestApp, TEST_USER, TEST_TEAM } from "../../test-helpers.js";
 
+const { ensureQueueConsumer } = vi.hoisted(() => ({ ensureQueueConsumer: vi.fn() }));
+vi.mock("../resources/cloudflare.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../resources/cloudflare.js")>()),
+  ensureQueueConsumer,
+}));
+
 let testEnv: LocalTestEnv;
 let app: ReturnType<typeof createTestApp>;
 let teamId: string;
 
 beforeEach(() => {
+  ensureQueueConsumer.mockReset();
+  ensureQueueConsumer.mockResolvedValue(true);
   testEnv = createLocalTestEnv();
   seedTestData(testEnv);
   app = createTestApp(TEST_USER, TEST_TEAM.id, TEST_TEAM.slug);
@@ -334,5 +342,102 @@ describe("GET /projects/:id/rollback", () => {
   test("404s when the project is missing", async () => {
     const res = await req("GET", `/projects/nonexistent/rollback`);
     expect(res.status).toBe(404);
+  });
+});
+
+describe("moving production registers the queue consumer", () => {
+  function bindQueue() {
+    const now = Date.now();
+    testEnv.db.db.exec(
+      `INSERT INTO resource (id, teamId, kind, name, cfResourceId, cfResourceType, createdAt, updatedAt)
+       VALUES ('9e32b731-0000-4000-8000-000000000000', '${teamId}', 'queue', 'q', 'cf-queue-1', 'queue', ${now}, ${now})`,
+    );
+    testEnv.db.db.exec(
+      `INSERT INTO project_resource_binding (projectId, bindingName, resourceId, createdAt)
+       VALUES ('${PROJECT_ID}', 'QUEUE', '9e32b731-0000-4000-8000-000000000000', ${now})`,
+    );
+  }
+  function withEntry(id: string, value = 2) {
+    testEnv.db.db.exec(`UPDATE deployment SET scheduledEntry = ${value} WHERE id = '${id}'`);
+  }
+
+  test("promote registers it when the deployment carries the entry", async () => {
+    setupProject();
+    setupDeployment(CURRENT_DEPLOY, "active", 1);
+    setupDeployment(PREVIOUS_DEPLOY, "active", 2);
+    bindQueue();
+    withEntry(PREVIOUS_DEPLOY);
+
+    const res = await req("POST", `/projects/${PROJECT_ID}/deployments/${PREVIOUS_DEPLOY}/promote`);
+    expect(res.status).toBe(200);
+    expect(ensureQueueConsumer).toHaveBeenCalledTimes(1);
+    expect(ensureQueueConsumer.mock.calls[0][1]).toBe("cf-queue-1");
+  });
+
+  test("rollback registers it when the target carries the entry", async () => {
+    setupProject();
+    setupDeployment(CURRENT_DEPLOY, "active", 1);
+    setupDeployment(PREVIOUS_DEPLOY, "active", 2);
+    bindQueue();
+    withEntry(PREVIOUS_DEPLOY);
+
+    const res = await req("POST", `/projects/${PROJECT_ID}/rollback`, {
+      deploymentId: PREVIOUS_DEPLOY,
+    });
+    expect(res.status).toBe(200);
+    expect(ensureQueueConsumer).toHaveBeenCalledTimes(1);
+    expect(ensureQueueConsumer.mock.calls[0][1]).toBe("cf-queue-1");
+  });
+
+  test("a cron-only deployment (entry without the queue) registers nothing", async () => {
+    setupProject();
+    setupDeployment(CURRENT_DEPLOY, "active", 1);
+    setupDeployment(PREVIOUS_DEPLOY, "active", 2);
+    bindQueue();
+    withEntry(PREVIOUS_DEPLOY, 1);
+
+    const res = await req("POST", `/projects/${PROJECT_ID}/rollback`, {
+      deploymentId: PREVIOUS_DEPLOY,
+    });
+    expect(res.status).toBe(200);
+    expect(ensureQueueConsumer).not.toHaveBeenCalled();
+  });
+
+  test("a deployment without the entry registers nothing", async () => {
+    setupProject();
+    setupDeployment(CURRENT_DEPLOY, "active", 1);
+    setupDeployment(PREVIOUS_DEPLOY, "active", 2);
+    bindQueue();
+
+    const res = await req("POST", `/projects/${PROJECT_ID}/deployments/${PREVIOUS_DEPLOY}/promote`);
+    expect(res.status).toBe(200);
+    expect(ensureQueueConsumer).not.toHaveBeenCalled();
+  });
+
+  test("a project without a queue registers nothing", async () => {
+    setupProject();
+    setupDeployment(CURRENT_DEPLOY, "active", 1);
+    setupDeployment(PREVIOUS_DEPLOY, "active", 2);
+    withEntry(PREVIOUS_DEPLOY);
+
+    const res = await req("POST", `/projects/${PROJECT_ID}/deployments/${PREVIOUS_DEPLOY}/promote`);
+    expect(res.status).toBe(200);
+    expect(ensureQueueConsumer).not.toHaveBeenCalled();
+  });
+
+  test("a registration failure still moves production", async () => {
+    setupProject();
+    setupDeployment(CURRENT_DEPLOY, "active", 1);
+    setupDeployment(PREVIOUS_DEPLOY, "active", 2);
+    bindQueue();
+    withEntry(PREVIOUS_DEPLOY);
+    ensureQueueConsumer.mockRejectedValue(new Error("CF API error"));
+
+    const res = await req("POST", `/projects/${PROJECT_ID}/deployments/${PREVIOUS_DEPLOY}/promote`);
+    expect(res.status).toBe(200);
+    const project = testEnv.db.db
+      .prepare("SELECT productionDeploymentId FROM project WHERE id = ?")
+      .get(PROJECT_ID) as { productionDeploymentId: string };
+    expect(project.productionDeploymentId).toBe(PREVIOUS_DEPLOY);
   });
 });

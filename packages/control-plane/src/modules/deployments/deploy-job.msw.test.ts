@@ -499,6 +499,86 @@ describe("runDeployJob (integration via MSW)", () => {
       ).toBe(true);
     });
 
+    describe("queue", () => {
+      let consumerRequests: Array<{ method: string; body?: unknown }>;
+
+      beforeEach(() => {
+        consumerRequests = [];
+        const QUEUES = "https://api.cloudflare.com/client/v4/accounts/:acc/queues";
+        server.use(
+          http.post(QUEUES, () =>
+            HttpResponse.json({ success: true, result: { queue_id: "q-new" }, errors: [] }),
+          ),
+          http.get(`${QUEUES}/:queue/consumers`, () => {
+            consumerRequests.push({ method: "GET" });
+            return HttpResponse.json({ success: true, result: [], errors: [] });
+          }),
+          http.post(`${QUEUES}/:queue/consumers`, async ({ request }) => {
+            consumerRequests.push({ method: "POST", body: await request.json() });
+            return HttpResponse.json({ success: true, result: {}, errors: [] });
+          }),
+        );
+      });
+
+      it("wraps a queue deployment and registers the dispatch worker as the consumer", async () => {
+        await stage({ queue: true });
+
+        await runDeployJob(testEnv.env, input);
+
+        expect(deploymentRow().status).toBe("active");
+        expect(scheduledEntry()).toBe(2);
+        expect(uploads.length).toBeGreaterThan(0);
+        expect(uploads.every((u) => u.meta.main_module === "__creek_entry.mjs")).toBe(true);
+        expect(consumerRequests).toEqual([
+          { method: "GET" },
+          { method: "POST", body: expect.objectContaining({ script_name: "creek-dispatch" }) },
+        ]);
+      });
+
+      it("registers no consumer for a branch deploy", async () => {
+        await stage({ queue: true });
+
+        await runDeployJob(testEnv.env, { ...input, branch: "feature" });
+
+        expect(deploymentRow().status).toBe("active");
+        expect(consumerRequests).toEqual([]);
+      });
+
+      it("says the consumer will not run for a static site, and registers none", async () => {
+        await stage({ queue: true }, "spa");
+
+        await runDeployJob(testEnv.env, input);
+
+        expect(scheduledEntry()).toBe(0);
+        expect(consumerRequests).toEqual([]);
+        const lines = await readLogEntries();
+        expect(
+          lines.some(
+            (l) => l.level === "warn" && l.msg.includes("The queue consumer will not run"),
+          ),
+        ).toBe(true);
+      });
+
+      it("finishes the deploy when the consumer cannot be registered, and says so", async () => {
+        server.use(
+          http.get(
+            "https://api.cloudflare.com/client/v4/accounts/:acc/queues/:queue/consumers",
+            () =>
+              HttpResponse.json({ success: false, errors: [{ code: 10000, message: "denied" }] }),
+          ),
+        );
+        await stage({ queue: true });
+
+        await runDeployJob(testEnv.env, input);
+
+        expect(deploymentRow().status).toBe("active");
+        const lines = await readLogEntries();
+        expect(
+          lines.some((l) => l.level === "warn" && l.msg.includes("could not be registered")),
+        ).toBe(true);
+      });
+    });
+
     it("leaves a deployment without cron unwrapped", async () => {
       await stage({});
 

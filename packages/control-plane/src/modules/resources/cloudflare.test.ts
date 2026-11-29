@@ -5,6 +5,7 @@ import {
   createCustomHostname,
   createD1Database,
   deleteCustomHostname,
+  ensureQueueConsumer,
   findExistingCFResource,
   getCustomHostname,
   getD1Database,
@@ -143,5 +144,54 @@ describe("custom hostnames — CF for SaaS (via MSW)", () => {
     );
     await expect(deleteCustomHostname(env, "ch-1")).resolves.toBeUndefined();
     expect(method).toBe("DELETE");
+  });
+});
+
+describe("ensureQueueConsumer — the dispatch worker consumes project queues (via MSW)", () => {
+  const CONSUMERS = `${CF}/queues/:queue/consumers`;
+  let requests: string[];
+
+  function consumers(list: unknown[]) {
+    requests = [];
+    server.use(
+      http.get(CONSUMERS, () => {
+        requests.push("GET");
+        return ok(list);
+      }),
+      http.post(CONSUMERS, async ({ request }) => {
+        lastBody = await request.json();
+        requests.push("POST");
+        return ok({});
+      }),
+      http.delete(`${CONSUMERS}/:id`, ({ params }) => {
+        requests.push(`DELETE ${params.id}`);
+        return ok({});
+      }),
+    );
+  }
+
+  it("registers creek-dispatch when the queue has no consumer", async () => {
+    consumers([]);
+    expect(await ensureQueueConsumer(env, "q-1")).toBe(true);
+    expect(requests).toEqual(["GET", "POST"]);
+    expect(lastBody).toMatchObject({ type: "worker", script_name: "creek-dispatch" });
+  });
+
+  it("does nothing when creek-dispatch already consumes it", async () => {
+    consumers([{ consumer_id: "c-1", type: "worker", script: "creek-dispatch" }]);
+    expect(await ensureQueueConsumer(env, "q-1")).toBe(false);
+    expect(requests).toEqual(["GET"]);
+  });
+
+  it("replaces another consumer: a queue has only one", async () => {
+    consumers([{ consumer_id: "c-old", type: "worker", script: "site-acme" }]);
+    expect(await ensureQueueConsumer(env, "q-1")).toBe(true);
+    expect(requests).toEqual(["GET", "DELETE c-old", "POST"]);
+  });
+
+  it("registers the script QUEUE_CONSUMER_SCRIPT names", async () => {
+    consumers([]);
+    await ensureQueueConsumer({ ...env, QUEUE_CONSUMER_SCRIPT: "my-dispatch" } as Env, "q-1");
+    expect(lastBody).toMatchObject({ script_name: "my-dispatch" });
   });
 });

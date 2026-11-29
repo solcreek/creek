@@ -6,7 +6,7 @@
     ".": "./src/index.ts",
     "./content-type": "./src/content-type.ts",
     "./cron": "./src/cron.ts",
-    "./scheduled-entry": "./src/scheduled-entry.ts"
+    "./creek-entry": "./src/creek-entry.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
