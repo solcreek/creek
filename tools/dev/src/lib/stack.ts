@@ -320,7 +320,16 @@ export async function startDashboard(api: string, dir: string) {
     ["pnpm", "exec", "vite", "--port", String(port), "--strictPort", "--force"],
     {
       cwd: join(REPO, "apps", "dashboard"),
-      env: { ...process.env, VITE_API_MODE: "hosted", VITE_API_URL: api },
+      // The process env wins over apps/dashboard/.env*: whatever those say,
+      // this dashboard talks to this run, and asks for no Turnstile token
+      // (a site key there keeps the login button disabled until Turnstile
+      // passes; this control plane has no Turnstile secret to check one).
+      env: {
+        ...process.env,
+        VITE_API_MODE: "hosted",
+        VITE_API_URL: api,
+        VITE_TURNSTILE_SITEKEY: "",
+      },
     },
   );
   try {
