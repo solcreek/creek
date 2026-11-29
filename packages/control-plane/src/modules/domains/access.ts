@@ -31,8 +31,9 @@ import { checkMailDomains } from "./mail-domains.js";
  * The customer puts their custom domain behind an Access application in their
  * own Cloudflare account and gives Creek the team domain and the application's
  * AUD tag. The dispatch worker (packages/dispatch-worker/src/access.ts) then
- * serves the project, on every hostname, only to requests carrying a token
- * from that team for that application. The validation here mirrors the
+ * serves the project only on its custom domains, and there only to requests
+ * carrying a token from that team for that application (Creek's own
+ * hostnames serve the bypass paths alone). The validation here mirrors the
  * worker's, which re-checks every value and refuses anything malformed.
  *
  * Two ways to set it up:
