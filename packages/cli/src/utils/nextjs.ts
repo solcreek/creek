@@ -303,6 +303,8 @@ export function patchBundledWorker(bundleDir: string, openNextDir: string): void
 const CREEK_DIR = ".creek";
 const OPENNEXT_PKG = "@opennextjs/cloudflare";
 const OPENNEXT_VERSION = "^1.18.0";
+// OpenNext's wrangler peer; ^4.148.0 satisfies every 1.x release's range.
+const OPENNEXT_WRANGLER_VERSION = "^4.148.0";
 export const ADAPTER_PKG = "@solcreek/adapter-creek";
 // Install range for a fresh/refreshed .creek copy. Kept in lockstep with
 // ADAPTER_MIN_VERSION: the floor rejects a stale cached copy, but the reinstall
@@ -380,6 +382,18 @@ function upsertCreekDep(creekDir: string, pkg: string, version: string): void {
   }
   manifest.dependencies![pkg] = version;
   writeFileSync(pkgPath, JSON.stringify(manifest, null, 2));
+}
+
+/** Whether .creek/package.json declares `pkg` as a dependency. */
+function creekDeclares(creekDir: string, pkg: string): boolean {
+  try {
+    const manifest = JSON.parse(readFileSync(join(creekDir, "package.json"), "utf-8")) as {
+      dependencies?: Record<string, string>;
+    };
+    return Boolean(manifest.dependencies?.[pkg]);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -545,9 +559,14 @@ function ensureOpenNext(cwd: string): string {
   const creekDir = join(cwd, CREEK_DIR);
   const opennextBin = join(creekDir, "node_modules/.bin/opennextjs-cloudflare");
 
-  if (existsSync(opennextBin)) return opennextBin;
+  if (existsSync(opennextBin) && creekDeclares(creekDir, "wrangler")) return opennextBin;
 
   consola.start(`  Installing ${OPENNEXT_PKG} (one-time setup)...`);
+  // wrangler is a required peer of OpenNext (its build imports it to read the
+  // config). installCreekDep skips peers, so declare it as a dependency. A
+  // .creek installed before that has wrangler only as an undeclared peer, which
+  // the next install drops, so a missing declaration reinstalls here too.
+  upsertCreekDep(creekDir, "wrangler", OPENNEXT_WRANGLER_VERSION);
   installCreekDep(creekDir, OPENNEXT_PKG, OPENNEXT_VERSION);
 
   consola.success(`  ${OPENNEXT_PKG} installed`);
