@@ -8,6 +8,9 @@ export default defineConfig({
     TanStackRouterVite({
       routesDirectory: "./src/routes",
       generatedRouteTree: "./src/routeTree.gen.ts",
+      // Each route's component loads when it is first visited, not with the
+      // app: the sign-in page no longer carries every settings panel.
+      autoCodeSplitting: true,
     }),
     react(),
     tailwindcss(),
