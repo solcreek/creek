@@ -1,12 +1,19 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { Button } from "@solcreek/ui/components/button";
 import { Card, CardPanel } from "@solcreek/ui/components/card";
-import { EmptyDescription, EmptyHeader } from "@solcreek/ui/components/empty";
+import {
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@solcreek/ui/components/empty";
+import { ChartNoAxesColumn } from "lucide-react";
 import { ConnectionError } from "@/components/connection-error";
 import { EmptyFrame, LoadingState } from "@/components/states";
+import { PageSection } from "@/components/page";
 import { queryKeys } from "@/lib/query-keys";
 import { formatCount } from "@/lib/format";
 
@@ -48,6 +55,14 @@ interface TrafficResponse {
   };
 }
 
+/**
+ * This server has no Cloudflare account to read analytics from: not a
+ * failure to retry, a feature that is off (control-plane metrics/routes.ts).
+ */
+function isUnavailable(error: unknown): boolean {
+  return error instanceof ApiError && error.code === "metrics_unavailable";
+}
+
 function AnalyticsTab() {
   const { projectId } = Route.useParams();
   const [period, setPeriod] = useState<Period>("24h");
@@ -57,8 +72,11 @@ function AnalyticsTab() {
   const traffic = useQuery({
     queryKey: queryKeys.traffic(projectId, period),
     queryFn: () => api<TrafficResponse>(`/projects/${projectId}/metrics?period=${period}`),
-    refetchInterval: 60_000,
+    refetchInterval: (query) => (isUnavailable(query.state.error) ? false : 60_000),
+    // Off is not a failure: asking again answers the same.
+    retry: (failures, error) => !isUnavailable(error) && failures < 1,
   });
+  const unavailable = isUnavailable(traffic.error);
 
   // Performance = CF GraphQL (production scriptName only — but gives
   // CPU p50/p99 quantiles and subrequest counts that AE doesn't track).
@@ -66,6 +84,10 @@ function AnalyticsTab() {
     queryKey: queryKeys.performance(projectId, period),
     queryFn: () => api<PerformanceResponse>(`/projects/${projectId}/analytics?period=${period}`),
     refetchInterval: 60_000,
+    // Same Cloudflare account as traffic, and shown only beside traffic: ask
+    // once traffic has answered, so a server without the account (or a
+    // traffic failure) sends no request here at all.
+    enabled: traffic.isSuccess,
   });
 
   // Cron invocation log (only if project has cron triggers)
@@ -82,111 +104,140 @@ function AnalyticsTab() {
     }
   } catch {}
 
-  const reqs = traffic.data?.totals.reqs ?? 0;
-  const cachedReqs = traffic.data?.totals.cachedReqs ?? 0;
-  const invocations = traffic.data?.totals.invocations ?? 0;
-  const errs = traffic.data?.totals.errs ?? 0;
+  return (
+    <div className="space-y-8">
+      {unavailable ? (
+        <EmptyFrame>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <ChartNoAxesColumn />
+            </EmptyMedia>
+            <EmptyTitle role="heading" aria-level={3}>
+              Traffic analytics are not set up
+            </EmptyTitle>
+            <EmptyDescription>
+              Requests, errors and CPU time come from Cloudflare Analytics, and this Creek server
+              has no Cloudflare account configured.
+            </EmptyDescription>
+          </EmptyHeader>
+        </EmptyFrame>
+      ) : (
+        <div className="space-y-6">
+          <div className="flex gap-1">
+            {(["1h", "6h", "24h", "7d", "30d"] as const).map((p) => (
+              <Button
+                key={p}
+                variant={period === p ? "default" : "ghost"}
+                size="sm"
+                onClick={() => setPeriod(p)}
+              >
+                {p}
+              </Button>
+            ))}
+          </div>
+
+          {traffic.isLoading ? (
+            <LoadingState />
+          ) : traffic.error ? (
+            // Every number below comes from traffic: show why it is missing
+            // rather than a row of zeros that reads as "no traffic".
+            <ConnectionError error={traffic.error} onRetry={() => traffic.refetch()} />
+          ) : (
+            <TrafficPanels traffic={traffic.data} perfTotals={performance.data?.totals} />
+          )}
+        </div>
+      )}
+
+      {/* Cron runs are Creek's own records (D1), not Cloudflare's: they show
+          whether or not traffic analytics are available. */}
+      {hasCron && (
+        <PageSection title="Cron runs (24h)">
+          <CronLogsPanel projectId={projectId} />
+        </PageSection>
+      )}
+    </div>
+  );
+}
+
+function TrafficPanels({
+  traffic,
+  perfTotals,
+}: {
+  traffic: TrafficResponse | undefined;
+  perfTotals: PerformanceTotals | undefined;
+}) {
+  const reqs = traffic?.totals.reqs ?? 0;
+  const cachedReqs = traffic?.totals.cachedReqs ?? 0;
+  const invocations = traffic?.totals.invocations ?? 0;
+  const errs = traffic?.totals.errs ?? 0;
   // Error rate is computed over invocations (errors only fire when the
   // worker runs); quoting it against total reqs would dilute it with
   // edge-cache hits that physically can't error.
   const errorRate = invocations > 0 ? (errs / invocations) * 100 : 0;
   const cacheHitRate = reqs > 0 ? (cachedReqs / reqs) * 100 : 0;
-  const perfTotals = performance.data?.totals;
 
   return (
-    <div className="space-y-6">
-      <div className="flex gap-1">
-        {(["1h", "6h", "24h", "7d", "30d"] as const).map((p) => (
-          <Button
-            key={p}
-            variant={period === p ? "default" : "ghost"}
-            size="sm"
-            onClick={() => setPeriod(p)}
-          >
-            {p}
-          </Button>
-        ))}
+    <>
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+        <StatCard label="Requests" value={formatCount(reqs)} />
+        <StatCard
+          label="Cache hit"
+          value={reqs > 0 ? `${cacheHitRate.toFixed(0)}%` : "—"}
+          hint={cachedReqs > 0 ? formatCount(cachedReqs) : undefined}
+        />
+        <StatCard label="Invocations" value={formatCount(invocations)} hint="worker runs" />
+        <StatCard
+          label="Error rate"
+          value={`${errorRate.toFixed(2)}%`}
+          variant={errorRate >= 1 ? "error" : "default"}
+          hint={errs > 0 ? `${formatCount(errs)} errs` : undefined}
+        />
+        <StatCard
+          label="CPU p50"
+          value={perfTotals ? `${perfTotals.cpuTimeP50.toFixed(1)}ms` : "—"}
+          hint="production"
+        />
+        <StatCard
+          label="CPU p99"
+          value={perfTotals ? `${perfTotals.cpuTimeP99.toFixed(1)}ms` : "—"}
+          hint="production"
+        />
       </div>
 
-      {traffic.isLoading && performance.isLoading ? (
-        <LoadingState />
-      ) : traffic.error ? (
-        // Every number below comes from traffic: show why it is missing
-        // rather than a row of zeros that reads as "no traffic".
-        <ConnectionError error={traffic.error} onRetry={() => traffic.refetch()} />
+      {traffic?.httpSeries && traffic.httpSeries.length > 0 ? (
+        <div className="space-y-2">
+          <h3 className="text-sm font-medium text-muted-foreground">Requests over time</h3>
+          <HttpRequestsChart series={traffic.httpSeries} />
+        </div>
+      ) : traffic && traffic.series.length > 0 ? (
+        <div className="space-y-2">
+          <h3 className="text-sm font-medium text-muted-foreground">
+            Worker invocations over time
+          </h3>
+          <RequestsChart series={traffic.series} />
+        </div>
       ) : (
-        <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-            <StatCard label="Requests" value={formatCount(reqs)} />
-            <StatCard
-              label="Cache hit"
-              value={reqs > 0 ? `${cacheHitRate.toFixed(0)}%` : "—"}
-              hint={cachedReqs > 0 ? formatCount(cachedReqs) : undefined}
-            />
-            <StatCard label="Invocations" value={formatCount(invocations)} hint="worker runs" />
-            <StatCard
-              label="Error rate"
-              value={`${errorRate.toFixed(2)}%`}
-              variant={errorRate >= 1 ? "error" : "default"}
-              hint={errs > 0 ? `${formatCount(errs)} errs` : undefined}
-            />
-            <StatCard
-              label="CPU p50"
-              value={perfTotals ? `${perfTotals.cpuTimeP50.toFixed(1)}ms` : "—"}
-              hint="production"
-            />
-            <StatCard
-              label="CPU p99"
-              value={perfTotals ? `${perfTotals.cpuTimeP99.toFixed(1)}ms` : "—"}
-              hint="production"
-            />
-          </div>
-
-          {traffic.data?.httpSeries && traffic.data.httpSeries.length > 0 ? (
-            <div className="space-y-2">
-              <h3 className="text-sm font-medium text-muted-foreground">Requests over time</h3>
-              <HttpRequestsChart series={traffic.data.httpSeries} />
-            </div>
-          ) : traffic.data && traffic.data.series.length > 0 ? (
-            <div className="space-y-2">
-              <h3 className="text-sm font-medium text-muted-foreground">
-                Worker invocations over time
-              </h3>
-              <RequestsChart series={traffic.data.series} />
-            </div>
-          ) : (
-            <EmptyFrame>
-              <EmptyHeader>
-                <EmptyDescription>No traffic in this period.</EmptyDescription>
-              </EmptyHeader>
-            </EmptyFrame>
-          )}
-
-          {traffic.data && traffic.data.totals.reqs > 0 && (
-            <div className="grid gap-6 lg:grid-cols-3">
-              <BreakdownList title="By method" rows={traffic.data.breakdowns.method} />
-              <BreakdownList title="By deployment type" rows={traffic.data.breakdowns.scriptType} />
-              <BreakdownList title="By status" rows={traffic.data.breakdowns.statusBucket} />
-            </div>
-          )}
-
-          {perfTotals && perfTotals.subrequests > 0 && (
-            <p className="text-xs text-muted-foreground">
-              {formatCount(perfTotals.subrequests)} subrequests (production only)
-            </p>
-          )}
-
-          {hasCron && (
-            <div className="space-y-2">
-              <h3 className="text-sm font-medium text-muted-foreground">
-                Cron execution log (24h)
-              </h3>
-              <CronLogsPanel projectId={projectId} />
-            </div>
-          )}
-        </>
+        <EmptyFrame>
+          <EmptyHeader>
+            <EmptyDescription>No traffic in this period.</EmptyDescription>
+          </EmptyHeader>
+        </EmptyFrame>
       )}
-    </div>
+
+      {traffic && traffic.totals.reqs > 0 && (
+        <div className="grid gap-6 lg:grid-cols-3">
+          <BreakdownList title="By method" rows={traffic.breakdowns.method} />
+          <BreakdownList title="By deployment type" rows={traffic.breakdowns.scriptType} />
+          <BreakdownList title="By status" rows={traffic.breakdowns.statusBucket} />
+        </div>
+      )}
+
+      {perfTotals && perfTotals.subrequests > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {formatCount(perfTotals.subrequests)} subrequests (production only)
+        </p>
+      )}
+    </>
   );
 }
 
