@@ -1,9 +1,16 @@
 // The gate in front of production: these run against the local schema only,
 // and never reach Cloudflare.
 import { describe, expect, test } from "vitest";
-import { redact, refusal } from "./prod.ts";
+import { plan, redact } from "./prod.ts";
 
-describe("refusal: only one read-only query is sent", () => {
+const why = (sql: string) => plan(sql).why;
+const blanked = (sql: string) => {
+  const p = plan(sql);
+  if (p.why !== null) throw new Error(`refused: ${p.why}`);
+  return p.redact;
+};
+
+describe("only one read-only query is sent", () => {
   test.each([
     "SELECT slug FROM project",
     "select count(*) from deployment where status = 'active'",
@@ -13,7 +20,7 @@ describe("refusal: only one read-only query is sent", () => {
     "SELECT name FROM sqlite_master WHERE type = 'index'",
     "SELECT 1;", // one statement with its semicolon
   ])("sends %s", (sql) => {
-    expect(refusal(sql)).toBeNull();
+    expect(why(sql)).toBeNull();
   });
 
   test.each([
@@ -28,33 +35,59 @@ describe("refusal: only one read-only query is sent", () => {
     ["BEGIN", /rows|write/],
     ["SELECT 1; DELETE FROM project", /one statement/],
     ["SELECT * FROM no_such_table", /SQLite/],
-  ])("refuses %s", (sql, why) => {
-    expect(refusal(sql)).toMatch(why);
+  ])("refuses %s", (sql, reason) => {
+    expect(why(sql)).toMatch(reason);
+  });
+});
+
+describe("credential columns never leave under any name", () => {
+  test.each([
+    ["SELECT password FROM account", ["password"]],
+    ["SELECT password AS p FROM account", ["p"]],
+    ["SELECT * FROM (SELECT password AS p FROM account)", ["p"]],
+    ["WITH t AS (SELECT password AS p FROM account) SELECT p FROM t", ["p"]],
+    ["SELECT (SELECT password FROM account LIMIT 1) AS p", ["p"]],
+    ["SELECT a.* FROM account a", ["accessToken", "refreshToken", "idToken", "password"]],
+    ["SELECT k.key AS name FROM apikey k", ["name"]],
+    ["SELECT encryptedValue AS v FROM environment_variable", ["v"]],
+    // SQLite names the second `key:1`; both trace to apikey.key.
+    ["SELECT * FROM (SELECT key, key FROM apikey)", ["key", "key:1"]],
+    ["SELECT id, slug FROM project", []],
+  ])("%s blanks %j", (sql, columns) => {
+    expect(blanked(sql)).toEqual(expect.arrayContaining(columns));
+    if (!columns.length) expect(blanked(sql)).toEqual([]);
+  });
+
+  test.each([
+    // Rows come back keyed by name: two columns under one would hide which is which.
+    ["SELECT password AS a, id AS a FROM account", /named a/],
+    ["SELECT substr(password, 1, 3) AS p FROM account", /computed column over account/],
+    ["SELECT password || '' AS p FROM account", /computed column/],
+    ["SELECT group_concat(token) AS t FROM session", /computed column over session/],
+    ["SELECT id FROM project UNION SELECT password FROM account", /compound select/],
+    ["SELECT id FROM account UNION ALL SELECT password FROM account", /compound select/],
+  ])("refuses %s", (sql, reason) => {
+    expect(why(sql)).toMatch(reason);
+  });
+
+  test("a computed column over tables without credentials is fine", () => {
+    expect(why("SELECT upper(slug) AS s, count(*) AS n FROM project GROUP BY s")).toBeNull();
   });
 });
 
 describe("redact", () => {
-  test("credential columns are blanked and named; the rest pass through", () => {
-    const { rows, redacted } = redact([
-      { id: "a1", accessToken: "t", refreshToken: null, password: "p", email: "x@example.test" },
-      { id: "k1", key: "hash", encryptedValue: "c", value: "otp", slug: "site" },
-    ]);
+  test("the planned columns are blanked when they hold a value; the rest pass through", () => {
+    const { rows, redacted } = redact(
+      [
+        { id: "a1", p: "hash", email: "x@example.test" },
+        { id: "a2", p: null, email: "y@example.test" },
+      ],
+      ["p"],
+    );
     expect(rows).toEqual([
-      {
-        id: "a1",
-        accessToken: "[redacted]",
-        refreshToken: null,
-        password: "[redacted]",
-        email: "x@example.test",
-      },
-      {
-        id: "k1",
-        key: "[redacted]",
-        encryptedValue: "[redacted]",
-        value: "[redacted]",
-        slug: "site",
-      },
+      { id: "a1", p: "[redacted]", email: "x@example.test" },
+      { id: "a2", p: null, email: "y@example.test" },
     ]);
-    expect(redacted).toEqual(["accessToken", "encryptedValue", "key", "password", "value"]);
+    expect(redacted).toEqual(["p"]);
   });
 });

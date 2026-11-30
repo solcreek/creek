@@ -20,6 +20,7 @@ import {
   note,
   plain,
   printable,
+  reason,
   UsageError,
   type Values,
 } from "../lib/cli.ts";
@@ -32,13 +33,33 @@ const CREEK_DOMAIN = "bycreek.com";
 
 type Row = Record<string, unknown>;
 
-type Statement = { reader: boolean; readonly: boolean };
-type Database = { exec(sql: string): void; prepare(sql: string): Statement; close(): void };
+type Column = { name: string; table: string | null; column: string | null };
+type Statement = { reader: boolean; readonly: boolean; columns(): Column[] };
+type Database = {
+  exec(sql: string): void;
+  prepare(sql: string): Statement;
+  pragma(sql: string): unknown;
+};
 
-let schema: Database | null = null;
+// Column names whose values are credentials or derived from them: account's
+// access/refresh/id tokens and password, session.token, apikey.key,
+// verification.value, environment_variable.encryptedValue, the OAuth state
+// and PKCE verifier. Erring wide: environment_variable.key (a name) counts
+// too, since apikey.key shares the column name.
+const SECRET =
+  /token|secret|password|passwd|hash|encrypt|cipher|private|salt|credential|verifier|^key$|^value$|^state$/i;
 
-/** An empty database with production's schema: every migration, in order. */
-function schemaDb(): Database {
+type Schema = {
+  db: Database;
+  /** "table.column" of every credential column. */
+  secret: Set<string>;
+  /** Tables that hold one, lower-cased. */
+  tables: string[];
+};
+let schema: Schema | null = null;
+
+/** An empty database with production's schema (every migration, in order), and its credential columns. */
+function loadSchema(): Schema {
   if (schema) return schema;
   let open: new (path: string) => Database;
   try {
@@ -48,48 +69,89 @@ function schemaDb(): Database {
   }
   const db = new open(":memory:");
   const dir = join(CONTROL_PLANE, "drizzle");
-  for (const f of readdirSync(dir)
-    .filter((f) => /^\d{4}.*\.sql$/.test(f))
-    .sort())
-    db.exec(readFileSync(join(dir, f), "utf8"));
-  schema = db;
-  return db;
+  try {
+    for (const f of readdirSync(dir)
+      .filter((f) => /^\d{4}.*\.sql$/.test(f))
+      .sort())
+      db.exec(readFileSync(join(dir, f), "utf8"));
+  } catch (e) {
+    throw new Failure(`could not build the schema from ${dir}: ${reason(e)}`);
+  }
+  const secret = new Set<string>();
+  const tables = new Set<string>();
+  const names = (db.pragma("table_list") as { name: string; type: string; schema: string }[])
+    .filter((t) => t.type === "table" && t.schema === "main" && !t.name.startsWith("sqlite_"))
+    .map((t) => t.name);
+  for (const table of names)
+    for (const c of db.pragma(`table_info("${table.replaceAll('"', '""')}")`) as { name: string }[])
+      if (SECRET.test(c.name)) {
+        secret.add(`${table}.${c.name}`);
+        tables.add(table.toLowerCase());
+      }
+  schema = { db, secret, tables: [...tables] };
+  return schema;
 }
+
+export type Plan = { why: string; redact?: never } | { why: null; redact: string[] };
 
 /**
- * Why `sql` may not be sent, or null when it may: one statement, which SQLite
- * says reads only and returns rows. SQLite's own answer, not a keyword list:
- * `WITH … DELETE`, `PRAGMA x = 1`, `ATTACH`, `BEGIN` and two statements are
- * all refused.
+ * Whether `sql` may be sent and, when it may, which of its result columns to
+ * blank. SQLite decides, not a keyword list:
+ *
+ * - one statement, which SQLite calls read-only and which returns rows: so
+ *   `WITH … DELETE`, `PRAGMA x = 1`, `ATTACH`, `BEGIN` and stacked statements
+ *   are refused;
+ * - every result column named once (rows come back keyed by name);
+ * - a result column SQLite traces to a credential column (through aliases,
+ *   subqueries and CTEs) is blanked;
+ * - SQLite cannot trace an expression's column, nor a compound select's later
+ *   arms: on a statement that names a table holding credentials, either is
+ *   refused, so `substr(password, …)` or `… UNION SELECT password …` cannot
+ *   carry one out under another name.
  */
-export function refusal(sql: string): string | null {
+export function plan(sql: string): Plan {
+  const { db, secret, tables } = loadSchema();
   let stmt: Statement;
   try {
-    stmt = schemaDb().prepare(sql);
+    stmt = db.prepare(sql);
   } catch (e) {
     const m = (e as Error).message;
-    return /more than one statement/i.test(m) ? "one statement at a time" : `SQLite: ${m}`;
+    return { why: /more than one statement/i.test(m) ? "one statement at a time" : `SQLite: ${m}` };
   }
-  if (!stmt.readonly) return "it would write; only reads are sent to production";
-  if (!stmt.reader) return "it returns no rows; only queries are sent to production";
-  return null;
+  if (!stmt.readonly) return { why: "it would write; only reads are sent to production" };
+  if (!stmt.reader) return { why: "it returns no rows; only queries are sent to production" };
+  const columns = stmt.columns();
+  const names = columns.map((c) => c.name);
+  const twice = names.find((n, i) => names.indexOf(n) !== i);
+  if (twice) return { why: `two result columns are named ${twice}; name each column once` };
+  const text = sql.toLowerCase();
+  const touches = tables.filter((t) => new RegExp(`\\b${t}\\b`).test(text));
+  if (touches.length) {
+    if (columns.some((c) => !c.table))
+      return {
+        why: `a computed column over ${touches.join(", ")}, which hold credentials: select their columns directly`,
+      };
+    if (/\b(union|intersect|except)\b/.test(text))
+      return {
+        why: `a compound select over ${touches.join(", ")}, which hold credentials: query them on their own`,
+      };
+  }
+  return {
+    why: null,
+    redact: columns
+      .filter((c) => c.table && secret.has(`${c.table}.${c.column}`))
+      .map((c) => c.name),
+  };
 }
 
-// Columns whose values are credentials or derived from them: account's
-// access/refresh/id tokens and password, session.token, apikey.key,
-// verification.value, environment_variable.encryptedValue, the OAuth state
-// and PKCE verifier. Erring wide: environment_variable.key (a name) is
-// blanked too, since apikey.key shares the column name.
-const SECRET =
-  /token|secret|password|passwd|hash|encrypt|cipher|private|salt|credential|verifier|^key$|^value$|^state$/i;
-
-/** The rows with credential-like columns blanked, and which columns those were. */
-export function redact(rows: Row[]): { rows: Row[]; redacted: string[] } {
+/** The rows with the planned columns blanked, and which of them held a value. */
+export function redact(rows: Row[], columns: string[]): { rows: Row[]; redacted: string[] } {
+  const blank = new Set(columns);
   const hit = new Set<string>();
   const out = rows.map((r) => {
     const o: Row = {};
     for (const [k, v] of Object.entries(r)) {
-      if (SECRET.test(k) && v !== null) {
+      if (blank.has(k) && v !== null) {
         hit.add(k);
         o[k] = "[redacted]";
       } else o[k] = v;
@@ -99,10 +161,10 @@ export function redact(rows: Row[]): { rows: Row[]; redacted: string[] } {
   return { rows: out, redacted: [...hit].sort() };
 }
 
-/** Run read-only statements on production, in order, one wrangler call each. */
-async function query(sql: string): Promise<Row[]> {
-  const why = refusal(sql);
-  if (why) throw new UsageError(`not sent: ${why}`);
+/** One read-only statement on production, with its credential columns blanked. */
+async function query(sql: string): Promise<{ rows: Row[]; redacted: string[] }> {
+  const p = plan(sql);
+  if (p.why !== null) throw new UsageError(`not sent: ${p.why}`);
   const r = await run(
     join(CONTROL_PLANE, "node_modules", ".bin", "wrangler"),
     ["d1", "execute", DATABASE, "--remote", "--json", "--command", sql],
@@ -122,7 +184,10 @@ async function query(sql: string): Promise<Row[]> {
   } catch {
     throw new Failure(`wrangler printed something other than JSON:\n${tail(printable(r.out))}`);
   }
-  return parsed.flatMap((p) => p.results ?? []);
+  return redact(
+    parsed.flatMap((x) => x.results ?? []),
+    p.redact,
+  );
 }
 
 const limitOf = (values: Values) => {
@@ -135,10 +200,10 @@ export async function prodSql(values: Values, args: string[]): Promise<number> {
   const sql = args.join(" ").trim();
   if (!sql) throw new UsageError("SQL: a query to run");
   const limit = limitOf(values);
-  const why = refusal(sql);
-  if (why) throw new UsageError(`not sent: ${why}`);
+  const p = plan(sql);
+  if (p.why !== null) throw new UsageError(`not sent: ${p.why}`);
   note(`» reading production (${DATABASE})`);
-  const { rows, redacted } = redact(await query(sql));
+  const { rows, redacted } = await query(sql);
   const list = capped(rows, limit);
   emit(values, { ...list, redacted }, () =>
     [
@@ -162,7 +227,7 @@ export async function prodProject(values: Values, args: string[]): Promise<numbe
   if (!SLUG.test(slug))
     throw new UsageError(`SLUG: lowercase letters, digits and hyphens (got "${printable(slug)}")`);
   note(`» reading production (${DATABASE}) for project ${slug}`);
-  const projects = await query(
+  const { rows: projects } = await query(
     `SELECT p.id, p.slug, p.framework, p.githubRepo, p.productionBranch, p.productionDeploymentId,
             p.createdAt, p.updatedAt, o.id AS teamId, o.slug AS teamSlug, o.name AS teamName, o.plan,
             d.status AS productionStatus,
@@ -178,15 +243,15 @@ export async function prodProject(values: Values, args: string[]): Promise<numbe
   for (const p of projects) {
     const id = quote(String(p.id));
     const team = quote(String(p.teamId));
-    const people = await query(
+    const { rows: people } = await query(
       `SELECT u.name, u.email, m.role FROM member m JOIN "user" u ON u.id = m.userId
         WHERE m.organizationId = ${team} AND m.role IN ('owner', 'admin') ORDER BY m.role DESC, m.createdAt`,
     );
-    const deployments = await query(
+    const { rows: deployments } = await query(
       `SELECT id, version, status, triggerType, branch, commitSha, failedStep, createdAt
          FROM deployment WHERE projectId = ${id} ORDER BY version DESC LIMIT 5`,
     );
-    const domains = await query(
+    const { rows: domains } = await query(
       `SELECT hostname, status, isPrimary FROM custom_domain WHERE projectId = ${id} ORDER BY createdAt`,
     );
     const { primaryDomain, productionStatus, ...rest } = p;
