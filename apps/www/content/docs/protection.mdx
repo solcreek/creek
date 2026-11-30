@@ -1,0 +1,76 @@
+---
+title: Protection
+description: Put a project behind a sign-in with Cloudflare Access, and let people in with Google.
+---
+
+## Overview
+
+Protection puts a project behind a sign-in page. Creek sets up [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/) in **your own** Cloudflare account, so the sign-in runs on Cloudflare's edge and the seats count against your Zero Trust plan (the Free plan includes 50).
+
+You need:
+
+- Your Cloudflare account connected to the team: **Settings → Connect Cloudflare**.
+- A [custom domain](/docs/custom-domains) on a zone in that account. Access guards custom domains; once protection is on, the project's `*.bycreek.com` addresses serve only its public paths.
+
+## Turn On Protection
+
+In the project, open **Settings → Protection**, click **Protect with Cloudflare Access**, and choose who can sign in:
+
+- **Everyone on this team** — the team's members, kept in step as people join and leave.
+- **Other people's emails** — one per line.
+- **Everyone with an email on these domains** — for example `example.com`.
+
+**Public paths** stay open without a sign-in, along with everything under them (`/health` also opens `/health/live`). Use it for health checks and webhooks.
+
+Click **Turn on protection**. By default people sign in with a one-time PIN sent to their email.
+
+Taking someone off the list keeps them out of the project within 10 seconds. If the connection allows it, Creek also gives back their Zero Trust seat.
+
+## Sign In with Google
+
+With Google sign-in, people skip the PIN and go straight to their Google account. You bring a Google OAuth client of your own; Creek hands it to Cloudflare and does not keep the secret.
+
+Protection has to be on first: the client needs your Zero Trust team domain, which Creek shows once it is set up. Then open **Settings → Protection → Edit → Add Google sign-in**. The form shows the two values you need below, filled in for your account:
+
+| Field | Value |
+|------|------|
+| Authorized JavaScript origin | `https://<your-team>.cloudflareaccess.com` |
+| Authorized redirect URI | `https://<your-team>.cloudflareaccess.com/cdn-cgi/access/callback` |
+
+### Create the OAuth Client
+
+In [Google Cloud Console](https://console.cloud.google.com/):
+
+1. Pick or create a project for it.
+2. Go to **APIs & Services → Credentials**. If there is no consent screen yet, click **Configure Consent Screen**, then **Get started**:
+   - Give the app a name (people see it on Google's sign-in screen) and a support email.
+   - Choose the **Audience**:
+     - **Internal**: only accounts in your Google Workspace. Offered only when the project belongs to a Workspace organization.
+     - **External**: any Google account.
+   - Add contact information, agree to the policy, and click **Create**.
+3. Click **Create OAuth client**, and set **Application type** to **Web application**.
+4. Under **Authorized JavaScript origins** and **Authorized redirect URIs**, add the two values from Creek's form, exactly as shown.
+5. Click **Create**, and copy the **Client ID** and **Client secret**.
+
+An External app starts in **Testing**, where Google lets in only the test users you add. To let in anyone on the list, publish it on the consent screen's **Audience** page. Cloudflare asks only for the person's email and profile, which need no review by Google.
+
+Google may take a few minutes to start accepting a new client.
+
+### Add It in Creek
+
+1. Paste the **Client ID** and **Client secret** into the form, and click **Add Google**.
+2. Google comes back checked as the only way in. Click **Save**.
+
+Now opening the project sends people straight to Google. Whoever signs in still has to be on the list: a Google account alone gets nobody in.
+
+One Google sign-in serves every project protected in the same Cloudflare account. Once it exists, other projects offer it under **How people sign in** instead of asking for a client again.
+
+### Troubleshooting
+
+| Problem | Fix |
+|------|------|
+| Google says `redirect_uri_mismatch` | The redirect URI in Google must match Creek's exactly, including `https://` and `/cdn-cgi/access/callback`. |
+| Google says the app is restricted to its organization | The audience is Internal: sign in with a Workspace account, or switch the audience to External. |
+| Google says access is blocked for an untested user | The External app is still in Testing: add the person as a test user, or publish it. |
+| Signed in to Google, but Access refuses | The email is not on the project's list. Add it, or its domain. |
+| **Add Google sign-in** is not offered | The account already has Google sign-in: choose it under **How people sign in**. |
