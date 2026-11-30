@@ -287,6 +287,10 @@ describe("./dev contract", { timeout: 60_000 }, () => {
     const r = await run(["prod-sql", "SELECT slug FROM project", "--json"]);
     assert.equal(r.code, 1, r.err);
     assert.match(json(r).error, /stub wrangler: a test reached Cloudflare/);
+    // A slug longer than 63 characters exists when the control plane made one: it is looked up.
+    const long = await run(["prod-project", `a${"-b".repeat(40)}`, "--json"]);
+    assert.equal(long.code, 1, long.err);
+    assert.match(json(long).error, /stub wrangler/);
   });
 
   test.concurrent("format refuses a path that is missing or outside the repository before running", async () => {

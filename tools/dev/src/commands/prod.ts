@@ -219,7 +219,9 @@ export async function prodSql(values: Values, args: string[]): Promise<number> {
   return EXIT.ok;
 }
 
-const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+// What the control plane accepts (projects/routes.ts), without its length: a
+// lookup must find every project that exists.
+const SLUG = /^[a-z0-9][a-z0-9-]*$/;
 const quote = (s: string) => `'${s.replaceAll("'", "''")}'`;
 
 /**
