@@ -3,7 +3,8 @@
 // empty copy of the schema (every migration in packages/control-plane/drizzle)
 // with the tables that hold credentials left out, and only a single statement
 // that SQLite calls read-only, that returns rows, and that names no such table
-// is sent.
+// (nor dbstat or sqlite_dbpage, which read tables by a name in a string) is
+// sent.
 //
 // It goes through wrangler with the caller's own Cloudflare login
 // (`wrangler login` or CLOUDFLARE_API_TOKEN), never through api.creek.dev.
@@ -100,10 +101,12 @@ function loadSchema(): Schema {
 export const hiddenTables = () => loadSchema().hidden;
 
 /**
- * Why `sql` may not be sent, or null when it may. SQLite decides, not a
- * keyword list: one statement, which reads only, returns rows, and names no
- * table that holds credentials. So `WITH … DELETE`, `PRAGMA x = 1`, `ATTACH`,
- * `BEGIN`, stacked statements and any mention of a hidden table are refused.
+ * Why `sql` may not be sent, or null when it may. SQLite decides: one
+ * statement, which reads only, returns rows, and names no table that holds
+ * credentials. So `WITH … DELETE`, `PRAGMA x = 1`, `ATTACH`, `BEGIN`, stacked
+ * statements and any mention of a hidden table are refused. One name check
+ * follows, for what the hidden schema cannot stop: the virtual tables that
+ * read any table by a name given in a string (dbstat, sqlite_dbpage).
  */
 export function refusal(sql: string): string | null {
   const { db, hidden } = loadSchema();
