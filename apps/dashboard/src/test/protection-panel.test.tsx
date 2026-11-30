@@ -564,6 +564,8 @@ describe("ProtectionPanel: adding Google sign-in", () => {
     }
     const cached = queryClient.getQueriesData<any>({ predicate: isAccess })[0]![1];
     expect(cached.accountLoginMethods).toHaveLength(2);
+    // Still editing: the missing offer is the form's doing, not a closed form.
+    expect(panel.getByRole("button", { name: "Save" })).toBeInTheDocument();
     expect(panel.queryByRole("button", { name: "Add Google sign-in" })).toBeNull();
   });
 
