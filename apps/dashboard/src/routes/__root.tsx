@@ -1,6 +1,7 @@
 import { createRootRouteWithContext, Outlet } from "@tanstack/react-router";
 import type { QueryClient } from "@tanstack/react-query";
 import { FullScreenErrorFallback } from "@/components/route-error";
+import { useThemeSync } from "@/lib/theme";
 
 interface RouterContext {
   queryClient: QueryClient;
@@ -20,5 +21,8 @@ export const Route = createRootRouteWithContext<RouterContext>()({
 });
 
 function RootLayout() {
+  // Here, not in the user menu: every page (sign-in, creekd's dashboard with
+  // no user menu) keeps the theme applied and follows the OS on "System".
+  useThemeSync();
   return <Outlet />;
 }

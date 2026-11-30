@@ -53,6 +53,16 @@ describe("theme", () => {
     expect(root().style.colorScheme).toBe("dark");
   });
 
+  test("a page without the user menu (sign-in) still follows the system", async () => {
+    const flip = systemPrefers(true);
+    renderDashboardApp("/login");
+    await screen.findByRole("button", { name: /sign in/i });
+
+    expect(root()).toHaveClass("dark");
+    flip(false);
+    expect(root()).not.toHaveClass("dark");
+  });
+
   test("a choice applies at once, is remembered, and no longer follows the system", async () => {
     const flip = systemPrefers(true);
     renderDashboardApp("/projects");

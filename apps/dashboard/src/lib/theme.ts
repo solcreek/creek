@@ -60,9 +60,17 @@ export function setThemePreference(pref: ThemePreference) {
   for (const l of listeners) l();
 }
 
-/** The viewer's preference, kept applied: on "system" it follows changes to the OS setting. */
+/** The viewer's preference, for a control that shows or changes it. */
 export function useThemePreference(): ThemePreference {
-  const pref = useSyncExternalStore(subscribe, getPreference, getPreference);
+  return useSyncExternalStore(subscribe, getPreference, getPreference);
+}
+
+/**
+ * Keeps the preference applied: on "system" it follows changes to the OS
+ * setting. Mounted once, at the root, so it runs on every page.
+ */
+export function useThemeSync() {
+  const pref = useThemePreference();
   useEffect(() => {
     applyTheme(resolveTheme(pref));
     if (pref !== "system" || typeof matchMedia !== "function") return;
@@ -71,7 +79,6 @@ export function useThemePreference(): ThemePreference {
     query.addEventListener("change", onChange);
     return () => query.removeEventListener("change", onChange);
   }, [pref]);
-  return pref;
 }
 
 /** For tests: forget the in-memory preference so the next read comes from storage. */
