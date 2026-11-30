@@ -24,6 +24,7 @@ import {
   listIdentityProviders,
   type LoginMethod,
   createApp,
+  createGoogleLogin,
   createOneTimePin,
   createOrganization,
   deleteApp,
@@ -654,6 +655,66 @@ export async function teamLoginMethods(
     return await listIdentityProviders(await teamToken(env, teamId), accountId);
   } catch {
     return null;
+  }
+}
+
+/** A Google OAuth client's id: `<project number>-<random>.apps.googleusercontent.com`. */
+const GOOGLE_CLIENT_ID = /^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/;
+
+/** The body of a request to add Google sign-in, or why it is refused. */
+export function parseGoogleClient(
+  body: Record<string, unknown>,
+): { ok: true; clientId: string; clientSecret: string } | { ok: false; message: string } {
+  const clientId = typeof body.clientId === "string" ? body.clientId.trim() : "";
+  const clientSecret = typeof body.clientSecret === "string" ? body.clientSecret.trim() : "";
+  if (!GOOGLE_CLIENT_ID.test(clientId)) {
+    return {
+      ok: false,
+      message: "clientId must be a Google OAuth client ID, ending in .apps.googleusercontent.com",
+    };
+  }
+  if (!clientSecret || clientSecret.length > 256 || /\s/.test(clientSecret)) {
+    return { ok: false, message: "clientSecret must be the OAuth client's secret" };
+  }
+  return { ok: true, clientId, clientSecret };
+}
+
+/**
+ * Add Google sign-in to the account a managed setup lives in. The secret
+ * goes to Cloudflare and nowhere else: Creek neither stores nor logs it.
+ * An account that already has a Google login method keeps it (it may be
+ * the customer's own); the caller offers that one instead.
+ */
+export async function addGoogleLogin(
+  env: Env,
+  teamId: string,
+  accountId: string,
+  client: { clientId: string; clientSecret: string },
+): Promise<LoginMethod> {
+  const status = await grantClient(env, teamId).status();
+  if (status && !status.grantedScopes.includes(ORG_WRITE_SCOPE)) {
+    throw new ProvisionError(
+      409,
+      "scope_missing",
+      "Creek may not add login methods to this Cloudflare account. Reconnect Cloudflare (Settings → Cloudflare) and approve every permission Creek asks for.",
+    );
+  }
+  const token = await teamToken(env, teamId);
+  try {
+    const existing = (await listIdentityProviders(token, accountId)).find(
+      (m) => m.type === "google" || m.type === "google-apps",
+    );
+    if (existing) {
+      throw new ProvisionError(
+        409,
+        "login_method_exists",
+        `This Cloudflare account already has Google sign-in ("${existing.name}"): choose it below.`,
+        { loginMethod: existing },
+      );
+    }
+    return await createGoogleLogin(token, accountId, client);
+  } catch (err) {
+    throw fromCloudflare(err);
   }
 }
 

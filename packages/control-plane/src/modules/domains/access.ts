@@ -9,6 +9,8 @@ import {
   ProvisionError,
   TEAM_DOMAIN,
   acquireAccessLease,
+  addGoogleLogin,
+  parseGoogleClient,
   deleteCreated,
   settleSeatReleases,
   teamLoginMethods,
@@ -552,6 +554,79 @@ projectAccess.put(
       // Whose Zero Trust seats this change gave back.
       seatRelease,
     });
+  },
+);
+
+/**
+ * Add Google sign-in to the Cloudflare account a Creek-managed project lives
+ * in, from the customer's own Google OAuth client.
+ *
+ * Body: { clientId, clientSecret }. The client's redirect URI must be
+ * https://<teamDomain>/cdn-cgi/access/callback. Returns { loginMethod }; it
+ * is not offered on the sign-in page until a PUT /access/managed chooses it.
+ * The secret is passed to Cloudflare, never stored or recorded by Creek.
+ */
+projectAccess.post(
+  "/:projectId/access/login-methods/google",
+  requireScopes("domain:write"),
+  requirePermission("domain:manage"),
+  async (c) => {
+    const body = await c.req.json<unknown>().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return c.json({ error: "validation", message: "Expected a JSON object" }, 400);
+    }
+    const client = parseGoogleClient(body as Record<string, unknown>);
+    if (!client.ok) return c.json({ error: "validation", message: client.message }, 400);
+
+    const teamId = c.get("teamId");
+    const project = await resolveProject(c.env.DB, c.req.param("projectId")!, teamId);
+    if (!project) return c.json({ error: "not_found", message: "Project not found" }, 404);
+    let row: AccessRow | null;
+    try {
+      row = await readRow(c.env.DB, project.id);
+    } catch (err) {
+      if (isMissingAccessColumn(err)) return migrationPending(c);
+      throw err;
+    }
+    const managed = readManaged(row?.accessManaged);
+    if (!managed) {
+      return c.json(
+        {
+          error: "not_managed",
+          message: "Let Creek manage this project's protection first",
+        },
+        409,
+      );
+    }
+
+    let loginMethod;
+    try {
+      loginMethod = await addGoogleLogin(c.env, teamId, managed.accountId, client);
+    } catch (err) {
+      if (err instanceof ProvisionError) {
+        return c.json({ error: err.code, message: err.message, ...err.extra }, err.status);
+      }
+      throw err;
+    }
+
+    await recordAudit(
+      c.env.DB,
+      c.get("user"),
+      teamId,
+      {
+        action: "domain.access_login_method_add",
+        resourceType: "project",
+        resourceId: project.id,
+        metadata: {
+          accountId: managed.accountId,
+          loginMethod,
+          clientId: client.clientId,
+        },
+      },
+      c.get("auditCtx"),
+    );
+
+    return c.json({ ok: true, loginMethod });
   },
 );
 

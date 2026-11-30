@@ -12,6 +12,7 @@ export type AuditAction =
   | "domain.access_update"
   | "domain.access_remove"
   | "domain.access_sync"
+  | "domain.access_login_method_add"
   | "domain.remove"
   | "envvar.set"
   | "envvar.delete"

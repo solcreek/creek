@@ -1532,6 +1532,105 @@ describe("choosing the login methods people see", () => {
   });
 });
 
+describe("adding Google sign-in", () => {
+  const CLIENT_ID = "684147386047-abcdefghij0123456789.apps.googleusercontent.com";
+  const SECRET = "GOCSPX-not-a-real-secret";
+  const addGoogle = (body: unknown) =>
+    req("POST", `/projects/${PROJECT_ID}/access/login-methods/google`, body);
+  const posts = () => mutations().filter((c) => c.endsWith("/identity_providers"));
+
+  test("adds a google login method from the customer's client, and keeps no secret", async () => {
+    await connect();
+    expect((await put({ emails: ["a@example.com"] })).status).toBe(200);
+    const res = await addGoogle({ clientId: ` ${CLIENT_ID} `, clientSecret: SECRET });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body.loginMethod).toEqual({
+      id: "33333333-3333-4333-8333-333333333333",
+      name: "Google",
+      type: "google",
+    });
+    expect(cf.idps.at(-1)).toMatchObject({
+      type: "google",
+      config: { client_id: CLIENT_ID, client_secret: SECRET },
+    });
+
+    // Recorded without the secret, which is nowhere in Creek's database.
+    const audit = testEnv.db.db
+      .prepare("SELECT metadata FROM audit_log WHERE action = 'domain.access_login_method_add'")
+      .get() as { metadata: string };
+    expect(JSON.parse(audit.metadata)).toMatchObject({ accountId: ACCOUNT, clientId: CLIENT_ID });
+    expect(audit.metadata).not.toContain(SECRET);
+    expect(JSON.stringify(stored())).not.toContain(SECRET);
+
+    // Offered alone, it is where people go straight to.
+    cf.idps = [OTP, body.loginMethod];
+    expect(
+      (await put({ emails: ["a@example.com"], loginMethods: [body.loginMethod.id] })).status,
+    ).toBe(200);
+    const { appId } = readManaged(stored().accessManaged)!;
+    expect(cf.apps.get(appId)!.body).toMatchObject({
+      allowed_idps: [body.loginMethod.id],
+      auto_redirect_to_identity: true,
+    });
+  });
+
+  test.each([
+    ["no client ID", { clientSecret: SECRET }],
+    ["a client ID that is not Google's", { clientId: "abc", clientSecret: SECRET }],
+    ["no secret", { clientId: CLIENT_ID, clientSecret: "  " }],
+    ["a secret with spaces", { clientId: CLIENT_ID, clientSecret: "two words" }],
+  ])("%s is refused before Cloudflare is asked", async (_name, body) => {
+    await connect();
+    await put({ emails: ["a@example.com"] });
+    const res = await addGoogle(body);
+    expect(res.status).toBe(400);
+    expect(posts()).toEqual([]);
+  });
+
+  test("a project Creek does not manage is refused", async () => {
+    await connect();
+    const res = await addGoogle({ clientId: CLIENT_ID, clientSecret: SECRET });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as any).error).toBe("not_managed");
+    expect(posts()).toEqual([]);
+  });
+
+  test("a grant without access-acct.write is told to reconnect, and nothing is added", async () => {
+    await connect();
+    await put({ emails: ["a@example.com"] });
+    await connect(["access.write", "access-acct.read"]);
+    const res = await addGoogle({ clientId: CLIENT_ID, clientSecret: SECRET });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as any).error).toBe("scope_missing");
+    expect(posts()).toEqual([]);
+  });
+
+  test("an account that already has Google sign-in keeps it, and is pointed to it", async () => {
+    await connect();
+    await put({ emails: ["a@example.com"] });
+    const theirs = {
+      id: "44444444-4444-4444-8444-444444444444",
+      name: "Our Google",
+      type: "google",
+    };
+    cf.idps = [OTP, theirs];
+    const res = await addGoogle({ clientId: CLIENT_ID, clientSecret: SECRET });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "login_method_exists", loginMethod: theirs });
+    expect(posts()).toEqual([]);
+  });
+
+  test("a refusal from Cloudflare is passed on", async () => {
+    await connect();
+    await put({ emails: ["a@example.com"] });
+    cf.fail = { method: "POST", path: /identity_providers$/, status: 400, message: "bad config" };
+    const res = await addGoogle({ clientId: CLIENT_ID, clientSecret: SECRET });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "cloudflare_rejected" });
+  });
+});
+
 describe("lostAccess", () => {
   const managed = (over: Partial<ManagedAccess>): ManagedAccess => ({
     accountId: ACCOUNT,
