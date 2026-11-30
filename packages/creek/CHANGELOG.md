@@ -4,6 +4,12 @@ The umbrella package — re-exports [`@solcreek/cli`](../cli/CHANGELOG.md)
 under the `creek`/`ck`/`crk` binaries and [`@solcreek/runtime`](../runtime)
 under `/react` and `/hono` subpaths.
 
+## 0.4.59
+
+- Bundles [`@solcreek/cli@0.4.59`](../cli/CHANGELOG.md#0459): Next.js
+  deploys use adapter 0.2.26, so pages rendered on demand no longer log
+  `ERR_STREAM_PREMATURE_CLOSE`.
+
 ## 0.4.58
 
 - Bundles [`@solcreek/cli@0.4.58`](../cli/CHANGELOG.md#0458) and requires

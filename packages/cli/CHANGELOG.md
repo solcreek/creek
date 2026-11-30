@@ -1,5 +1,16 @@
 # @solcreek/cli
 
+## 0.4.59
+
+Requires `@solcreek/sdk@0.4.28` (already published).
+
+### Next.js
+
+- **The adapter floor is 0.2.26**: pages rendered on demand no longer log
+  `ERR_STREAM_PREMATURE_CLOSE`. On current workerd, every page not prerendered
+  (dynamic pages and every 404) logged it as an error, though the response was
+  correct. A cached 0.2.25 is reinstalled.
+
 ## 0.4.58
 
 Requires `@solcreek/sdk@0.4.28`. Publish `sdk@0.4.28` before `cli@0.4.58` /
