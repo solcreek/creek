@@ -58,7 +58,9 @@ export function formatTrigger(triggerType: string): string {
     rollback: "Rollback",
     api: "API",
   };
-  return labels[triggerType] ?? triggerType;
+  // Own keys only: the API stores any trigger string, and "constructor" or
+  // "__proto__" must not resolve to a prototype member.
+  return Object.hasOwn(labels, triggerType) ? labels[triggerType] : triggerType;
 }
 
 /**

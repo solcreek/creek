@@ -76,6 +76,14 @@ describe("deployment rows", () => {
     expect(formatTrigger("webhook-x")).toBe("webhook-x");
   });
 
+  test.each(["__proto__", "constructor", "toString", "hasOwnProperty"])(
+    "an inherited name (%s) is shown as itself, never a prototype member",
+    (name) => {
+      // The API stores any trigger string a client sends.
+      expect(formatTrigger(name)).toBe(name);
+    },
+  );
+
   test("active says ready unless production's badge or a rollback record says it", () => {
     const row = (status: string, triggerType = "cli", isProduction = false) => ({
       status,
@@ -123,6 +131,14 @@ describe("status colours", () => {
     }
     expect(statusTone("cancelled")).toBe("neutral");
   });
+
+  test.each(["__proto__", "constructor", "toString"])(
+    "a status named like a prototype member (%s) is neutral",
+    (name) => {
+      expect(statusTone(name)).toBe("neutral");
+      expect(statusDot(name)).toBe(statusDot("stopped"));
+    },
+  );
 
   test("an unknown status is neutral, never uncoloured", () => {
     expect(statusTone("something-new")).toBe("neutral");
