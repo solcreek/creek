@@ -164,9 +164,7 @@ describe("GET /projects", () => {
     );
 
     const res = await req("GET", "/projects");
-    const bySlug = Object.fromEntries(
-      ((await res.json()) as any[]).map((p) => [p.slug, p]),
-    );
+    const bySlug = Object.fromEntries(((await res.json()) as any[]).map((p) => [p.slug, p]));
     expect(bySlug.live.productionUrl).toBe(`https://live-${TEST_TEAM.slug}.bycreek.com`);
     expect(bySlug.live.lastDeployment).toEqual({
       id: "l2",
