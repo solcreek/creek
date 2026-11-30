@@ -200,7 +200,9 @@ export function ProtectionPanel({
         initial={status.protected && status.managed ? status : null}
         bypassPaths={status.protected ? status.bypassPaths : []}
         accounts={accounts}
-        pending={save.isPending}
+        // Adding Google ends by choosing it: a save meanwhile would send the
+        // old choice and close the form before that lands.
+        pending={save.isPending || addGoogle.isPending}
         error={save.error}
         onSubmit={(body) => save.mutate(body)}
         onAddGoogle={async (body) => (await addGoogle.mutateAsync(body)).loginMethod}
