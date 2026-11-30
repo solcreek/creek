@@ -4,6 +4,15 @@ The umbrella package — re-exports [`@solcreek/cli`](../cli/CHANGELOG.md)
 under the `creek`/`ck`/`crk` binaries and [`@solcreek/runtime`](../runtime)
 under `/react` and `/hono` subpaths.
 
+## 0.4.58
+
+- Bundles [`@solcreek/cli@0.4.58`](../cli/CHANGELOG.md#0458) and requires
+  [`@solcreek/sdk@0.4.28`](../sdk/CHANGELOG.md#0428): Next.js builds use the
+  project's own Next and adapter 0.2.25, so pages not prerendered and 404s no
+  longer return 500; `creek doctor --auth`; `creek deploy --path <subdir>`;
+  clearer auth failures; and the primary custom domain as the production URL.
+  Publish `sdk@0.4.28` before `cli@0.4.58` / `creek@0.4.58`.
+
 ## 0.4.57
 
 - Bundles [`@solcreek/cli@0.4.57`](../cli/CHANGELOG.md#0457) and requires
