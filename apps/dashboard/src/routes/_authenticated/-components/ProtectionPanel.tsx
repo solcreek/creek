@@ -714,6 +714,10 @@ function ProtectionForm({
     (m?.loginMethods ?? []).filter((id) => methods.some((x) => x.id === id)),
   );
   const [localError, setLocalError] = useState<string | null>(null);
+  // A choice to show and send: several methods to pick from, or Google just
+  // added and chosen (even as the account's only one: offered alone, it is
+  // what sends people straight to Google).
+  const choosing = methods.length > 1 || googleChosen;
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -722,7 +726,7 @@ function ProtectionForm({
       emailDomains: splitList(domains),
       teamMembers,
       bypassPaths: splitList(paths),
-      ...(methods.length > 1 ? { loginMethods } : {}),
+      ...(choosing ? { loginMethods } : {}),
     };
     if (!body.teamMembers && !body.emails.length && !body.emailDomains.length) {
       setLocalError("Say who can sign in: the team, some emails, or an email domain.");
@@ -797,10 +801,10 @@ function ProtectionForm({
         </div>
       </fieldset>
 
-      {(methods.length > 1 || canAddGoogle) && (
+      {(choosing || canAddGoogle) && (
         <fieldset className="space-y-2">
           <legend className="text-sm font-medium">How people sign in</legend>
-          {methods.length > 1 &&
+          {choosing &&
             methods.map((method) => (
               <label key={method.id} className="flex items-center gap-2 text-sm">
                 <input
@@ -816,7 +820,7 @@ function ProtectionForm({
                 {method.name}
               </label>
             ))}
-          {methods.length > 1 && (
+          {choosing && (
             <p className="text-xs text-muted-foreground">
               With none checked, the sign-in page offers all of them. Check only one, say Google,
               and people go straight to it. The list above still decides who gets in.

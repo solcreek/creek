@@ -466,6 +466,26 @@ describe("ProtectionPanel: adding Google sign-in", () => {
     expect(sent.loginMethods).toEqual([PLAIN_GOOGLE.id]);
   });
 
+  test("an account with no login method listed still gets Google chosen and sent", async () => {
+    let sent: any = null;
+    server.use(
+      http.post(`${ACCESS_URL}/login-methods/google`, () =>
+        HttpResponse.json({ ok: true, loginMethod: PLAIN_GOOGLE }),
+      ),
+      http.put(`${ACCESS_URL}/managed`, async ({ request }) => {
+        sent = await request.json();
+        return HttpResponse.json({ ok: true });
+      }),
+    );
+    const panel = await openForm([]);
+    await fillAndAdd(panel);
+    expect(await panel.findByText(/Google sign-in is ready/)).toBeInTheDocument();
+    expect(panel.getByRole("checkbox", { name: "Google" })).toBeChecked();
+    await userEvent.click(panel.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sent).not.toBeNull());
+    expect(sent.loginMethods).toEqual([PLAIN_GOOGLE.id]);
+  });
+
   test("the form cannot be saved while Google is being added", async () => {
     let finish!: () => void;
     const held = new Promise<void>((r) => (finish = r));
