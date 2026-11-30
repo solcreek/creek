@@ -55,6 +55,8 @@ type Schema = {
   secret: Set<string>;
   /** Tables that hold one, lower-cased. */
   tables: string[];
+  /** Every real table: a column traced anywhere else (json_each, pragma_*) is not a stored column. */
+  real: Set<string>;
 };
 let schema: Schema | null = null;
 
@@ -88,7 +90,7 @@ function loadSchema(): Schema {
         secret.add(`${table}.${c.name}`);
         tables.add(table.toLowerCase());
       }
-  schema = { db, secret, tables: [...tables] };
+  schema = { db, secret, tables: [...tables], real: new Set(names) };
   return schema;
 }
 
@@ -105,12 +107,15 @@ export type Plan = { why: string; redact?: never } | { why: null; redact: string
  * - a result column SQLite traces to a credential column (through aliases,
  *   subqueries and CTEs) is blanked;
  * - SQLite cannot trace an expression's column, nor a compound select's later
- *   arms: on a statement that names a table holding credentials, either is
- *   refused, so `substr(password, …)` or `… UNION SELECT password …` cannot
+ *   arms, and it traces a table-valued function's column (`json_each(…)`) to
+ *   the function, not to what was passed in: on a statement that names a
+ *   table holding credentials, a column not traced to a real table, or a
+ *   compound select, is refused, so `substr(password, …)`,
+ *   `json_each(json_array(password))` or `… UNION SELECT password …` cannot
  *   carry one out under another name.
  */
 export function plan(sql: string): Plan {
-  const { db, secret, tables } = loadSchema();
+  const { db, secret, tables, real } = loadSchema();
   let stmt: Statement;
   try {
     stmt = db.prepare(sql);
@@ -127,7 +132,7 @@ export function plan(sql: string): Plan {
   const text = sql.toLowerCase();
   const touches = tables.filter((t) => new RegExp(`\\b${t}\\b`).test(text));
   if (touches.length) {
-    if (columns.some((c) => !c.table))
+    if (columns.some((c) => !c.table || !real.has(c.table)))
       return {
         why: `a computed column over ${touches.join(", ")}, which hold credentials: select their columns directly`,
       };

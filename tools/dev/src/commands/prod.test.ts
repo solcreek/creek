@@ -64,14 +64,25 @@ describe("credential columns never leave under any name", () => {
     ["SELECT substr(password, 1, 3) AS p FROM account", /computed column over account/],
     ["SELECT password || '' AS p FROM account", /computed column/],
     ["SELECT group_concat(token) AS t FROM session", /computed column over session/],
+    // A table-valued function's column traces to the function, not to its input.
+    [
+      "SELECT value AS v FROM json_each(json_array((SELECT password FROM account LIMIT 1)))",
+      /computed column over account/,
+    ],
+    ["SELECT atom FROM account, json_each(json_array(account.password))", /computed column/],
+    [
+      "SELECT key FROM json_each(json_object((SELECT token FROM session LIMIT 1), 1))",
+      /computed column over session/,
+    ],
     ["SELECT id FROM project UNION SELECT password FROM account", /compound select/],
     ["SELECT id FROM account UNION ALL SELECT password FROM account", /compound select/],
   ])("refuses %s", (sql, reason) => {
     expect(why(sql)).toMatch(reason);
   });
 
-  test("a computed column over tables without credentials is fine", () => {
+  test("a computed column, or a table-valued function, over tables without credentials is fine", () => {
     expect(why("SELECT upper(slug) AS s, count(*) AS n FROM project GROUP BY s")).toBeNull();
+    expect(why("SELECT name FROM pragma_table_info('project')")).toBeNull();
   });
 });
 
