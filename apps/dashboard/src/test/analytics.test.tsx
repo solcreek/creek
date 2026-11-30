@@ -62,7 +62,35 @@ describe("analytics", () => {
     expect(screen.getByText("ok")).toBeInTheDocument();
     // Off is not retried, even with the app's retry: 1.
     expect(metricsCalls).toBe(1);
-    expect(performanceCalls).toBeLessThanOrEqual(1);
+    expect(performanceCalls).toBe(0);
+  });
+
+  test("with traffic, CPU time follows from the performance request", async () => {
+    server.use(
+      withCron(),
+      http.get(`${API_URL}/projects/site/metrics`, () =>
+        HttpResponse.json({
+          period: "24h",
+          totals: { reqs: 10, cachedReqs: 0, invocations: 10, errs: 0 },
+          series: [],
+          httpSeries: null,
+          breakdowns: { method: [], scriptType: [], statusBucket: [] },
+        }),
+      ),
+      http.get(`${API_URL}/projects/site/analytics`, () =>
+        HttpResponse.json({
+          scriptName: "site-team",
+          period: "24h",
+          totals: { requests: 10, errors: 0, subrequests: 0, cpuTimeP50: 1.25, cpuTimeP99: 7.5 },
+          series: [],
+        }),
+      ),
+      http.get(`${API_URL}/projects/site/cron-logs`, () => HttpResponse.json({ invocations: [] })),
+    );
+    renderDashboardApp("/projects/site/analytics");
+
+    expect(await screen.findByText("7.5ms")).toBeInTheDocument();
+    expect(screen.getByText("1.3ms")).toBeInTheDocument();
   });
 
   test("any other failure is still an error with a retry", async () => {

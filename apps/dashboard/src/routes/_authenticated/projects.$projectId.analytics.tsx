@@ -84,8 +84,10 @@ function AnalyticsTab() {
     queryKey: queryKeys.performance(projectId, period),
     queryFn: () => api<PerformanceResponse>(`/projects/${projectId}/analytics?period=${period}`),
     refetchInterval: 60_000,
-    // Same Cloudflare account as traffic: nothing to ask for without it.
-    enabled: !unavailable,
+    // Same Cloudflare account as traffic, and shown only beside traffic: ask
+    // once traffic has answered, so a server without the account (or a
+    // traffic failure) sends no request here at all.
+    enabled: traffic.isSuccess,
   });
 
   // Cron invocation log (only if project has cron triggers)
