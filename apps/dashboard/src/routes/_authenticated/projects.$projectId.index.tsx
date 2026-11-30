@@ -38,8 +38,16 @@ import { BuildLogPanel } from "./-components/BuildLogPanel";
 import { ConnectionError } from "@/components/connection-error";
 import { EmptyFrame, LoadingRows, LoadingState } from "@/components/states";
 import { queryKeys } from "@/lib/query-keys";
-import { formatBytes, formatTimeAgo, formatUptime } from "@/lib/format";
+import {
+  deploymentStatusText,
+  formatBytes,
+  formatDateTime,
+  formatTimeAgo,
+  formatTrigger,
+  formatUptime,
+} from "@/lib/format";
 import { statusBadge, statusDot } from "@/lib/status";
+import { PageSection } from "@/components/page";
 
 export const Route = createFileRoute("/_authenticated/projects/$projectId/")({
   component: ProjectIndexTab,
@@ -64,6 +72,37 @@ interface Deployment {
   createdAt: number;
   productionDeploymentId?: string;
   url: string | null;
+}
+
+/** When, how, and (when it says something) what state: "5m ago · CLI · ready". */
+function DeploymentMeta({
+  deployment: d,
+  isProduction,
+}: {
+  deployment: Deployment;
+  isProduction: boolean;
+}) {
+  const status = deploymentStatusText({
+    status: d.status,
+    triggerType: d.triggerType,
+    isProduction,
+  });
+  return (
+    <p className="mt-0.5 text-xs text-muted-foreground">
+      <time dateTime={new Date(d.createdAt).toISOString()} title={formatDateTime(d.createdAt)}>
+        {formatTimeAgo(d.createdAt)}
+      </time>
+      {" · "}
+      {formatTrigger(d.triggerType)}
+      {status && (
+        <>
+          {" · "}
+          {status}
+          {d.failedStep && ` at ${d.failedStep}`}
+        </>
+      )}
+    </p>
+  );
 }
 
 // Statuses that indicate a deployment is still in flight and should trigger
@@ -174,11 +213,7 @@ function DeploymentsTab() {
 
   if (!deployments?.length) {
     return (
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-medium text-muted-foreground">Deployments</h2>
-          {deployButton}
-        </div>
+      <PageSection title="Deployments" actions={deployButton} className="space-y-4">
         {deployError && <p className="text-sm text-destructive">Deploy failed: {deployError}</p>}
         <EmptyFrame>
           <EmptyHeader>
@@ -199,150 +234,145 @@ function DeploymentsTab() {
             </EmptyContent>
           )}
         </EmptyFrame>
-      </div>
+      </PageSection>
     );
   }
 
   const productionId = project?.productionDeploymentId;
 
   return (
-    <div className="space-y-2">
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-sm font-medium text-muted-foreground">Deployments</h2>
-        {deployButton}
-      </div>
-      {deployError && <p className="text-sm text-destructive">Deploy failed: {deployError}</p>}
-      {deployments.map((d) => {
-        const isProduction = d.id === productionId;
-        const canPromote = d.status === "active" && !isProduction;
+    <PageSection title="Deployments" actions={deployButton}>
+      <div className="space-y-2">
+        {deployError && <p className="text-sm text-destructive">Deploy failed: {deployError}</p>}
+        {deployments.map((d) => {
+          const isProduction = d.id === productionId;
+          const canPromote = d.status === "active" && !isProduction;
 
-        return (
-          <div
-            key={d.id}
-            className={`rounded-lg border p-3 ${
-              d.status === "failed" ? "border-destructive/30 bg-destructive/5" : "border-border"
-            }`}
-          >
-            {/* Stacks on narrow screens: the URL and actions go on a second
+          return (
+            <div
+              key={d.id}
+              className={`rounded-lg border p-3 ${
+                d.status === "failed" ? "border-destructive/30 bg-destructive/5" : "border-border"
+              }`}
+            >
+              {/* Stacks on narrow screens: the URL and actions go on a second
                 line, indented to line up with the text after the status dot. */}
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex min-w-0 items-center gap-3">
-                <span className={`size-2.5 shrink-0 rounded-full ${statusDot(d.status)}`} />
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium">
-                    v{d.version}
-                    {d.branch && <span className="ml-2 text-muted-foreground">{d.branch}</span>}
-                    {d.commitSha &&
-                      (project?.githubRepo ? (
-                        <a
-                          href={`https://github.com/${project.githubRepo}/commit/${d.commitSha}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="ml-2 font-mono text-xs text-muted-foreground hover:text-foreground hover:underline"
-                        >
-                          {d.commitSha.slice(0, 7)}
-                        </a>
-                      ) : (
-                        <span className="ml-2 font-mono text-xs text-muted-foreground">
-                          {d.commitSha.slice(0, 7)}
-                        </span>
-                      ))}
-                    {isProduction && (
-                      <Badge variant="success" className="ml-2">
-                        Production
-                      </Badge>
-                    )}
-                  </p>
-                  {d.commitMessage && (
-                    <p
-                      className="mt-0.5 truncate text-xs text-foreground/80 sm:max-w-md"
-                      title={d.commitMessage}
-                    >
-                      {d.commitMessage.split("\n")[0]}
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className={`size-2.5 shrink-0 rounded-full ${statusDot(d.status)}`} />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium">
+                      v{d.version}
+                      {d.branch && <span className="ml-2 text-muted-foreground">{d.branch}</span>}
+                      {d.commitSha &&
+                        (project?.githubRepo ? (
+                          <a
+                            href={`https://github.com/${project.githubRepo}/commit/${d.commitSha}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="ml-2 font-mono text-xs text-muted-foreground hover:text-foreground hover:underline"
+                          >
+                            {d.commitSha.slice(0, 7)}
+                          </a>
+                        ) : (
+                          <span className="ml-2 font-mono text-xs text-muted-foreground">
+                            {d.commitSha.slice(0, 7)}
+                          </span>
+                        ))}
+                      {isProduction && (
+                        <Badge variant="success" className="ml-2">
+                          Production
+                        </Badge>
+                      )}
                     </p>
+                    {d.commitMessage && (
+                      <p
+                        className="mt-0.5 truncate text-xs text-foreground/80 sm:max-w-md"
+                        title={d.commitMessage}
+                      >
+                        {d.commitMessage.split("\n")[0]}
+                      </p>
+                    )}
+                    <DeploymentMeta deployment={d} isProduction={isProduction} />
+                  </div>
+                </div>
+
+                <div className="flex min-w-0 items-center gap-2 pl-5.5 sm:pl-0">
+                  {d.url && (
+                    <a
+                      href={d.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-w-0 items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                      title={d.url}
+                    >
+                      {/* show the hostname compactly, trimmed */}
+                      <span className="min-w-0 truncate font-mono sm:max-w-[240px]">
+                        {d.url.replace(/^https?:\/\//, "")}
+                      </span>
+                      <ExternalLink className="size-3" />
+                    </a>
                   )}
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    {d.triggerType} &middot; {d.status}
-                    {d.failedStep && ` at ${d.failedStep}`}
-                  </p>
+                  <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+                    {d.id.slice(0, 8)}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    onClick={() => toggleLog(d.id)}
+                    title={openLogs.has(d.id) ? "Hide build log" : "Show build log"}
+                  >
+                    <ScrollText className="size-4" />
+                  </Button>
+                  {canPromote && (
+                    <Menu>
+                      <MenuTrigger
+                        render={
+                          <Button variant="ghost" size="icon-xs">
+                            <MoreHorizontal className="size-4" />
+                          </Button>
+                        }
+                      />
+                      <MenuPopup align="end">
+                        <MenuItem onClick={() => promote.mutate(d.id)} disabled={promote.isPending}>
+                          <ArrowUpCircle className="mr-2 size-4" />
+                          {promote.isPending ? "Promoting..." : "Promote to Production"}
+                        </MenuItem>
+                      </MenuPopup>
+                    </Menu>
+                  )}
                 </div>
               </div>
 
-              <div className="flex min-w-0 items-center gap-2 pl-5.5 sm:pl-0">
-                {d.url && (
-                  <a
-                    href={d.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex min-w-0 items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-                    title={d.url}
-                  >
-                    {/* show the hostname compactly, trimmed */}
-                    <span className="min-w-0 truncate font-mono sm:max-w-[240px]">
-                      {d.url.replace(/^https?:\/\//, "")}
-                    </span>
-                    <ExternalLink className="size-3" />
-                  </a>
-                )}
-                <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
-                  {d.id.slice(0, 8)}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  onClick={() => toggleLog(d.id)}
-                  title={openLogs.has(d.id) ? "Hide build log" : "Show build log"}
-                >
-                  <ScrollText className="size-4" />
-                </Button>
-                {canPromote && (
-                  <Menu>
-                    <MenuTrigger
-                      render={
-                        <Button variant="ghost" size="icon-xs">
-                          <MoreHorizontal className="size-4" />
-                        </Button>
-                      }
-                    />
-                    <MenuPopup align="end">
-                      <MenuItem onClick={() => promote.mutate(d.id)} disabled={promote.isPending}>
-                        <ArrowUpCircle className="mr-2 size-4" />
-                        {promote.isPending ? "Promoting..." : "Promote to Production"}
-                      </MenuItem>
-                    </MenuPopup>
-                  </Menu>
-                )}
-              </div>
-            </div>
-
-            {/* Failed state: inline error details so the user can see what
+              {/* Failed state: inline error details so the user can see what
                 actually broke without having to dig through wrangler tail.
                 failedStep indicates the pipeline phase (building / uploading /
                 provisioning / deploying), errorMessage carries the upstream
                 error text. We keep the same border-styling + red background
                 so it's visually distinct from successful rows above. */}
-            {d.status === "failed" && (d.errorMessage || d.failedStep) && (
-              <div className="mt-3 space-y-1 rounded border border-destructive/20 bg-background/40 p-2.5">
-                {d.failedStep && (
-                  <p className="text-xs font-medium text-destructive">
-                    Failed at <span className="font-mono">{d.failedStep}</span>
-                  </p>
-                )}
-                {d.errorMessage && (
-                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-foreground/80">
-                    {d.errorMessage}
-                  </pre>
-                )}
-              </div>
-            )}
+              {d.status === "failed" && (d.errorMessage || d.failedStep) && (
+                <div className="mt-3 space-y-1 rounded border border-destructive/20 bg-background/40 p-2.5">
+                  {d.failedStep && (
+                    <p className="text-xs font-medium text-destructive">
+                      Failed at <span className="font-mono">{d.failedStep}</span>
+                    </p>
+                  )}
+                  {d.errorMessage && (
+                    <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-foreground/80">
+                      {d.errorMessage}
+                    </pre>
+                  )}
+                </div>
+              )}
 
-            {(openLogs.has(d.id) || d.status === "failed") && (
-              <BuildLogPanel projectId={projectId} deploymentId={d.id} />
-            )}
-          </div>
-        );
-      })}
-    </div>
+              {(openLogs.has(d.id) || d.status === "failed") && (
+                <BuildLogPanel projectId={projectId} deploymentId={d.id} />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </PageSection>
   );
 }
 
