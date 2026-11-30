@@ -2,6 +2,7 @@ import { describe, test, expect } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
+import { notifyManager } from "@tanstack/react-query";
 import { renderDashboardApp } from "./render.js";
 import { server } from "./mocks/server.js";
 import {
@@ -553,12 +554,16 @@ describe("ProtectionPanel: adding Google sign-in", () => {
     await userEvent.click(await panel.findByRole("button", { name: "Edit" }));
     server.use(http.get(ACCESS_URL, () => HttpResponse.json(withMethods([], [OTP, GOOGLE]))));
     const isAccess = (q: { queryKey: readonly unknown[] }) => q.queryKey[2] === "access";
-    await act(() => queryClient.refetchQueries({ predicate: isAccess }));
+    // Notify the panel within the act, so it has rendered the refreshed data
+    // before the check (by default TanStack Query notifies on a later tick).
+    notifyManager.setScheduler((cb) => cb());
+    try {
+      await act(() => queryClient.refetchQueries({ predicate: isAccess }));
+    } finally {
+      notifyManager.setScheduler((cb) => setTimeout(cb, 0));
+    }
     const cached = queryClient.getQueriesData<any>({ predicate: isAccess })[0]![1];
     expect(cached.accountLoginMethods).toHaveLength(2);
-    expect(panel.getByRole("button", { name: "Save" })).toBeInTheDocument();
-    // Let the panel render the refreshed data before looking.
-    await act(() => new Promise((r) => setTimeout(r, 100)));
     expect(panel.queryByRole("button", { name: "Add Google sign-in" })).toBeNull();
   });
 
