@@ -421,7 +421,13 @@ describe("PUT /projects/:id/access/managed", () => {
     ]);
     expect(stored().accessBypassPaths).toBe('["/health","/api/hooks/*"]');
 
-    await put({ emails: ["a@example.com"] });
+    // Left out, they are kept (like loginMethods): a change to the list alone
+    // must not open or close paths.
+    await put({ emails: ["b@example.com"] });
+    expect(stored().accessBypassPaths).toBe('["/health","/api/hooks/*"]');
+    expect(cf.apps.has(bypassAppId!)).toBe(true);
+
+    await put({ emails: ["a@example.com"], bypassPaths: [] });
     expect(cf.apps.has(bypassAppId!)).toBe(false);
     expect(cf.apps.has(appId)).toBe(true);
     expect(readManaged(stored().accessManaged)!.bypassAppId).toBeNull();
