@@ -48,6 +48,7 @@ import {
 } from "@/lib/format";
 import { statusBadge, statusDot } from "@/lib/status";
 import { PageSection } from "@/components/page";
+import { useNow } from "@/lib/use-now";
 
 export const Route = createFileRoute("/_authenticated/projects/$projectId/")({
   component: ProjectIndexTab,
@@ -82,6 +83,7 @@ function DeploymentMeta({
   deployment: Deployment;
   isProduction: boolean;
 }) {
+  const now = useNow();
   const status = deploymentStatusText({
     status: d.status,
     triggerType: d.triggerType,
@@ -90,7 +92,8 @@ function DeploymentMeta({
   return (
     <p className="mt-0.5 text-xs text-muted-foreground">
       <time dateTime={new Date(d.createdAt).toISOString()} title={formatDateTime(d.createdAt)}>
-        {formatTimeAgo(d.createdAt)}
+        {/* Advances on its own: the list stops polling once nothing is in flight. */}
+        {formatTimeAgo(d.createdAt, now)}
       </time>
       {" · "}
       {formatTrigger(d.triggerType)}

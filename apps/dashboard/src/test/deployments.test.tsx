@@ -33,7 +33,9 @@ describe("deployment rows", () => {
         }),
       ),
       http.get(`${API_URL}/projects/site/deployments`, () =>
-        HttpResponse.json([row("dep-2", 2, 5), row("dep-1", 1, 180)]),
+        // Half a minute past each mark: the page's clock is rounded down to a
+        // 15 s tick (lib/use-now.ts), which must not cross a minute here.
+        HttpResponse.json([row("dep-2", 2, 5.5), row("dep-1", 1, 180.5)]),
       ),
     );
     renderDashboardApp("/projects/site");
