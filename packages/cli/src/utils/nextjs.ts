@@ -393,7 +393,13 @@ function installCreekDep(creekDir: string, pkg: string, version: string): boolea
     // workerd dependency ships its platform binary (@cloudflare/workerd-*)
     // as an optionalDependency. Omitting optionals fails the build with
     // "package could not be found, and is needed by workerd".
-    execSync("npm install --no-audit --no-fund --ignore-scripts", {
+    //
+    // --legacy-peer-deps: the adapter's `next` peer must be the project's own
+    // Next.js, found by walking up from .creek/node_modules. Installed here, npm
+    // fetches the latest Next instead, and the worker bundles that version's
+    // runtime internals into a build made with the project's: a 16.2 app got
+    // 16.4's IncrementalCache, and every on-demand render returned 500.
+    execSync("npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps", {
       cwd: creekDir,
       stdio: "pipe",
     });
@@ -401,6 +407,21 @@ function installCreekDep(creekDir: string, pkg: string, version: string): boolea
   } catch {
     return false;
   }
+}
+
+/**
+ * Remove a Next.js that an earlier install put into .creek/node_modules as the
+ * adapter's peer (before installCreekDep passed --legacy-peer-deps). Left in
+ * place it shadows the project's own Next for the adapter, whose worker then
+ * bundles a different version's runtime internals than the build used. A
+ * .creek whose adapter is current is reused without reinstalling, so this is
+ * what clears it there. Returns whether a copy was removed.
+ */
+export function dropCreekNext(cwd: string): boolean {
+  const stray = join(cwd, CREEK_DIR, "node_modules", "next");
+  if (!existsSync(stray)) return false;
+  rmSync(stray, { recursive: true, force: true });
+  return true;
 }
 
 /**
@@ -414,6 +435,7 @@ function installCreekDep(creekDir: string, pkg: string, version: string): boolea
  * CLI dependency that every `npx creek` user would pay for.
  */
 function ensureAdapter(cwd: string): string | null {
+  dropCreekNext(cwd);
   const existing = resolveAdapterPath(cwd, ADAPTER_MIN_VERSION);
   if (existing) return existing;
 
@@ -429,6 +451,8 @@ function ensureAdapter(cwd: string): string | null {
     consola.warn(`  Could not install ${ADAPTER_PKG}`);
     return null;
   }
+  // A lockfile from an earlier install can still carry the peer.
+  dropCreekNext(cwd);
 
   const resolved = resolveAdapterPath(cwd, ADAPTER_MIN_VERSION);
   if (resolved) consola.success(`  ${ADAPTER_PKG} installed`);

@@ -1,9 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  rmSync,
+  utimesSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   adapterOutputBuiltAt,
+  dropCreekNext,
   describeBuildAge,
   NEXT_ADAPTER_BUILD,
   ADAPTER_MIN_VERSION,
@@ -35,6 +44,60 @@ describe("ensurePrismaD1", () => {
     // safety guard: non-Prisma projects never pay for the on-demand dep.
     expect(() => ensurePrismaD1(cwd)).not.toThrow();
     expect(existsSync(join(cwd, ".creek", "package.json"))).toBe(false);
+  });
+});
+
+describe("dropCreekNext (the adapter uses the project's Next)", () => {
+  let cwd: string;
+
+  /** A package dir with a package.json and an index.js. */
+  const pkgAt = (dir: string, name: string, version: string) => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name, version, main: "index.js" }));
+    writeFileSync(join(dir, "index.js"), "");
+  };
+  /**
+   * The Next.js version the adapter in .creek resolves, as the worker bundle
+   * does: the nearest node_modules/next walking up from the adapter. (Walked
+   * here rather than through require.resolve, whose path cache would keep
+   * answering with a copy this test has just removed.)
+   */
+  const nextSeenByAdapter = () => {
+    let dir = join(cwd, ".creek", "node_modules", "@solcreek", "adapter-creek");
+    for (;;) {
+      const pkg = join(dir, "node_modules", "next", "package.json");
+      if (existsSync(pkg)) return JSON.parse(readFileSync(pkg, "utf8")).version;
+      const up = dirname(dir);
+      if (up === dir) return null;
+      dir = up;
+    }
+  };
+
+  beforeEach(() => {
+    cwd = mkdtempSync(join(tmpdir(), "creek-next-peer-"));
+    pkgAt(join(cwd, "node_modules", "next"), "next", "16.2.3");
+    pkgAt(join(cwd, ".creek", "node_modules", "@solcreek", "adapter-creek"), ADAPTER_PKG, "0.2.24");
+  });
+
+  afterEach(() => {
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it("removes the peer copy an earlier install left, so the project's Next is resolved", () => {
+    pkgAt(join(cwd, ".creek", "node_modules", "next"), "next", "16.4.6");
+    expect(nextSeenByAdapter()).toBe("16.4.6"); // shadowed: the bug
+
+    expect(dropCreekNext(cwd)).toBe(true);
+    expect(nextSeenByAdapter()).toBe("16.2.3");
+    // The adapter itself stays.
+    expect(existsSync(join(cwd, ".creek", "node_modules", "@solcreek", "adapter-creek"))).toBe(
+      true,
+    );
+  });
+
+  it("is a no-op when .creek holds no Next", () => {
+    expect(dropCreekNext(cwd)).toBe(false);
+    expect(nextSeenByAdapter()).toBe("16.2.3");
   });
 });
 
