@@ -366,7 +366,8 @@ export const ADAPTER_MIN_VERSION = "0.2.24";
  * Merge a dependency into .creek/package.json without clobbering deps that
  * a previous install (adapter or opennext) may have already written.
  */
-function upsertCreekDep(creekDir: string, pkg: string, version: string): void {
+export function upsertCreekDep(creekDir: string, pkg: string, version: string): void {
+  mkdirSync(creekDir, { recursive: true });
   const pkgPath = join(creekDir, "package.json");
   let manifest: { private?: boolean; dependencies?: Record<string, string> } = {
     private: true,

@@ -25,6 +25,7 @@ import {
   readAdapterEntrypoint,
   resolveAdapterPath,
   semverGte,
+  upsertCreekDep,
 } from "./nextjs";
 
 describe("ensurePrismaD1", () => {
@@ -98,6 +99,36 @@ describe("dropCreekNext (the adapter uses the project's Next)", () => {
   it("is a no-op when .creek holds no Next", () => {
     expect(dropCreekNext(cwd)).toBe(false);
     expect(nextSeenByAdapter()).toBe("16.2.3");
+  });
+});
+
+describe("upsertCreekDep", () => {
+  let cwd: string;
+
+  beforeEach(() => {
+    cwd = mkdtempSync(join(tmpdir(), "creek-upsert-"));
+  });
+
+  afterEach(() => {
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it("creates .creek on a project that has never had one", () => {
+    const creekDir = join(cwd, ".creek");
+    upsertCreekDep(creekDir, "wrangler", "^4.148.0");
+    const manifest = JSON.parse(readFileSync(join(creekDir, "package.json"), "utf8"));
+    expect(manifest.dependencies).toEqual({ wrangler: "^4.148.0" });
+  });
+
+  it("keeps the dependencies already declared", () => {
+    const creekDir = join(cwd, ".creek");
+    upsertCreekDep(creekDir, "wrangler", "^4.148.0");
+    upsertCreekDep(creekDir, "@opennextjs/cloudflare", "^1.18.0");
+    const manifest = JSON.parse(readFileSync(join(creekDir, "package.json"), "utf8"));
+    expect(manifest.dependencies).toEqual({
+      wrangler: "^4.148.0",
+      "@opennextjs/cloudflare": "^1.18.0",
+    });
   });
 });
 
