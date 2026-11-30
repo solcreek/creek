@@ -185,7 +185,7 @@ describe("ProtectionPanel", () => {
     expect(link).toHaveAttribute("target", "_blank");
     const hint = link.closest("p")!;
     // The route (and its list) is cached up to 60 s: never promise the next request.
-    expect(hint).toHaveTextContent("out of this project within a minute");
+    expect(hint).toHaveTextContent("out of this project within 10 seconds");
     expect(hint).toHaveTextContent("Team & Resources → Users");
     expect(hint).toHaveTextContent("Action → Revoke");
     expect(hint).toHaveTextContent("every Access application in this account");
@@ -254,7 +254,7 @@ describe("ProtectionPanel", () => {
     const notYet = await panel.findByText(/Can't sign in until Cloudflare is updated/);
     expect(notYet).toHaveTextContent("new@other.io");
     expect(notYet).not.toHaveTextContent("owner@acme.com");
-    const stillIn = panel.getByText(/No longer on the team: Creek turns them away within 15/);
+    const stillIn = panel.getByText(/No longer on the team: Creek turns them away within 10/);
     expect(stillIn).toHaveTextContent("left@other.io");
     expect(stillIn).not.toHaveTextContent("owner@acme.com");
   });

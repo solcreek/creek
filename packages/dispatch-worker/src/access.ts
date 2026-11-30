@@ -81,7 +81,7 @@ const strings = (v: unknown): string[] | null =>
     : null;
 
 /** Membership answers are reused this long per isolate: the lag of a member leaving. */
-const MEMBERSHIP_TTL_MS = 15 * 1000;
+const MEMBERSHIP_TTL_MS = 10 * 1000;
 const MEMBERSHIP_CACHE_MAX = 1000;
 
 /**
