@@ -35,7 +35,9 @@ const TONES: Record<string, Tone> = {
 };
 
 export function statusTone(status: string): Tone {
-  return TONES[status] ?? "neutral";
+  // Own keys only: a status from the API named like a prototype member
+  // ("constructor") is unknown, so neutral, not a function.
+  return Object.hasOwn(TONES, status) ? TONES[status] : "neutral";
 }
 
 const DOT: Record<Tone, string> = {

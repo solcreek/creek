@@ -1,5 +1,14 @@
 import { describe, expect, test } from "vitest";
-import { formatBytes, formatCount, formatDuration, formatTimeAgo, formatUptime } from "./format";
+import {
+  deploymentStatusText,
+  formatBytes,
+  formatCount,
+  formatDateTime,
+  formatDuration,
+  formatTimeAgo,
+  formatTrigger,
+  formatUptime,
+} from "./format";
 import { statusBadge, statusDot, statusTone } from "./status";
 
 const NOW = Date.UTC(2026, 10, 29, 12, 0, 0);
@@ -59,6 +68,43 @@ describe("formatDuration and formatUptime", () => {
   });
 });
 
+describe("deployment rows", () => {
+  test("triggers read as words; an unknown one as it is", () => {
+    expect(formatTrigger("cli")).toBe("CLI");
+    expect(formatTrigger("github")).toBe("GitHub push");
+    expect(formatTrigger("rollback")).toBe("Rollback");
+    expect(formatTrigger("webhook-x")).toBe("webhook-x");
+  });
+
+  test.each(["__proto__", "constructor", "toString", "hasOwnProperty"])(
+    "an inherited name (%s) is shown as itself, never a prototype member",
+    (name) => {
+      // The API stores any trigger string a client sends.
+      expect(formatTrigger(name)).toBe(name);
+    },
+  );
+
+  test("active says ready unless production's badge or a rollback record says it", () => {
+    const row = (status: string, triggerType = "cli", isProduction = false) => ({
+      status,
+      triggerType,
+      isProduction,
+    });
+    expect(deploymentStatusText(row("active"))).toBe("ready");
+    expect(deploymentStatusText(row("active", "cli", true))).toBeNull();
+    expect(deploymentStatusText(row("active", "rollback"))).toBeNull();
+    expect(deploymentStatusText(row("failed"))).toBe("failed");
+    expect(deploymentStatusText(row("deploying"))).toBe("deploying");
+  });
+
+  test("a full time for the tooltip, empty when unreadable", () => {
+    expect(formatDateTime(NOW)).toBe(
+      new Date(NOW).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" }),
+    );
+    expect(formatDateTime("nope")).toBe("");
+  });
+});
+
 describe("formatCount", () => {
   test.each([
     [950, "950"],
@@ -85,6 +131,14 @@ describe("status colours", () => {
     }
     expect(statusTone("cancelled")).toBe("neutral");
   });
+
+  test.each(["__proto__", "constructor", "toString"])(
+    "a status named like a prototype member (%s) is neutral",
+    (name) => {
+      expect(statusTone(name)).toBe("neutral");
+      expect(statusDot(name)).toBe(statusDot("stopped"));
+    },
+  );
 
   test("an unknown status is neutral, never uncoloured", () => {
     expect(statusTone("something-new")).toBe("neutral");

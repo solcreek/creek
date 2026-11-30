@@ -50,6 +50,43 @@ export function formatUptime(ms: number): string {
   return ms < 1000 ? "—" : formatDuration(ms);
 }
 
+/** What started a deployment, as a person reads it. */
+export function formatTrigger(triggerType: string): string {
+  const labels: Record<string, string> = {
+    cli: "CLI",
+    github: "GitHub push",
+    rollback: "Rollback",
+    api: "API",
+  };
+  // Own keys only: the API stores any trigger string, and "constructor" or
+  // "__proto__" must not resolve to a prototype member.
+  return Object.hasOwn(labels, triggerType) ? labels[triggerType] : triggerType;
+}
+
+/**
+ * A deployment's status as its row says it, or null to say nothing.
+ * "active" alone does not tell production from the rest: production carries
+ * its badge, and any other active deployment is "ready" (served at its own
+ * URL). A rollback row records a rollback and serves nothing: no status.
+ */
+export function deploymentStatusText(d: {
+  status: string;
+  triggerType: string;
+  isProduction: boolean;
+}): string | null {
+  if (d.status !== "active") return d.status;
+  if (d.isProduction || d.triggerType === "rollback") return null;
+  return "ready";
+}
+
+/** "Nov 29, 2026, 14:07:03": a full local time, for a tooltip. */
+export function formatDateTime(when: Date | string | number): string {
+  const t = new Date(when);
+  return Number.isNaN(t.getTime())
+    ? ""
+    : t.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+}
+
 /** "950", "1.5K", "2.3M": request and error counts. */
 export function formatCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
