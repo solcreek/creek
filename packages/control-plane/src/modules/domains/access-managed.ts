@@ -52,7 +52,8 @@ export interface ManagedAccess {
   appliedMemberEmails: string[] | null;
   /**
    * People this list stopped admitting whose Zero Trust seats are not given
-   * back yet. Saved together with the list that dropped them, so a release an
+   * back yet: an email, or `@domain` for everyone a dropped email-domain rule
+   * let in. Saved together with the list that dropped them, so a release an
    * interrupted request never got to is picked up by the next sync. (Stored
    * as pendingRevocations before Creek stopped ending sessions; read either.)
    */
@@ -780,18 +781,23 @@ export interface SeatRelease {
 const NOTHING_RELEASED: SeatRelease = { freed: [], failed: [], skipped: null };
 
 /**
- * The emails an allow-list named before a change and no longer lets in after
- * it: listed emails and (team-member rule) members, minus anyone the new list
- * still admits by email or email domain. Who an email-domain rule let in
- * cannot be listed, so dropping a domain frees no seats.
+ * Who an allow-list let in before a change and no longer lets in after it:
+ * listed emails and (team-member rule) members, minus anyone the new list
+ * still admits by email or email domain, plus `@domain` for each email-domain
+ * rule it dropped. Who a domain rule let in cannot be listed here; the seats
+ * are matched against the account's users when they are given back.
  */
 export function lostAccess(before: ManagedAccess | null, after: ManagedAccess): string[] {
   if (!before) return [];
   const had = new Set([...before.emails, ...(before.appliedMemberEmails ?? [])]);
-  return [...had].filter((e) => !admits(after, e)).sort();
+  const domains = before.emailDomains.filter((d) => !after.emailDomains.includes(d));
+  return [...[...had].filter((e) => !admits(after, e)), ...domains.map((d) => `@${d}`)].sort();
 }
 
-/** Whether a managed allow-list, as last applied, lets this email in. */
+/**
+ * Whether a managed allow-list, as last applied, lets this email in. For a
+ * `@domain` entry: whether the list still lets that whole domain in.
+ */
 export function admits(managed: ManagedAccess, email: string): boolean {
   const e = email.trim().toLowerCase();
   return (
@@ -799,6 +805,11 @@ export function admits(managed: ManagedAccess, email: string): boolean {
     (managed.appliedMemberEmails ?? []).includes(e) ||
     managed.emailDomains.includes(e.slice(e.lastIndexOf("@") + 1))
   );
+}
+
+/** Whether an owed seat release names an email or (`@domain`) a dropped domain rule. */
+function owesDomain(entry: string): boolean {
+  return entry.startsWith("@");
 }
 
 /**
@@ -824,7 +835,7 @@ export async function settleSeatReleases(
       token: await teamToken(env, teamId),
       scopes: (await grantClient(env, teamId).status())?.grantedScopes ?? [],
     };
-    result = await releaseSeats(token, saved.accountId, scopes, pending);
+    result = await releaseSeats(token, saved.accountId, scopes, pending, saved);
   } catch (err) {
     const gone =
       err instanceof ProvisionError &&
@@ -850,25 +861,34 @@ export async function settleSeatReleases(
 
 /**
  * Give back the Access seats these people hold in the customer's account
- * (their Gateway seats stay). A seat is account-wide: someone still allowed
- * into another of the account's applications takes one again on their next
- * sign-in there; nobody is signed out or blocked by this. Someone who holds
- * no seat (never signed in, or already freed) is done, not failed. Never throws.
+ * (their Gateway seats stay). An `@domain` entry stands for every user of
+ * that domain the list `current` no longer lets in: someone the list still
+ * names by email, or as a team member, keeps their seat. A seat is
+ * account-wide: someone still allowed into another of the account's
+ * applications takes one again on their next sign-in there; nobody is signed
+ * out or blocked by this. Someone who holds no seat (never signed in, or
+ * already freed) is done, not failed. Never throws.
  */
 export async function releaseSeats(
   token: string,
   accountId: string,
   scopes: string[],
   emails: string[],
+  current: ManagedAccess,
 ): Promise<SeatRelease> {
   if (!emails.length) return NOTHING_RELEASED;
   if (!scopes.includes(USERS_READ_SCOPE) || !scopes.includes(SEATS_WRITE_SCOPE)) {
     return { freed: [], failed: [], skipped: "scope_missing" };
   }
   try {
-    const wanted = new Set(emails.map((e) => e.toLowerCase()));
+    const owed = emails.map((e) => e.toLowerCase());
+    const wanted = new Set(owed.filter((e) => !owesDomain(e)));
+    const domains = new Set(owed.filter(owesDomain));
+    const owes = (email: string) =>
+      wanted.has(email) ||
+      (domains.has(email.slice(email.lastIndexOf("@"))) && !admits(current, email));
     const holding = (await listAccessUsers(token, accountId)).filter(
-      (u) => u.accessSeat && wanted.has(u.email),
+      (u) => u.accessSeat && owes(u.email),
     );
     await freeAccessSeats(token, accountId, holding);
     return { freed: holding.map((u) => u.email).sort(), failed: [], skipped: null };

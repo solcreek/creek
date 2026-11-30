@@ -1238,6 +1238,60 @@ describe("giving back the seats of people who lose access", () => {
     expect(cf.users.get("member@acme.com")!.access_seat).toBe(true);
   });
 
+  test("dropping an email domain gives back the seats of the people it let in", async () => {
+    cf.users.set("a@acme.com", seated("s-a"));
+    cf.users.set("b@acme.com", seated("s-b", true));
+    cf.users.set("c@partner.io", seated("s-c"));
+    await connect(SEAT_SCOPES);
+    await put({ emails: ["c@partner.io"], emailDomains: ["acme.com"] });
+
+    const res = await put({ emails: ["c@partner.io"] });
+    expect(((await res.json()) as any).seatRelease).toEqual({
+      freed: ["a@acme.com", "b@acme.com"],
+      failed: [],
+      skipped: null,
+    });
+    expect(cf.seatPatches).toEqual([
+      [
+        { seat_uid: "s-a", access_seat: false, gateway_seat: false },
+        { seat_uid: "s-b", access_seat: false, gateway_seat: true },
+      ],
+    ]);
+    expect(cf.users.get("c@partner.io")!.access_seat).toBe(true);
+    expect(pending()).toEqual([]);
+  });
+
+  test("someone of a dropped domain the list still names keeps their seat", async () => {
+    addMember("member@acme.com");
+    cf.users.set("member@acme.com", seated("s-m"));
+    cf.users.set("kept@acme.com", seated("s-k"));
+    cf.users.set("gone@acme.com", seated("s-g"));
+    await connect(SEAT_SCOPES);
+    await put({ teamMembers: true, emailDomains: ["acme.com"] });
+
+    // The domain goes; one person stays by email, one as a team member.
+    const res = await put({ teamMembers: true, emails: ["kept@acme.com"] });
+    expect(((await res.json()) as any).seatRelease.freed).toEqual(["gone@acme.com"]);
+    expect(cf.users.get("member@acme.com")!.access_seat).toBe(true);
+    expect(cf.users.get("kept@acme.com")!.access_seat).toBe(true);
+  });
+
+  test("a dropped domain still owed is let off once the list takes the domain back", async () => {
+    cf.users.set("a@acme.com", seated("s-a"));
+    await connect(SEAT_SCOPES);
+    await put({ emails: ["c@partner.io"], emailDomains: ["acme.com"] });
+    cf.fail = { method: "PATCH", path: /\/seats$/, status: 500 };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await put({ emails: ["c@partner.io"] });
+    expect(pending()).toEqual(["@acme.com"]);
+
+    cf.fail = null;
+    await put({ emails: ["c@partner.io"], emailDomains: ["acme.com"] });
+    expect(pending()).toEqual([]);
+    expect(cf.users.get("a@acme.com")!.access_seat).toBe(true);
+  });
+
   test("someone who never signed in holds no seat, and nothing is sent for them", async () => {
     await connect(SEAT_SCOPES);
     await put({ emails: ["a@partner.io", "b@partner.io"] });
@@ -1660,9 +1714,14 @@ describe("lostAccess", () => {
     expect(lostAccess(before, managed({ emails: ["c@x.io"] }))).toEqual(["b@x.io"]);
   });
 
-  test("dropping an email domain ends no sessions: its people cannot be listed", () => {
+  test("a dropped email domain is owed as @domain: its people are found when seats go back", () => {
+    const before = managed({ emailDomains: ["x.io", "y.io"] });
+    expect(lostAccess(before, managed({ emailDomains: ["y.io"] }))).toEqual(["@x.io"]);
+  });
+
+  test("a domain still on the list is not owed", () => {
     const before = managed({ emailDomains: ["x.io"] });
-    expect(lostAccess(before, managed({ emails: ["c@y.io"] }))).toEqual([]);
+    expect(lostAccess(before, managed({ emailDomains: ["x.io"], emails: ["c@y.io"] }))).toEqual([]);
   });
 });
 
