@@ -8,7 +8,7 @@ import { server } from "./mocks/server.js";
 import {
   splitList,
   type AccessStatus,
-} from "../routes/_authenticated/-components/ProtectionPanel.js";
+} from "../routes/_authenticated/-components/protection/shared.js";
 
 const API_URL = "http://localhost:8787";
 const ACCESS_URL = `${API_URL}/projects/proj-1/access`;
