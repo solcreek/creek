@@ -120,6 +120,12 @@ export function refusal(sql: string): string | null {
   }
   if (!stmt.readonly) return "it would write; only reads are sent to production";
   if (!stmt.reader) return "it returns no rows; only queries are sent to production";
+  // Virtual tables that read any table named in a string, so the hidden
+  // schema cannot stop them: dbstat gives a hidden table's row count and
+  // size. An identifier has no escapes, so naming one needs these letters.
+  const raw = /\b(dbstat|sqlite_dbpage)\b/i.exec(sql)?.[1];
+  if (raw)
+    return `${raw.toLowerCase()} reads tables by name, hidden ones included; prod-sql does not use it`;
   return null;
 }
 

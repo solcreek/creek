@@ -71,4 +71,12 @@ describe("tables that hold credentials are never read", () => {
   ])("refuses %s", (sql) => {
     expect(refusal(sql)).toMatch(/holds credentials; prod-sql does not read it/);
   });
+
+  test.each([
+    "SELECT name, sum(ncell) AS n, sum(payload) AS bytes FROM dbstat WHERE name = 'session' GROUP BY name",
+    'SELECT * FROM "DBSTAT"',
+    "SELECT * FROM main.dbstat",
+  ])("refuses %s: it reads a hidden table by a name in a string", (sql) => {
+    expect(refusal(sql)).toMatch(/dbstat reads tables by name/);
+  });
 });
