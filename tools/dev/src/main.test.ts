@@ -24,11 +24,31 @@ afterAll(() => {
   for (const d of sandboxes) rmSync(d, { recursive: true, force: true });
 });
 
+// Every case's wrangler: a stub that reaches nothing and says so, so a prod-*
+// case the gate failed to stop fails here instead of running on production.
+const stubDir = sandbox();
+const WRANGLER_STUB = join(stubDir, "wrangler");
+writeFileSync(
+  WRANGLER_STUB,
+  '#!/bin/sh\necho "stub wrangler: a test reached Cloudflare" >&2\nexit 97\n',
+  {
+    mode: 0o755,
+  },
+);
+
 function run(args: string[], opts: Opts = {}): Promise<Result> {
   return new Promise((done, fail) => {
     const child = spawn(process.execPath, ["--no-warnings", bin, ...args], {
       cwd: opts.cwd ?? sandbox(),
-      env: { ...process.env, NO_COLOR: "1", CREEK_DEV_HOME: sandbox(), ...opts.env },
+      env: {
+        ...process.env,
+        NO_COLOR: "1",
+        CREEK_DEV_HOME: sandbox(),
+        CREEK_DEV_WRANGLER: WRANGLER_STUB,
+        CLOUDFLARE_API_TOKEN: "",
+        CLOUDFLARE_ACCOUNT_ID: "",
+        ...opts.env,
+      },
     });
     let out = "";
     let err = "";
@@ -261,6 +281,12 @@ describe("./dev contract", { timeout: 60_000 }, () => {
       assert.equal(r.code, code, `owner ${label}: ${r.err}`);
       assert.equal(existsSync(join(runs, "x")), code !== 0);
     }
+  });
+
+  test.concurrent("a prod-* query the gate lets through reaches the stub, never Cloudflare", async () => {
+    const r = await run(["prod-sql", "SELECT slug FROM project", "--json"]);
+    assert.equal(r.code, 1, r.err);
+    assert.match(json(r).error, /stub wrangler: a test reached Cloudflare/);
   });
 
   test.concurrent("format refuses a path that is missing or outside the repository before running", async () => {

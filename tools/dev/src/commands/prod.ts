@@ -161,12 +161,17 @@ export function redact(rows: Row[], columns: string[]): { rows: Row[]; redacted:
   return { rows: out, redacted: [...hit].sort() };
 }
 
+// Tests point this at a stub, so a gate that let a write through could never
+// reach Cloudflare from a test run.
+const WRANGLER =
+  process.env.CREEK_DEV_WRANGLER || join(CONTROL_PLANE, "node_modules", ".bin", "wrangler");
+
 /** One read-only statement on production, with its credential columns blanked. */
 async function query(sql: string): Promise<{ rows: Row[]; redacted: string[] }> {
   const p = plan(sql);
   if (p.why !== null) throw new UsageError(`not sent: ${p.why}`);
   const r = await run(
-    join(CONTROL_PLANE, "node_modules", ".bin", "wrangler"),
+    WRANGLER,
     ["d1", "execute", DATABASE, "--remote", "--json", "--command", sql],
     { cwd: CONTROL_PLANE, mode: "capture" },
   );
