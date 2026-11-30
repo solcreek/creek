@@ -7,10 +7,8 @@ import { server } from "./mocks/server.js";
 import { ApiProvider } from "@/lib/api-context";
 import { authClient } from "../lib/auth.js";
 import { resetAuthStores } from "./auth-stores.js";
-import {
-  DomainsPanel,
-  type CustomDomain,
-} from "../routes/_authenticated/-components/DomainsPanel.js";
+import { DomainsPanel } from "../routes/_authenticated/-components/DomainsPanel.js";
+import type { CustomDomain } from "../routes/_authenticated/-components/domains/shared.js";
 
 const API_URL = "http://localhost:8787";
 const BASE = `${API_URL}/projects/my-site/domains`;
