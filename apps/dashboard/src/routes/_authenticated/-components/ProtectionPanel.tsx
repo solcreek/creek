@@ -698,10 +698,12 @@ function ProtectionForm({
   // with the selection: a refresh while editing must not show a chooser the
   // selection was not made from (an untouched save would then offer all).
   const [methods, setMethods] = useState(() => initial?.accountLoginMethods ?? []);
+  // Whether that list could be read, from the same moment: a refresh that
+  // makes it readable must not offer to add a Google the form cannot see.
+  const [methodsKnown] = useState(() => !!initial?.accountLoginMethods);
   // Google sign-in can be added once Creek manages the setup and can read
   // the account's login methods (so it knows there is none yet).
-  const canAddGoogle =
-    !!initial?.accountLoginMethods && !methods.some((x) => GOOGLE_TYPES.includes(x.type));
+  const canAddGoogle = methodsKnown && !methods.some((x) => GOOGLE_TYPES.includes(x.type));
   const [googleChosen, setGoogleChosen] = useState(false);
   const chooseGoogle = (method: LoginMethod) => {
     setMethods((ms) => (ms.some((x) => x.id === method.id) ? ms : [...ms, method]));

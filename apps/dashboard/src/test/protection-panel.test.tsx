@@ -524,6 +524,24 @@ describe("ProtectionPanel: adding Google sign-in", () => {
     expect(panel.queryByRole("checkbox", { name: "Google" })).toBeNull();
   });
 
+  test("a list that turns readable while editing does not offer it", async () => {
+    // Opened unreadable; the refresh brings a list that has Google already.
+    mock(withMethods([], null));
+    const { queryClient } = renderDashboardApp("/projects/proj-1/settings");
+    const heading = await screen.findByRole("heading", { name: "Protection" });
+    const panel = within(heading.closest("section")!);
+    await userEvent.click(await panel.findByRole("button", { name: "Edit" }));
+    server.use(http.get(ACCESS_URL, () => HttpResponse.json(withMethods([], [OTP, GOOGLE]))));
+    const isAccess = (q: { queryKey: readonly unknown[] }) => q.queryKey[2] === "access";
+    await act(() => queryClient.refetchQueries({ predicate: isAccess }));
+    const cached = queryClient.getQueriesData<any>({ predicate: isAccess })[0]![1];
+    expect(cached.accountLoginMethods).toHaveLength(2);
+    expect(panel.getByRole("button", { name: "Save" })).toBeInTheDocument();
+    // Let the panel render the refreshed data before looking.
+    await act(() => new Promise((r) => setTimeout(r, 100)));
+    expect(panel.queryByRole("button", { name: "Add Google sign-in" })).toBeNull();
+  });
+
   test.each([
     ["the account already signs in with Google", [OTP, GOOGLE]],
     ["the account's login methods cannot be read", null],
