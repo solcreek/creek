@@ -415,6 +415,99 @@ describe("ProtectionPanel", () => {
   });
 });
 
+describe("ProtectionPanel: adding Google sign-in", () => {
+  const PLAIN_GOOGLE = { id: "new-google-id", name: "Google", type: "google" };
+  const CLIENT_ID = "1234-abc.apps.googleusercontent.com";
+
+  async function openForm(all: (typeof OTP)[] | null = [OTP]) {
+    mock(withMethods([], all));
+    const panel = await openPanel();
+    await userEvent.click(await panel.findByRole("button", { name: "Edit" }));
+    return panel;
+  }
+
+  async function fillAndAdd(panel: Awaited<ReturnType<typeof openPanel>>) {
+    await userEvent.click(panel.getByRole("button", { name: "Add Google sign-in" }));
+    await userEvent.type(panel.getByLabelText("Client ID"), CLIENT_ID);
+    await userEvent.type(panel.getByLabelText("Client secret"), "s3cret");
+    await userEvent.click(panel.getByRole("button", { name: "Add Google" }));
+  }
+
+  test("shows the redirect URI, adds Google, and the save sends people straight to it", async () => {
+    let added: any = null;
+    let sent: any = null;
+    server.use(
+      http.post(`${ACCESS_URL}/login-methods/google`, async ({ request }) => {
+        added = await request.json();
+        return HttpResponse.json({ ok: true, loginMethod: PLAIN_GOOGLE });
+      }),
+      http.put(`${ACCESS_URL}/managed`, async ({ request }) => {
+        sent = await request.json();
+        return HttpResponse.json({ ok: true });
+      }),
+    );
+    const panel = await openForm();
+    await userEvent.click(panel.getByRole("button", { name: "Add Google sign-in" }));
+    expect(
+      panel.getByText("https://acme.cloudflareaccess.com/cdn-cgi/access/callback"),
+    ).toBeInTheDocument();
+    await userEvent.type(panel.getByLabelText("Client ID"), CLIENT_ID);
+    await userEvent.type(panel.getByLabelText("Client secret"), "s3cret");
+    await userEvent.click(panel.getByRole("button", { name: "Add Google" }));
+
+    await waitFor(() => expect(added).toEqual({ clientId: CLIENT_ID, clientSecret: "s3cret" }));
+    expect(await panel.findByText(/Google sign-in is ready/)).toBeInTheDocument();
+    expect(panel.getByRole("checkbox", { name: "Google" })).toBeChecked();
+    expect(panel.getByRole("checkbox", { name: "One-time PIN" })).not.toBeChecked();
+    expect(panel.queryByRole("button", { name: "Add Google sign-in" })).toBeNull();
+
+    await userEvent.click(panel.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sent).not.toBeNull());
+    expect(sent.loginMethods).toEqual([PLAIN_GOOGLE.id]);
+  });
+
+  test("an account that has Google sign-in already gets that one chosen", async () => {
+    server.use(
+      http.post(`${ACCESS_URL}/login-methods/google`, () =>
+        HttpResponse.json(
+          {
+            error: "login_method_exists",
+            message: "This Cloudflare account already has Google sign-in",
+            loginMethod: { id: "theirs", name: "Our Google", type: "google" },
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+    const panel = await openForm();
+    await fillAndAdd(panel);
+    expect(await panel.findByRole("checkbox", { name: "Our Google" })).toBeChecked();
+  });
+
+  test("a refusal is shown, and nothing is chosen", async () => {
+    server.use(
+      http.post(`${ACCESS_URL}/login-methods/google`, () =>
+        HttpResponse.json(
+          { error: "scope_missing", message: "Creek may not add login methods" },
+          { status: 409 },
+        ),
+      ),
+    );
+    const panel = await openForm();
+    await fillAndAdd(panel);
+    expect(await panel.findByText(/Creek may not add login methods/)).toBeInTheDocument();
+    expect(panel.queryByRole("checkbox", { name: "Google" })).toBeNull();
+  });
+
+  test.each([
+    ["the account already signs in with Google", [OTP, GOOGLE]],
+    ["the account's login methods cannot be read", null],
+  ])("not offered when %s", async (_name, all) => {
+    const panel = await openForm(all as (typeof OTP)[] | null);
+    expect(panel.queryByRole("button", { name: "Add Google sign-in" })).toBeNull();
+  });
+});
+
 describe("ProtectionPanel: how people sign in", () => {
   test("with no choice saved it offers any login method, naming them", async () => {
     mock(withMethods([]));
@@ -496,7 +589,7 @@ describe("ProtectionPanel: how people sign in", () => {
     );
     const panel = await openPanel();
     await userEvent.click(await panel.findByRole("button", { name: "Edit" }));
-    expect(panel.queryByText("How people sign in")).toBeNull();
+    expect(panel.queryByRole("checkbox", { name: "One-time PIN" })).toBeNull();
     await userEvent.click(panel.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(sent).not.toBeNull());
     return sent;
