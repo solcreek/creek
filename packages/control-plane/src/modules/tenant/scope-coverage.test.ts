@@ -24,6 +24,7 @@ const MANIFEST: Record<string, string> = {
   "POST /builds/:id/logs": "internal + deploy:preview | deploy:production",
   "GET /projects": "project:read",
   "POST /projects": "project:write",
+  "POST /projects/:projectId/access/login-methods/google": "domain:write",
   "GET /projects/:idOrSlug": "project:read",
   "DELETE /projects/:idOrSlug": "project:delete",
   "POST /projects/:projectId/deployments": "deploy:preview | deploy:production",
