@@ -33,9 +33,15 @@ describe("useNow", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  test("changes once per tick", () => {
-    render(<Ago at={T0 - 120_000} />);
-    act(() => vi.advanceTimersByTime(NOW_TICK_MS - 1));
+  test("changes once per tick, even across a re-render between ticks", () => {
+    // 1m 59s ago at T0; T0 is a tick boundary.
+    const { rerender } = render(<Ago at={T0 - 119_000} />);
+    expect(screen.getByText("1m ago")).toBeInTheDocument();
+    // 14 s later, before the next tick: the unrounded clock would read 2m 13s.
+    act(() => vi.advanceTimersByTime(NOW_TICK_MS - 1_000));
+    rerender(<Ago at={T0 - 119_000} />);
+    expect(screen.getByText("1m ago")).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(1_000));
     expect(screen.getByText("2m ago")).toBeInTheDocument();
   });
 });
