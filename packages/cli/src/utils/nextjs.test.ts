@@ -317,9 +317,16 @@ describe("resolveAdapterPath (adapter cache floor)", () => {
     expect(resolveAdapterPath(cwd, "0.2.24")).not.toBeNull(); // the previous floor reused it
   });
 
+  it("rejects a cached 0.2.25, whose on-demand renders log a premature close", () => {
+    // 0.2.26 drops workerd's own 'close' listeners on the ServerResponse.
+    fakeAdapter(join(cwd, ".creek", "node_modules"), "0.2.25");
+    expect(resolveAdapterPath(cwd, ADAPTER_MIN_VERSION)).toBeNull();
+    expect(resolveAdapterPath(cwd, "0.2.25")).not.toBeNull(); // the previous floor reused it
+  });
+
   it("prefers the project node_modules copy over .creek when both pass the floor", () => {
-    fakeAdapter(join(cwd, "node_modules"), "0.2.25");
-    fakeAdapter(join(cwd, ".creek", "node_modules"), "0.2.26");
+    fakeAdapter(join(cwd, "node_modules"), "0.2.26");
+    fakeAdapter(join(cwd, ".creek", "node_modules"), "0.2.27");
     const resolved = resolveAdapterPath(cwd, ADAPTER_MIN_VERSION);
     // node_modules is tried before .creek in the base order.
     expect(resolved).toContain(join("node_modules", "@solcreek", "adapter-creek"));
