@@ -1,5 +1,31 @@
 # @solcreek/sdk
 
+## 0.4.28
+
+### Auth
+
+- **A non-JSON 403 is no longer read as a bad key** (#156). `getSession()`
+  returns null only for a 401 or a JSON 403. A non-JSON 403, such as a
+  Cloudflare WAF or proxy challenge page, now throws, so a caller does not tell
+  the user to log in again.
+- **API errors carry more detail** (#156). The error code falls back to Better
+  Auth's `code` field (e.g. `INVALID_API_KEY`) when `error` is absent. A non-JSON
+  response records `{ nonJson: true, contentType, cfRay, cfMitigated }` in
+  `CreekApiError.details`.
+
+### Deployments
+
+- **`DeploymentView` and `DeploymentStatusResponse` name the custom domains**
+  (#156): optional `defaultUrl`, `primaryDomain` and `customDomains`. When
+  production has an active primary custom domain, `url` is that domain and
+  `defaultUrl` is the `{slug}-{team}` URL.
+
+### Triggers
+
+- **`updateCronTriggers` / `updateTriggers` return `TriggersUpdate`**, which adds
+  `cronRequiresRedeploy` (#174): the schedules are saved but will not run until
+  the project is redeployed.
+
 ## 0.4.27
 
 ### Security

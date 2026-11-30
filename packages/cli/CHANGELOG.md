@@ -1,5 +1,48 @@
 # @solcreek/cli
 
+## 0.4.58
+
+Requires `@solcreek/sdk@0.4.28`. Publish `sdk@0.4.28` before `cli@0.4.58` /
+`creek@0.4.58`.
+
+### Next.js
+
+- **A Next.js build uses the project's own Next** (#217). The adapter was
+  installed into `.creek` with its `next` peer, so npm added the latest Next
+  there, and the worker bundled that version's runtime into a build made with
+  the project's. A Next 16.2 app got 16.4's cache, and every page not
+  prerendered, 404s included, returned 500. `.creek` now installs no peers, and
+  a `next` an earlier install left there is removed.
+- **The adapter floor is 0.2.25**: on-demand renders and 404s work on Next 16.4.
+  A cached 0.2.24 is reinstalled.
+- **The OpenNext path (Next below 16.2.3) declares `wrangler` in `.creek`**,
+  since peers are no longer installed there.
+
+### Auth
+
+- **`creek doctor --auth`** (#159) checks a deploy's auth without deploying: the
+  token's source and format, the session, the key, the project, and the
+  `project:read` / `deploy:production` scopes (`project:write` with `--prod` for
+  a new project). `--json` for CI.
+- **Clearer auth failures** (#156, #166). A badly pasted token (a newline,
+  quotes, surrounding whitespace, JSON) is reported without echoing it. A token
+  that cannot be sent at all is refused before any request, in every command. A
+  non-JSON 403 from an edge or proxy block is reported as `edge_blocked`, not as
+  an invalid key. A rejected `CREEK_TOKEN` gets advice about that variable
+  instead of `creek login`.
+
+### Deploy
+
+- **`creek deploy --path <subdir>`** (#158) deploys a monorepo subproject from
+  the repository root, including `--dry-run`, `--prod`, `--sandbox` and
+  `--from-github`.
+- **`--skip-build` timings are separate** (#158): `buildSkipped`, `buildTimeS`
+  (null when no build ran) and `deployTimeS`. A build output with no deployable
+  files fails with `nothing_to_deploy` before a project is created.
+- **The production URL is the primary custom domain** (#156) when one is active:
+  `creek deploy` prints it with the default URL beside it, and `--json` adds
+  `defaultUrl`, `primaryDomain` and `customDomains`.
+
 ## 0.4.57
 
 Requires `@solcreek/sdk@0.4.27`. Publish `sdk@0.4.27` before `cli@0.4.57` /
