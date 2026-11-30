@@ -61,3 +61,14 @@ export const statusDot = (status: string) => DOT[statusTone(status)];
 
 /** Background, text and border classes of a status badge. */
 export const statusBadge = (status: string) => BADGE[statusTone(status)];
+
+const TEXT: Record<Tone, string> = {
+  success: "text-success-foreground",
+  warning: "text-warning-foreground",
+  info: "text-info-foreground",
+  danger: "text-destructive-foreground",
+  neutral: "text-muted-foreground",
+};
+
+/** Text colour of a status word set inline in a sentence. */
+export const statusText = (status: string) => TEXT[statusTone(status)];

@@ -64,7 +64,20 @@ interface ListAppsResponse {
   apps: AppView[];
 }
 
-export async function listApps(): Promise<AppView[]> {
+/** A list row: the app, plus what only the hosted API knows about it. */
+export interface AppListItem extends AppView {
+  /** Where production is served; null while nothing active is. */
+  url?: string | null;
+  /** The newest deployment, whatever its outcome; null before the first. */
+  lastDeployment?: {
+    id: string;
+    status: string;
+    triggerType: string;
+    createdAt: number;
+  } | null;
+}
+
+export async function listApps(): Promise<AppListItem[]> {
   if (MODE === "creekd") {
     const resp = await creekdFetch<ListAppsResponse>("/v1/apps");
     return resp.apps ?? [];
@@ -75,9 +88,13 @@ export async function listApps(): Promise<AppView[]> {
       slug: string;
       framework: string | null;
       productionDeploymentId: string | null;
+      productionUrl?: string | null;
+      lastDeployment?: AppListItem["lastDeployment"];
     }>
   >("/projects");
   return projects.map((p) => ({
+    url: p.productionUrl ?? null,
+    lastDeployment: p.lastDeployment ?? null,
     id: p.slug, // hosted routes and API paths key on the slug
     command: "",
     port: 0,

@@ -1,9 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { listApps, stopApp, restartApp, type AppView } from "@/lib/adapter";
+import { listApps, stopApp, restartApp, type AppListItem } from "@/lib/adapter";
 import { useApiMode, useFeatures } from "@/lib/api-context";
 import { NewProjectDialog } from "@/components/new-project-dialog";
-import { Folder, RotateCw, Square, Loader2 } from "lucide-react";
+import { ExternalLink, Folder, RotateCw, Square, Loader2 } from "lucide-react";
 import { Button } from "@solcreek/ui/components/button";
 import {
   EmptyContent,
@@ -16,8 +16,9 @@ import { ConnectionError } from "@/components/connection-error";
 import { Page, PageHeader } from "@/components/page";
 import { EmptyFrame, LoadingRows } from "@/components/states";
 import { queryKeys } from "@/lib/query-keys";
-import { formatUptime } from "@/lib/format";
-import { statusDot } from "@/lib/status";
+import { formatDateTime, formatTimeAgo, formatTrigger, formatUptime } from "@/lib/format";
+import { statusDot, statusText } from "@/lib/status";
+import { useNow } from "@/lib/use-now";
 
 export const Route = createFileRoute("/_authenticated/projects/")({
   component: ProjectsListPage,
@@ -118,7 +119,7 @@ function AppRow({
   isRestarting,
   isStopping,
 }: {
-  app: AppView;
+  app: AppListItem;
   mode: string;
   onRestart: (id: string) => void;
   onStop: (id: string) => void;
@@ -128,17 +129,35 @@ function AppRow({
   const status = String(app.status);
 
   return (
-    <div className="flex items-center justify-between rounded-lg border border-border p-4 transition-colors hover:bg-card">
-      <Link
-        to="/projects/$projectId"
-        params={{ projectId: app.id }}
-        className="flex min-w-0 flex-1 items-center gap-3"
-      >
+    // The whole row opens the project (the name's link stretches over it);
+    // the production URL sits above that and opens the site instead.
+    <div className="relative flex items-center justify-between gap-4 rounded-lg border border-border p-4 transition-colors hover:bg-card">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
         <span className={`size-2.5 shrink-0 rounded-full ${statusDot(status)}`} />
         <div className="min-w-0">
-          <p className="font-medium">{app.id}</p>
-          <p className="text-sm text-muted-foreground">
-            {app.runtime ?? "—"}
+          <Link
+            to="/projects/$projectId"
+            params={{ projectId: app.id }}
+            className="font-medium after:absolute after:inset-0 after:rounded-lg"
+          >
+            {app.id}
+          </Link>
+          <p className="flex min-w-0 items-center gap-1 text-sm text-muted-foreground">
+            {app.runtime && <span className="shrink-0">{app.runtime}</span>}
+            {app.runtime && app.url && <span aria-hidden>·</span>}
+            {app.url && (
+              // Long hostnames shorten from the end; the icon always shows.
+              <a
+                href={app.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="relative z-10 flex min-w-0 items-center gap-1 hover:text-foreground hover:underline"
+              >
+                <span className="truncate">{app.url.replace(/^https?:\/\//, "")}</span>
+                <ExternalLink className="size-3 shrink-0" aria-hidden />
+              </a>
+            )}
+            {!app.runtime && !app.url && "—"}
             {mode === "creekd" && app.uptime_ms > 0 && (
               <span className="ml-2">{formatUptime(app.uptime_ms)}</span>
             )}
@@ -147,10 +166,10 @@ function AppRow({
             )}
           </p>
         </div>
-      </Link>
+      </div>
 
       {mode === "creekd" && (
-        <div className="flex items-center gap-1">
+        <div className="relative z-10 flex items-center gap-1">
           <Button
             variant="ghost"
             size="icon-xs"
@@ -186,14 +205,27 @@ function AppRow({
         </div>
       )}
 
-      {mode === "hosted" && (
-        <div className="text-right text-sm text-muted-foreground">
-          <span className="inline-flex items-center gap-1">
-            <span className={`size-2 rounded-full ${statusDot(status)}`} />
-            {status === "running" ? "Live" : "Not deployed"}
-          </span>
-        </div>
-      )}
+      {mode === "hosted" && <LastDeployment deployment={app.lastDeployment ?? null} />}
     </div>
+  );
+}
+
+/** When the project last deployed, how, and its outcome unless that is plain success. */
+function LastDeployment({ deployment: d }: { deployment: AppListItem["lastDeployment"] }) {
+  const now = useNow();
+  if (!d) return <p className="shrink-0 text-sm text-muted-foreground">Not deployed</p>;
+  return (
+    <p className="shrink-0 text-right text-sm text-muted-foreground">
+      <time dateTime={new Date(d.createdAt).toISOString()} title={formatDateTime(d.createdAt)}>
+        {formatTimeAgo(d.createdAt, now)}
+      </time>
+      <span className="hidden sm:inline"> · {formatTrigger(d.triggerType)}</span>
+      {d.status !== "active" && (
+        <>
+          {" · "}
+          <span className={statusText(d.status)}>{d.status}</span>
+        </>
+      )}
+    </p>
   );
 }

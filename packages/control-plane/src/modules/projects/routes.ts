@@ -7,6 +7,7 @@ import { projectCleanupStatement } from "../resources/service.js";
 import { requirePermission } from "../tenant/permissions.js";
 import { resolveProject } from "../tenant/resolve-project.js";
 import { requireScopes } from "../tenant/scope-guard.js";
+import { isMissingPrimaryColumn } from "../domains/primary.js";
 import {
   acquireAccessLease,
   managedAccessOf,
@@ -29,13 +30,63 @@ const projects = new Hono<ProjectEnv>();
 
 projects.get("/", requireScopes("project:read"), async (c) => {
   const teamId = c.get("teamId");
-  const rows = await c.env.DB.prepare(
-    "SELECT * FROM project WHERE organizationId = ? ORDER BY updatedAt DESC",
-  )
-    .bind(teamId)
-    .all();
+  const teamSlug = c.get("teamSlug");
+  // One query for the whole list: each project with what production serves
+  // and its newest deployment, so a list row needs no request of its own.
+  const list = (primaryDomain: string) =>
+    c.env.DB.prepare(
+      `SELECT p.*,
+         (SELECT d.status FROM deployment d WHERE d.id = p.productionDeploymentId)
+           AS _productionStatus,
+         ${primaryDomain} AS _primaryDomain,
+         (SELECT json_object('id', d.id, 'status', d.status,
+                             'triggerType', d.triggerType, 'createdAt', d.createdAt)
+           FROM deployment d WHERE d.projectId = p.id
+           ORDER BY d.version DESC LIMIT 1) AS _lastDeployment
+       FROM project p WHERE p.organizationId = ? ORDER BY p.updatedAt DESC`,
+    )
+      .bind(teamId)
+      .all<
+        Record<string, unknown> & {
+          slug: string;
+          _productionStatus: string | null;
+          _primaryDomain: string | null;
+          _lastDeployment: string | null;
+        }
+      >();
+  let rows;
+  try {
+    rows = await list(
+      `(SELECT cd.hostname FROM custom_domain cd
+         WHERE cd.projectId = p.id AND cd.status = 'active' AND cd.isPrimary = 1
+         LIMIT 1)`,
+    );
+  } catch (err) {
+    // Before migration 0014 there is no primary domain: the list still
+    // answers, with the default hostname (domains/primary.ts).
+    if (!isMissingPrimaryColumn(err)) throw err;
+    rows = await list("NULL");
+  }
 
-  return c.json(rows.results);
+  return c.json(
+    (rows.results ?? []).map(({ _productionStatus, _primaryDomain, _lastDeployment, ...p }) => ({
+      ...p,
+      // The same address the deployments list gives production: the primary
+      // custom domain when one is active, else {slug}-{team}.{domain}.
+      productionUrl:
+        _productionStatus === "active"
+          ? `https://${_primaryDomain ?? `${p.slug}-${teamSlug}.${c.env.CREEK_DOMAIN}`}`
+          : null,
+      lastDeployment: _lastDeployment
+        ? (JSON.parse(_lastDeployment) as {
+            id: string;
+            status: string;
+            triggerType: string;
+            createdAt: number;
+          })
+        : null,
+    })),
+  );
 });
 
 projects.post(

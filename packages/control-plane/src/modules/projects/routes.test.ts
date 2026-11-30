@@ -139,6 +139,78 @@ describe("GET /projects", () => {
     expect(json).toHaveLength(2);
   });
 
+  test("each project carries its production URL and newest deployment", async () => {
+    const live = seedProject(testEnv, "live");
+    const custom = seedProject(testEnv, "custom");
+    const failing = seedProject(testEnv, "failing");
+    seedProject(testEnv, "fresh");
+    const dep = (id: string, projectId: string, version: number, status: string, at: number) =>
+      testEnv.db.db.exec(
+        `INSERT INTO deployment (id, projectId, version, status, triggerType, createdAt, updatedAt)
+         VALUES ('${id}', '${projectId}', ${version}, '${status}', 'github', ${at}, ${at})`,
+      );
+    dep("l1", live, 1, "active", 1000);
+    dep("l2", live, 2, "active", 2000);
+    dep("c1", custom, 1, "active", 1000);
+    dep("f1", failing, 1, "active", 1000);
+    dep("f2", failing, 2, "failed", 3000);
+    testEnv.db.db.exec(
+      `UPDATE project SET productionDeploymentId = 'l2' WHERE id = '${live}';
+       UPDATE project SET productionDeploymentId = 'c1' WHERE id = '${custom}';
+       UPDATE project SET productionDeploymentId = 'f2' WHERE id = '${failing}';
+       INSERT INTO custom_domain (id, projectId, hostname, status, isPrimary, createdAt)
+         VALUES ('cd1', '${custom}', 'www.example.test', 'active', 1, 0),
+                ('cd2', '${live}', 'pending.example.test', 'pending', 1, 0);`,
+    );
+
+    const res = await req("GET", "/projects");
+    const bySlug = Object.fromEntries(((await res.json()) as any[]).map((p) => [p.slug, p]));
+    expect(bySlug.live.productionUrl).toBe(`https://live-${TEST_TEAM.slug}.bycreek.com`);
+    expect(bySlug.live.lastDeployment).toEqual({
+      id: "l2",
+      status: "active",
+      triggerType: "github",
+      createdAt: 2000,
+    });
+    expect(bySlug.custom.productionUrl).toBe("https://www.example.test");
+    // A pointer to a deployment that is not active serves nothing to link to.
+    expect(bySlug.failing.productionUrl).toBeNull();
+    expect(bySlug.failing.lastDeployment.status).toBe("failed");
+    expect(bySlug.fresh.productionUrl).toBeNull();
+    expect(bySlug.fresh.lastDeployment).toBeNull();
+    expect(bySlug.live).not.toHaveProperty("_lastDeployment");
+  });
+
+  test("a project's newest deployment is read by index, not by sorting its history", () => {
+    const plan = (
+      testEnv.db.db
+        .prepare(
+          `EXPLAIN QUERY PLAN SELECT id FROM deployment WHERE projectId = ?
+           ORDER BY version DESC LIMIT 1`,
+        )
+        .all("p") as { detail: string }[]
+    ).map((r) => r.detail);
+    expect(plan.join("\n")).toContain("idx_deployment_project_version");
+    expect(plan.join("\n")).not.toContain("TEMP B-TREE");
+  });
+
+  test("before migration 0014 (no primary domain) it still lists, with the default URL", async () => {
+    const id = seedProject(testEnv, "live");
+    testEnv.db.db.exec(
+      `INSERT INTO deployment (id, projectId, version, status, triggerType, createdAt, updatedAt)
+         VALUES ('l1', '${id}', 1, 'active', 'cli', 1000, 1000);
+       UPDATE project SET productionDeploymentId = 'l1' WHERE id = '${id}';
+       DROP INDEX idx_custom_domain_primary;
+       ALTER TABLE custom_domain DROP COLUMN isPrimary;`,
+    );
+
+    const res = await req("GET", "/projects");
+    expect(res.status).toBe(200);
+    const [p] = (await res.json()) as any[];
+    expect(p.productionUrl).toBe(`https://live-${TEST_TEAM.slug}.bycreek.com`);
+    expect(p.lastDeployment.id).toBe("l1");
+  });
+
   test("returns empty array when no projects", async () => {
     const res = await req("GET", "/projects");
     expect(res.status).toBe(200);

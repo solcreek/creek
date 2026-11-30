@@ -219,6 +219,8 @@ export const deployment = sqliteTable(
   (table) => [
     index("idx_deployment_project").on(table.projectId),
     index("idx_deployment_branch").on(table.projectId, table.branch),
+    // Newest first per project: the project and deployment lists (0021).
+    index("idx_deployment_project_version").on(table.projectId, table.version),
   ],
 );
 
