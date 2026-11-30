@@ -28,7 +28,11 @@ let d1Calls: string[];
 
 interface MockOptions {
   orgs?: Array<{ slug: string; plan: string }>;
-  productionDeployments?: Record<string, { productionDeploymentId: string | null }>;
+  /** Rows by `project|team`; extra columns (Access settings) pass through. */
+  productionDeployments?: Record<
+    string,
+    { productionDeploymentId: string | null } & Record<string, unknown>
+  >;
   customDomains?: Record<string, { slug: string; team_slug: string; plan: string }>;
   /** When true, every statement rejects. */
   down?: boolean;
@@ -181,6 +185,34 @@ describe("staleness is bounded", () => {
     expect(d1Calls).toEqual([]);
 
     vi.setSystemTime(new Date("2026-07-31T00:01:01Z")); // past it
+    await worker.fetch(new Request(PROD), env);
+    expect(d1Calls).toContain("production");
+  });
+
+  test("a protected project's entry is reread within 10 s: its allow-list lives there", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-07-31T00:00:00Z"));
+    const env = makeEnv(
+      createMockD1({
+        productionDeployments: {
+          "site|acme": {
+            productionDeploymentId: "dep_1",
+            accessTeamDomain: "acme.cloudflareaccess.com",
+            accessAud: "a".repeat(64),
+            accessBypassPaths: null,
+          },
+        },
+      }),
+    );
+
+    await worker.fetch(new Request(PROD), env);
+    d1Calls = [];
+
+    vi.setSystemTime(new Date("2026-07-31T00:00:09Z")); // still inside the window
+    await worker.fetch(new Request(PROD), env);
+    expect(d1Calls).toEqual([]);
+
+    vi.setSystemTime(new Date("2026-07-31T00:00:11Z")); // past it, long before a minute
     await worker.fetch(new Request(PROD), env);
     expect(d1Calls).toContain("production");
   });

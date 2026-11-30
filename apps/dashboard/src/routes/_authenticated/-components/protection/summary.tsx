@@ -235,7 +235,7 @@ export function ManagedSummary({
 /**
  * Taking someone off the list (or the team) is what keeps them out of this
  * project: Creek checks every request against it, as cached with the route
- * (dispatch worker ROUTE_CACHE_TTL, 60 s). Ending their sessions at
+ * (dispatch worker PROTECTED_ROUTE_CACHE_TTL, 10 s). Ending their sessions at
  * once is a different act, for a lost laptop or a stolen account, and only
  * the customer can do it: Cloudflare can sign one person out of every Access
  * application in the account, never out of just this one, so Creek does not
@@ -244,7 +244,7 @@ export function ManagedSummary({
 function RevokeHint({ accountId }: { accountId: string }) {
   return (
     <p className="text-xs text-muted-foreground">
-      Taking someone off this list keeps them out of this project within a minute. To end their
+      Taking someone off this list keeps them out of this project within 10 seconds. To end their
       sign-in everywhere at once, for example after a lost laptop or a stolen account, revoke them
       in{" "}
       <a
@@ -308,7 +308,7 @@ function listedByRule(email: string, emails: string[], domains: string[]): boole
  * Until Cloudflare is updated, it signs in the members of the last sync: name
  * who is a member but cannot sign in yet, and who left and can still sign in
  * to Cloudflare, though the dispatch worker turns them away (it checks the
- * team as it is now, cached 15 s, PR #184). Someone an email or domain rule
+ * team as it is now, cached 10 s, PR #184). Someone an email or domain rule
  * names is let in either way, so neither line names them.
  */
 function MemberDrift({
@@ -333,7 +333,7 @@ function MemberDrift({
       )}
       {stillIn.length > 0 && (
         <span className="block text-xs text-warning-foreground">
-          No longer on the team: Creek turns them away within 15 seconds, though Cloudflare still
+          No longer on the team: Creek turns them away within 10 seconds, though Cloudflare still
           lets them sign in until it is updated:{" "}
           <span className="font-mono">{stillIn.join(", ")}</span>
         </span>

@@ -125,6 +125,13 @@ async function getTeams(db: D1Database): Promise<TeamInfo[]> {
 // noindex) rides in the same entry, so it costs no lookup of its own and a
 // change to it lands within the same minute.
 const ROUTE_CACHE_TTL = 60 * 1000;
+/**
+ * A protected project's entry carries its Access allow-list, and the list is
+ * what keeps out someone taken off it (their Cloudflare session lives on), so
+ * it is reread sooner: removing a person lands within this window. Only
+ * protected projects pay the extra D1 round trips.
+ */
+const PROTECTED_ROUTE_CACHE_TTL = 10 * 1000;
 /** Bounds isolate memory; hostnames are attacker-suppliable. */
 const ROUTE_CACHE_MAX = 2000;
 
@@ -159,8 +166,9 @@ interface ResolvedRoute {
   noindex: boolean;
   /**
    * The project's Cloudflare Access settings, or null when it is not
-   * protected. Cached with the route, so turning protection on or off takes
-   * effect within ROUTE_CACHE_TTL.
+   * protected. Cached with the route: turning protection on takes effect
+   * within ROUTE_CACHE_TTL, any change to it after that (the allow-list, or
+   * turning it off) within PROTECTED_ROUTE_CACHE_TTL.
    */
   access: AccessConfig | null;
 }
@@ -192,7 +200,7 @@ function cacheRoute(
     ...route,
     plan,
     isCustomDomain,
-    expires: Date.now() + ROUTE_CACHE_TTL,
+    expires: Date.now() + (route.access ? PROTECTED_ROUTE_CACHE_TTL : ROUTE_CACHE_TTL),
   });
 }
 

@@ -344,7 +344,11 @@ describe("createMembershipLookup", () => {
     expect(await lookup("t1", "out@x.io", query)).toBe(false);
     expect(asked).toEqual(["t1 in@x.io", "t1 out@x.io"]);
 
-    t += 16_000; // past the reuse window: a member who left is seen
+    t += 9_000; // still inside the 10 s reuse window
+    await lookup("t1", "in@x.io", query);
+    expect(asked).toHaveLength(2);
+
+    t += 2_000; // past it: a member who left is seen
     await lookup("t1", "in@x.io", query);
     expect(asked).toHaveLength(3);
   });
