@@ -465,7 +465,8 @@ function ensureAdapter(cwd: string): string | null {
     consola.warn(`  Could not install ${ADAPTER_PKG}`);
     return null;
   }
-  // A lockfile from an earlier install can still carry the peer.
+  // npm with --legacy-peer-deps already removes a peer an earlier install
+  // left; this is a cheap safeguard that the adapter cannot see another Next.
   dropCreekNext(cwd);
 
   const resolved = resolveAdapterPath(cwd, ADAPTER_MIN_VERSION);
