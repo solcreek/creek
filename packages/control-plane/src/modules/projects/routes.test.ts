@@ -181,6 +181,23 @@ describe("GET /projects", () => {
     expect(bySlug.live).not.toHaveProperty("_lastDeployment");
   });
 
+  test("before migration 0014 (no primary domain) it still lists, with the default URL", async () => {
+    const id = seedProject(testEnv, "live");
+    testEnv.db.db.exec(
+      `INSERT INTO deployment (id, projectId, version, status, triggerType, createdAt, updatedAt)
+         VALUES ('l1', '${id}', 1, 'active', 'cli', 1000, 1000);
+       UPDATE project SET productionDeploymentId = 'l1' WHERE id = '${id}';
+       DROP INDEX idx_custom_domain_primary;
+       ALTER TABLE custom_domain DROP COLUMN isPrimary;`,
+    );
+
+    const res = await req("GET", "/projects");
+    expect(res.status).toBe(200);
+    const [p] = (await res.json()) as any[];
+    expect(p.productionUrl).toBe(`https://live-${TEST_TEAM.slug}.bycreek.com`);
+    expect(p.lastDeployment.id).toBe("l1");
+  });
+
   test("returns empty array when no projects", async () => {
     const res = await req("GET", "/projects");
     expect(res.status).toBe(200);
