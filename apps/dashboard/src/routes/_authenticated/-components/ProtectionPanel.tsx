@@ -14,6 +14,8 @@ import { NativeSelect } from "@/components/native-select";
 /** The scopes that let Creek count Zero Trust seats and give them back. */
 const USERS_READ_SCOPE = "access-users.read";
 const SEATS_WRITE_SCOPE = "access-seats.write";
+/** Login method types that already sign people in with Google. */
+const GOOGLE_TYPES = ["google", "google-apps"];
 /** Warn this many seats before the Free plan's limit. */
 const SEATS_WARN_MARGIN = 5;
 
@@ -76,6 +78,12 @@ interface ManagedBody {
   /** Left out keeps what is saved; [] offers all of the account's. */
   loginMethods?: string[];
   bypassPaths: string[];
+}
+
+/** The customer's own Google OAuth client, for POST /access/login-methods/google. */
+interface GoogleClient {
+  clientId: string;
+  clientSecret: string;
 }
 
 interface RemoveResult {
@@ -153,6 +161,16 @@ export function ProtectionPanel({
     },
   });
 
+  const addGoogle = useMutation({
+    mutationFn: (body: GoogleClient) =>
+      api<{ ok: true; loginMethod: LoginMethod }>(
+        `/projects/${projectId}/access/login-methods/google`,
+        { method: "POST", team: team.slug, body: JSON.stringify(body) },
+      ),
+    // The account's list now has it; the open form keeps its own copy.
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: accessKey }),
+  });
+
   const remove = useMutation({
     mutationFn: () =>
       api<RemoveResult>(`/projects/${projectId}/access`, { method: "DELETE", team: team.slug }),
@@ -182,12 +200,16 @@ export function ProtectionPanel({
         initial={status.protected && status.managed ? status : null}
         bypassPaths={status.protected ? status.bypassPaths : []}
         accounts={accounts}
-        pending={save.isPending}
+        // Adding Google ends by choosing it: a save meanwhile would send the
+        // old choice and close the form before that lands.
+        pending={save.isPending || addGoogle.isPending}
         error={save.error}
         onSubmit={(body) => save.mutate(body)}
+        onAddGoogle={async (body) => (await addGoogle.mutateAsync(body)).loginMethod}
         onCancel={() => {
           setEditing(false);
           save.reset();
+          addGoogle.reset();
         }}
       />
     );
@@ -652,6 +674,7 @@ function ProtectionForm({
   pending,
   error,
   onSubmit,
+  onAddGoogle,
   onCancel,
 }: {
   initial: Extract<AccessStatus, { managed: ManagedAccessView }> | null;
@@ -660,6 +683,8 @@ function ProtectionForm({
   pending: boolean;
   error: unknown;
   onSubmit: (body: ManagedBody) => void;
+  /** Adds Google sign-in to the account; resolves to the new login method. */
+  onAddGoogle: (client: GoogleClient) => Promise<LoginMethod>;
   onCancel: () => void;
 }) {
   const m = initial?.managed;
@@ -672,11 +697,27 @@ function ProtectionForm({
   // may read it; until then the sign-in page offers all of them. Taken once,
   // with the selection: a refresh while editing must not show a chooser the
   // selection was not made from (an untouched save would then offer all).
-  const [methods] = useState(() => initial?.accountLoginMethods ?? []);
+  const [methods, setMethods] = useState(() => initial?.accountLoginMethods ?? []);
+  // Whether that list could be read, from the same moment: a refresh that
+  // makes it readable must not offer to add a Google the form cannot see.
+  const [methodsKnown] = useState(() => !!initial?.accountLoginMethods);
+  // Google sign-in can be added once Creek manages the setup and can read
+  // the account's login methods (so it knows there is none yet).
+  const canAddGoogle = methodsKnown && !methods.some((x) => GOOGLE_TYPES.includes(x.type));
+  const [googleChosen, setGoogleChosen] = useState(false);
+  const chooseGoogle = (method: LoginMethod) => {
+    setMethods((ms) => (ms.some((x) => x.id === method.id) ? ms : [...ms, method]));
+    setLoginMethods([method.id]);
+    setGoogleChosen(true);
+  };
   const [loginMethods, setLoginMethods] = useState<string[]>(
     (m?.loginMethods ?? []).filter((id) => methods.some((x) => x.id === id)),
   );
   const [localError, setLocalError] = useState<string | null>(null);
+  // A choice to show and send: several methods to pick from, or Google just
+  // added and chosen (even as the account's only one: offered alone, it is
+  // what sends people straight to Google).
+  const choosing = methods.length > 1 || googleChosen;
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -685,7 +726,7 @@ function ProtectionForm({
       emailDomains: splitList(domains),
       teamMembers,
       bypassPaths: splitList(paths),
-      ...(methods.length > 1 ? { loginMethods } : {}),
+      ...(choosing ? { loginMethods } : {}),
     };
     if (!body.teamMembers && !body.emails.length && !body.emailDomains.length) {
       setLocalError("Say who can sign in: the team, some emails, or an email domain.");
@@ -760,28 +801,44 @@ function ProtectionForm({
         </div>
       </fieldset>
 
-      {methods.length > 1 && (
+      {(choosing || canAddGoogle) && (
         <fieldset className="space-y-2">
           <legend className="text-sm font-medium">How people sign in</legend>
-          {methods.map((method) => (
-            <label key={method.id} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="size-4 accent-primary"
-                checked={loginMethods.includes(method.id)}
-                onChange={(e) =>
-                  setLoginMethods((ids) =>
-                    e.target.checked ? [...ids, method.id] : ids.filter((id) => id !== method.id),
-                  )
-                }
-              />
-              {method.name}
-            </label>
-          ))}
-          <p className="text-xs text-muted-foreground">
-            With none checked, the sign-in page offers all of them. Check only one, say Google
-            Workspace, and people go straight to it. The list above still decides who gets in.
-          </p>
+          {choosing &&
+            methods.map((method) => (
+              <label key={method.id} className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-primary"
+                  checked={loginMethods.includes(method.id)}
+                  onChange={(e) =>
+                    setLoginMethods((ids) =>
+                      e.target.checked ? [...ids, method.id] : ids.filter((id) => id !== method.id),
+                    )
+                  }
+                />
+                {method.name}
+              </label>
+            ))}
+          {choosing && (
+            <p className="text-xs text-muted-foreground">
+              With none checked, the sign-in page offers all of them. Check only one, say Google,
+              and people go straight to it. The list above still decides who gets in.
+            </p>
+          )}
+          {canAddGoogle && initial && (
+            <AddGoogleSignIn
+              teamDomain={initial.teamDomain}
+              onAdd={onAddGoogle}
+              onAdded={chooseGoogle}
+            />
+          )}
+          {googleChosen && (
+            <Notice tone="ok">
+              Google sign-in is ready and checked as the only way in: save to send people straight
+              to Google.
+            </Notice>
+          )}
         </fieldset>
       )}
 
@@ -818,6 +875,139 @@ function ProtectionForm({
         effect within about a minute.
       </p>
     </form>
+  );
+}
+
+/**
+ * Add Google sign-in from the customer's own Google OAuth client. Creek
+ * passes the secret to Cloudflare and keeps nothing; once added, Google is
+ * chosen as the only way in (saved with the form).
+ */
+function AddGoogleSignIn({
+  teamDomain,
+  onAdd,
+  onAdded,
+}: {
+  teamDomain: string;
+  onAdd: (client: GoogleClient) => Promise<LoginMethod>;
+  onAdded: (method: LoginMethod) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const origin = `https://${teamDomain}`;
+  const redirect = `${origin}/cdn-cgi/access/callback`;
+
+  const add = async () => {
+    setAdding(true);
+    setError(null);
+    try {
+      onAdded(await onAdd({ clientId: clientId.trim(), clientSecret: clientSecret.trim() }));
+    } catch (err) {
+      // The account has Google sign-in already: use that one.
+      const existing = err instanceof ApiError ? err.body.loginMethod : null;
+      if (
+        err instanceof ApiError &&
+        err.code === "login_method_exists" &&
+        isLoginMethod(existing)
+      ) {
+        onAdded(existing);
+      } else {
+        setError(err);
+      }
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  if (!open) {
+    return (
+      <Button size="sm" variant="outline" type="button" onClick={() => setOpen(true)}>
+        Add Google sign-in
+      </Button>
+    );
+  }
+  return (
+    <div className="space-y-3 rounded-md border border-border p-3">
+      <p className="text-sm">
+        People sign in with their Google account, through an OAuth client of your own. In{" "}
+        <a
+          href="https://console.cloud.google.com/apis/credentials"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline"
+        >
+          Google Cloud Console
+        </a>
+        , create an OAuth client of type Web application with:
+      </p>
+      <dl className="space-y-1 text-xs">
+        <div>
+          <dt className="text-muted-foreground">Authorized JavaScript origin</dt>
+          <dd className="font-mono break-all">{origin}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Authorized redirect URI</dt>
+          <dd className="font-mono break-all">{redirect}</dd>
+        </div>
+      </dl>
+      <p className="text-xs text-muted-foreground">
+        With its audience set to Internal, only your Google Workspace can sign in. The list above
+        still decides who gets in.
+      </p>
+      <div className="space-y-1">
+        <label htmlFor="google-client-id" className="text-sm">
+          Client ID
+        </label>
+        <input
+          id="google-client-id"
+          className="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-sm"
+          value={clientId}
+          onChange={(e) => setClientId(e.target.value)}
+          placeholder="1234-abc.apps.googleusercontent.com"
+          autoComplete="off"
+        />
+      </div>
+      <div className="space-y-1">
+        <label htmlFor="google-client-secret" className="text-sm">
+          Client secret
+        </label>
+        <input
+          id="google-client-secret"
+          type="password"
+          className="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-sm"
+          value={clientSecret}
+          onChange={(e) => setClientSecret(e.target.value)}
+          autoComplete="off"
+        />
+        <p className="text-xs text-muted-foreground">
+          Creek hands it to Cloudflare and does not keep it.
+        </p>
+      </div>
+      {!!error && <SaveError error={error} />}
+      <div className="flex items-center gap-2">
+        <Button
+          size="sm"
+          type="button"
+          onClick={add}
+          disabled={adding || !clientId.trim() || !clientSecret.trim()}
+        >
+          {adding ? "Adding…" : "Add Google"}
+        </Button>
+        <Button size="sm" variant="ghost" type="button" onClick={() => setOpen(false)}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function isLoginMethod(value: unknown): value is LoginMethod {
+  const v = value as Partial<LoginMethod> | null;
+  return (
+    !!v && typeof v.id === "string" && typeof v.name === "string" && typeof v.type === "string"
   );
 }
 

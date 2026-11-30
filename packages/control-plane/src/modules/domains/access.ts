@@ -9,6 +9,8 @@ import {
   ProvisionError,
   TEAM_DOMAIN,
   acquireAccessLease,
+  addGoogleLogin,
+  parseGoogleClient,
   deleteCreated,
   settleSeatReleases,
   teamLoginMethods,
@@ -230,23 +232,26 @@ function managedView(m: ManagedAccess) {
   };
 }
 
+/** The saved bypass paths; unreadable is none, as the worker treats it. */
+function savedBypassPaths(row: AccessRow | null): string[] {
+  try {
+    const parsed: unknown = JSON.parse(row?.accessBypassPaths ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter(isBypassPath) : [];
+  } catch {
+    return [];
+  }
+}
+
 function toStatus(row: AccessRow | null) {
   if (!row?.accessTeamDomain && !row?.accessAud) {
     return { protected: false as const };
   }
   const managed = readManaged(row.accessManaged);
-  let bypassPaths: string[] = [];
-  try {
-    const parsed: unknown = JSON.parse(row.accessBypassPaths ?? "[]");
-    if (Array.isArray(parsed)) bypassPaths = parsed.filter(isBypassPath);
-  } catch {
-    // Shown as none; the worker treats it the same way.
-  }
   return {
     protected: true as const,
     teamDomain: row.accessTeamDomain,
     aud: row.accessAud,
-    bypassPaths,
+    bypassPaths: savedBypassPaths(row),
     managed: managed ? managedView(managed) : null,
   };
 }
@@ -406,7 +411,8 @@ projectAccess.put(
  *
  * Body: { accountId?, emails?, emailDomains?, teamMembers?, loginMethods?, bypassPaths? }.
  * loginMethods: identity provider ids to offer ([] for all; left out keeps
- * what is saved); with one, people go straight to it.
+ * what is saved); with one, people go straight to it. bypassPaths: left out
+ * keeps what is saved too.
  * accountId may be left out when the grant covers one account, or once set.
  * teamMembers adds the Creek team's members' emails as of this call.
  */
@@ -422,9 +428,10 @@ projectAccess.put(
     }
     const parsed = parseManagedInput(body as Record<string, unknown>);
     if (!parsed.ok) return c.json({ error: "validation", message: parsed.message }, 400);
-    const bypassPaths = parseBypassPaths((body as Record<string, unknown>).bypassPaths);
-    if (typeof bypassPaths === "string") {
-      return c.json({ error: "validation", message: bypassPaths }, 400);
+    const sentPaths = (body as Record<string, unknown>).bypassPaths;
+    const givenPaths = sentPaths === undefined ? null : parseBypassPaths(sentPaths);
+    if (typeof givenPaths === "string") {
+      return c.json({ error: "validation", message: givenPaths }, 400);
     }
 
     const teamId = c.get("teamId");
@@ -438,6 +445,8 @@ projectAccess.put(
       if (isMissingAccessColumn(err)) return migrationPending(c);
       throw err;
     }
+    // Left out, like loginMethods, keeps what is saved.
+    const bypassPaths = givenPaths ?? savedBypassPaths(current);
 
     let result;
     try {
@@ -545,6 +554,79 @@ projectAccess.put(
       // Whose Zero Trust seats this change gave back.
       seatRelease,
     });
+  },
+);
+
+/**
+ * Add Google sign-in to the Cloudflare account a Creek-managed project lives
+ * in, from the customer's own Google OAuth client.
+ *
+ * Body: { clientId, clientSecret }. The client's redirect URI must be
+ * https://<teamDomain>/cdn-cgi/access/callback. Returns { loginMethod }; it
+ * is not offered on the sign-in page until a PUT /access/managed chooses it.
+ * The secret is passed to Cloudflare, never stored or recorded by Creek.
+ */
+projectAccess.post(
+  "/:projectId/access/login-methods/google",
+  requireScopes("domain:write"),
+  requirePermission("domain:manage"),
+  async (c) => {
+    const body = await c.req.json<unknown>().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return c.json({ error: "validation", message: "Expected a JSON object" }, 400);
+    }
+    const client = parseGoogleClient(body as Record<string, unknown>);
+    if (!client.ok) return c.json({ error: "validation", message: client.message }, 400);
+
+    const teamId = c.get("teamId");
+    const project = await resolveProject(c.env.DB, c.req.param("projectId")!, teamId);
+    if (!project) return c.json({ error: "not_found", message: "Project not found" }, 404);
+    let row: AccessRow | null;
+    try {
+      row = await readRow(c.env.DB, project.id);
+    } catch (err) {
+      if (isMissingAccessColumn(err)) return migrationPending(c);
+      throw err;
+    }
+    const managed = readManaged(row?.accessManaged);
+    if (!managed) {
+      return c.json(
+        {
+          error: "not_managed",
+          message: "Let Creek manage this project's protection first",
+        },
+        409,
+      );
+    }
+
+    let loginMethod;
+    try {
+      loginMethod = await addGoogleLogin(c.env, teamId, managed.accountId, client);
+    } catch (err) {
+      if (err instanceof ProvisionError) {
+        return c.json({ error: err.code, message: err.message, ...err.extra }, err.status);
+      }
+      throw err;
+    }
+
+    await recordAudit(
+      c.env.DB,
+      c.get("user"),
+      teamId,
+      {
+        action: "domain.access_login_method_add",
+        resourceType: "project",
+        resourceId: project.id,
+        metadata: {
+          accountId: managed.accountId,
+          loginMethod,
+          clientId: client.clientId,
+        },
+      },
+      c.get("auditCtx"),
+    );
+
+    return c.json({ ok: true, loginMethod });
   },
 );
 

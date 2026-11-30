@@ -170,6 +170,36 @@ export async function createOneTimePin(token: string, accountId: string): Promis
   );
 }
 
+/**
+ * Google: sign in with a Google account, through the customer's own Google
+ * OAuth client (Cloudflare offers no shared one). Its redirect URI must be
+ * https://<team domain>/cdn-cgi/access/callback. Cloudflare does not check
+ * the client when it is added: a wrong one fails at the first sign-in.
+ * Verified 2026-11-30: a `google` login method made this way, offered alone,
+ * sends people straight to Google, and they get in.
+ */
+export async function createGoogleLogin(
+  token: string,
+  accountId: string,
+  client: { clientId: string; clientSecret: string },
+): Promise<LoginMethod> {
+  const idp = await call<{ id?: unknown; name?: unknown }>(
+    token,
+    "POST",
+    `${accountPath(accountId)}/access/identity_providers`,
+    "adding Google sign-in",
+    {
+      name: "Google",
+      type: "google",
+      config: { client_id: client.clientId, client_secret: client.clientSecret },
+    },
+  );
+  if (typeof idp?.id !== "string") {
+    throw new CloudflareApiError(200, [{ message: "no id returned" }], "adding Google sign-in");
+  }
+  return { id: idp.id, name: typeof idp.name === "string" ? idp.name : "Google", type: "google" };
+}
+
 // --- Applications ---
 
 export type AccessRule = { email: { email: string } } | { email_domain: { domain: string } };
