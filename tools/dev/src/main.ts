@@ -164,6 +164,29 @@ const commands: Command[] = [
     run: async (v) => (await import("./commands/stack.ts")).status(v),
   },
   {
+    name: "prod-project",
+    summary:
+      "read production for one project: team, owners and admins, production URL, newest deployments, domains (read-only, your Cloudflare login)",
+    args: [{ name: "SLUG", required: true }],
+    examples: [`${NAME} prod-project my-site --json`],
+    mutates: false,
+    options: {},
+    run: async (v, a) => (await import("./commands/prod.ts")).prodProject(v, a),
+  },
+  {
+    name: "prod-sql",
+    summary:
+      "run one read-only query on production's database (creek-db); SQLite must judge it read-only before it is sent, and credential columns come back redacted",
+    args: [{ name: "SQL", required: true, variadic: true }],
+    examples: [
+      `${NAME} prod-sql "SELECT slug, plan FROM organization ORDER BY createdAt DESC" --json`,
+      `${NAME} prod-sql --limit 0 -- "SELECT status, count(*) AS n FROM deployment GROUP BY status"`,
+    ],
+    mutates: false,
+    options: { limit: LIMIT },
+    run: async (v, a) => (await import("./commands/prod.ts")).prodSql(v, a),
+  },
+  {
     name: "describe",
     summary: "print every command, flag and exit code as JSON",
     args: [],

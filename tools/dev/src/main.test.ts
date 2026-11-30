@@ -57,6 +57,8 @@ const COMMANDS = [
   "down",
   "cli",
   "status",
+  "prod-project",
+  "prod-sql",
   "describe",
 ];
 const MUTATING = ["format", "up", "down"];
@@ -107,6 +109,12 @@ describe("./dev contract", { timeout: 60_000 }, () => {
       ["check", "--zz"],
       ["shots", "--viewports", "tablet"],
       ["shots", "--themes", "sepia"],
+      // Refused before anything reaches Cloudflare.
+      ["prod-sql", "DELETE FROM project"],
+      ["prod-sql", "SELECT 1; DROP TABLE project"],
+      ["prod-sql", "--limit", "x", "SELECT 1"],
+      ["prod-project", "Bad_Slug"],
+      ["prod-project", "a", "b"],
       ["shots", "x"],
       ["cli"],
       ["cli", "--run", "Bad_Name", "--", "whoami"],
