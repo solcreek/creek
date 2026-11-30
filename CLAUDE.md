@@ -12,7 +12,7 @@ Prefer `./dev` (source in `tools/dev/`) over hand-built `corepack pnpm --filter 
 | Tests, all or matching paths; find flaky ones | `./dev test [FILTER...] [--repeat N] --json` |
 | The CI gate before pushing (format, build, test, typecheck) | `./dev check [STEP...] --json` |
 | Format | `./dev format [PATH...] --dry-run`, then `--yes` |
-| Screenshot every dashboard page (desktop + mobile, sample data) | `./dev shots --json` |
+| Screenshot every dashboard page (desktop + mobile, sample data; add light with `--themes dark,light`) | `./dev shots --json` |
 | Model-check production serving, and whether the model is in step | `./dev model --json` |
 | A local Creek to drive by hand | `./dev up --dashboard --seed --yes --json`, `./dev cli -- <creek args>`, `./dev status`, `./dev down --yes` |
 

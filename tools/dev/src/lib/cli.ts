@@ -284,5 +284,7 @@ export const LIMIT: Option = {
 // order. Keep in step with both.
 export const STEPS = ["format", "build", "test", "typecheck"] as const;
 export const VIEWPORTS = ["desktop", "mobile"] as const;
+/** The colour scheme the browser reports; the dashboard follows it unless a viewer chose. */
+export const THEMES = ["dark", "light"] as const;
 
 export const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
