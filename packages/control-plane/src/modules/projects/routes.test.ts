@@ -181,6 +181,19 @@ describe("GET /projects", () => {
     expect(bySlug.live).not.toHaveProperty("_lastDeployment");
   });
 
+  test("a project's newest deployment is read by index, not by sorting its history", () => {
+    const plan = (
+      testEnv.db.db
+        .prepare(
+          `EXPLAIN QUERY PLAN SELECT id FROM deployment WHERE projectId = ?
+           ORDER BY version DESC LIMIT 1`,
+        )
+        .all("p") as { detail: string }[]
+    ).map((r) => r.detail);
+    expect(plan.join("\n")).toContain("idx_deployment_project_version");
+    expect(plan.join("\n")).not.toContain("TEMP B-TREE");
+  });
+
   test("before migration 0014 (no primary domain) it still lists, with the default URL", async () => {
     const id = seedProject(testEnv, "live");
     testEnv.db.db.exec(
