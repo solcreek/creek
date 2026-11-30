@@ -20,6 +20,8 @@ import {
   MenuGroup,
   MenuItem,
   MenuGroupLabel,
+  MenuRadioGroup,
+  MenuRadioItem,
   MenuSeparator,
   MenuTrigger,
 } from "@solcreek/ui/components/menu";
@@ -39,6 +41,7 @@ import {
 } from "lucide-react";
 import { authClient, useSession, useActiveOrganization, useCurrentTeam } from "@/lib/auth";
 import { useFeatures, useApiMode } from "@/lib/api-context";
+import { setThemePreference, useThemePreference, type ThemePreference } from "@/lib/theme";
 
 const PLATFORM_ITEMS = [{ to: "/projects" as const, label: "Projects", icon: Folder }];
 
@@ -140,6 +143,7 @@ export function AppSidebar() {
 function UserFooter() {
   const { data: session } = useSession();
   const { setOpenMobile } = useSidebar();
+  const theme = useThemePreference();
   const user = session?.user;
   // Same as the nav: picking the page already shown must still close the sheet.
   const closeSheet = () => setOpenMobile(false);
@@ -194,6 +198,18 @@ function UserFooter() {
                   <Key className="mr-2 size-4" />
                   API Keys
                 </MenuItem>
+              </MenuGroup>
+              <MenuSeparator />
+              <MenuGroup>
+                <MenuGroupLabel>Theme</MenuGroupLabel>
+                <MenuRadioGroup
+                  value={theme}
+                  onValueChange={(v) => setThemePreference(v as ThemePreference)}
+                >
+                  <MenuRadioItem value="system">System</MenuRadioItem>
+                  <MenuRadioItem value="light">Light</MenuRadioItem>
+                  <MenuRadioItem value="dark">Dark</MenuRadioItem>
+                </MenuRadioGroup>
               </MenuGroup>
               <MenuSeparator />
               <MenuItem onClick={() => authClient.signOut()}>

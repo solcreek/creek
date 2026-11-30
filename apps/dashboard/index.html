@@ -6,6 +6,21 @@
     <title>Creek Dashboard</title>
     <link rel="icon" type="image/svg+xml" href="/brand/creek-mark.svg" />
     <link rel="apple-touch-icon" href="/brand/creek-512.png" />
+    <script>
+      // Before the first paint, so a light page never flashes dark.
+      // The same rule as src/lib/theme.ts: the stored choice, else the system's.
+      (function () {
+        var pref = null;
+        try {
+          pref = localStorage.getItem("creek-theme");
+        } catch (e) {}
+        var dark =
+          pref === "dark" ||
+          (pref !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.toggle("dark", dark);
+        document.documentElement.style.colorScheme = dark ? "dark" : "light";
+      })();
+    </script>
   </head>
   <body>
     <div id="app" class="isolate"></div>
