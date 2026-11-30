@@ -303,6 +303,8 @@ export function patchBundledWorker(bundleDir: string, openNextDir: string): void
 const CREEK_DIR = ".creek";
 const OPENNEXT_PKG = "@opennextjs/cloudflare";
 const OPENNEXT_VERSION = "^1.18.0";
+// OpenNext's wrangler peer; ^4.148.0 satisfies every 1.x release's range.
+const OPENNEXT_WRANGLER_VERSION = "^4.148.0";
 export const ADAPTER_PKG = "@solcreek/adapter-creek";
 // Install range for a fresh/refreshed .creek copy. Kept in lockstep with
 // ADAPTER_MIN_VERSION: the floor rejects a stale cached copy, but the reinstall
@@ -364,7 +366,8 @@ export const ADAPTER_MIN_VERSION = "0.2.24";
  * Merge a dependency into .creek/package.json without clobbering deps that
  * a previous install (adapter or opennext) may have already written.
  */
-function upsertCreekDep(creekDir: string, pkg: string, version: string): void {
+export function upsertCreekDep(creekDir: string, pkg: string, version: string): void {
+  mkdirSync(creekDir, { recursive: true });
   const pkgPath = join(creekDir, "package.json");
   let manifest: { private?: boolean; dependencies?: Record<string, string> } = {
     private: true,
@@ -382,6 +385,18 @@ function upsertCreekDep(creekDir: string, pkg: string, version: string): void {
   writeFileSync(pkgPath, JSON.stringify(manifest, null, 2));
 }
 
+/** Whether .creek/package.json declares `pkg` as a dependency. */
+function creekDeclares(creekDir: string, pkg: string): boolean {
+  try {
+    const manifest = JSON.parse(readFileSync(join(creekDir, "package.json"), "utf-8")) as {
+      dependencies?: Record<string, string>;
+    };
+    return Boolean(manifest.dependencies?.[pkg]);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Install a package into .creek/node_modules. Returns false if npm fails.
  */
@@ -393,7 +408,13 @@ function installCreekDep(creekDir: string, pkg: string, version: string): boolea
     // workerd dependency ships its platform binary (@cloudflare/workerd-*)
     // as an optionalDependency. Omitting optionals fails the build with
     // "package could not be found, and is needed by workerd".
-    execSync("npm install --no-audit --no-fund --ignore-scripts", {
+    //
+    // --legacy-peer-deps: the adapter's `next` peer must be the project's own
+    // Next.js, found by walking up from .creek/node_modules. Installed here, npm
+    // fetches the latest Next instead, and the worker bundles that version's
+    // runtime internals into a build made with the project's: a 16.2 app got
+    // 16.4's IncrementalCache, and every on-demand render returned 500.
+    execSync("npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps", {
       cwd: creekDir,
       stdio: "pipe",
     });
@@ -401,6 +422,21 @@ function installCreekDep(creekDir: string, pkg: string, version: string): boolea
   } catch {
     return false;
   }
+}
+
+/**
+ * Remove a Next.js that an earlier install put into .creek/node_modules as the
+ * adapter's peer (before installCreekDep passed --legacy-peer-deps). Left in
+ * place it shadows the project's own Next for the adapter, whose worker then
+ * bundles a different version's runtime internals than the build used. A
+ * .creek whose adapter is current is reused without reinstalling, so this is
+ * what clears it there. Returns whether a copy was removed.
+ */
+export function dropCreekNext(cwd: string): boolean {
+  const stray = join(cwd, CREEK_DIR, "node_modules", "next");
+  if (!existsSync(stray)) return false;
+  rmSync(stray, { recursive: true, force: true });
+  return true;
 }
 
 /**
@@ -414,6 +450,7 @@ function installCreekDep(creekDir: string, pkg: string, version: string): boolea
  * CLI dependency that every `npx creek` user would pay for.
  */
 function ensureAdapter(cwd: string): string | null {
+  dropCreekNext(cwd);
   const existing = resolveAdapterPath(cwd, ADAPTER_MIN_VERSION);
   if (existing) return existing;
 
@@ -429,6 +466,9 @@ function ensureAdapter(cwd: string): string | null {
     consola.warn(`  Could not install ${ADAPTER_PKG}`);
     return null;
   }
+  // npm with --legacy-peer-deps already removes a peer an earlier install
+  // left; this is a cheap safeguard that the adapter cannot see another Next.
+  dropCreekNext(cwd);
 
   const resolved = resolveAdapterPath(cwd, ADAPTER_MIN_VERSION);
   if (resolved) consola.success(`  ${ADAPTER_PKG} installed`);
@@ -521,9 +561,14 @@ function ensureOpenNext(cwd: string): string {
   const creekDir = join(cwd, CREEK_DIR);
   const opennextBin = join(creekDir, "node_modules/.bin/opennextjs-cloudflare");
 
-  if (existsSync(opennextBin)) return opennextBin;
+  if (existsSync(opennextBin) && creekDeclares(creekDir, "wrangler")) return opennextBin;
 
   consola.start(`  Installing ${OPENNEXT_PKG} (one-time setup)...`);
+  // wrangler is a required peer of OpenNext (its build imports it to read the
+  // config). installCreekDep skips peers, so declare it as a dependency. A
+  // .creek installed before that has wrangler only as an undeclared peer, which
+  // the next install drops, so a missing declaration reinstalls here too.
+  upsertCreekDep(creekDir, "wrangler", OPENNEXT_WRANGLER_VERSION);
   installCreekDep(creekDir, OPENNEXT_PKG, OPENNEXT_VERSION);
 
   consola.success(`  ${OPENNEXT_PKG} installed`);
