@@ -1,9 +1,9 @@
 // prod-sql and prod-project: read production's database (D1 creek-db) and
-// nothing else. Never writes: every statement is first prepared by SQLite
-// itself against an empty copy of the schema (every migration in
-// packages/control-plane/drizzle), and only a single statement that SQLite
-// calls read-only and that returns rows is sent. Credential-like columns
-// (secrets, tokens, hashes, keys) come back as "[redacted]".
+// nothing else. Every statement is first prepared by SQLite itself against an
+// empty copy of the schema (every migration in packages/control-plane/drizzle)
+// with the tables that hold credentials left out, and only a single statement
+// that SQLite calls read-only, that returns rows, and that names no such table
+// is sent.
 //
 // It goes through wrangler with the caller's own Cloudflare login
 // (`wrangler login` or CLOUDFLARE_API_TOKEN), never through api.creek.dev.
@@ -33,8 +33,7 @@ const CREEK_DOMAIN = "bycreek.com";
 
 type Row = Record<string, unknown>;
 
-type Column = { name: string; table: string | null; column: string | null };
-type Statement = { reader: boolean; readonly: boolean; columns(): Column[] };
+type Statement = { reader: boolean; readonly: boolean };
 type Database = {
   exec(sql: string): void;
   prepare(sql: string): Statement;
@@ -44,23 +43,25 @@ type Database = {
 // Column names whose values are credentials or derived from them: account's
 // access/refresh/id tokens and password, session.token, apikey.key,
 // verification.value, environment_variable.encryptedValue, the OAuth state
-// and PKCE verifier. Erring wide: environment_variable.key (a name) counts
-// too, since apikey.key shares the column name.
+// and PKCE verifier. Erring wide is cheap: it only hides a table.
 const SECRET =
   /token|secret|password|passwd|hash|encrypt|cipher|private|salt|credential|verifier|^key$|^value$|^state$/i;
 
 type Schema = {
   db: Database;
-  /** "table.column" of every credential column. */
-  secret: Set<string>;
-  /** Tables that hold one, lower-cased. */
-  tables: string[];
-  /** Every real table: a column traced anywhere else (json_each, pragma_*) is not a stored column. */
-  real: Set<string>;
+  /** The tables left out because a column of theirs holds credentials. */
+  hidden: string[];
 };
 let schema: Schema | null = null;
 
-/** An empty database with production's schema (every migration, in order), and its credential columns. */
+/**
+ * An empty database with production's schema (every migration, in order),
+ * minus every table that holds a credential column. Whether a query may name
+ * such a table is then SQLite's own answer, "no such table", however the name
+ * is written (quoted, `main.`, any case) and wherever it appears (a subquery,
+ * a CTE, VALUES, a function's argument). Redacting what such a table returns
+ * was tried and bypassed three ways (#215); not reading it at all is the rule.
+ */
 function loadSchema(): Schema {
   if (schema) return schema;
   let open: new (path: string) => Database;
@@ -79,91 +80,47 @@ function loadSchema(): Schema {
   } catch (e) {
     throw new Failure(`could not build the schema from ${dir}: ${reason(e)}`);
   }
-  const secret = new Set<string>();
-  const tables = new Set<string>();
-  const names = (db.pragma("table_list") as { name: string; type: string; schema: string }[])
+  const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
+  const hidden = (db.pragma("table_list") as { name: string; type: string; schema: string }[])
     .filter((t) => t.type === "table" && t.schema === "main" && !t.name.startsWith("sqlite_"))
-    .map((t) => t.name);
-  for (const table of names)
-    for (const c of db.pragma(`table_info("${table.replaceAll('"', '""')}")`) as { name: string }[])
-      if (SECRET.test(c.name)) {
-        secret.add(`${table}.${c.name}`);
-        tables.add(table.toLowerCase());
-      }
-  schema = { db, secret, tables: [...tables], real: new Set(names) };
+    .map((t) => t.name)
+    .filter((table) =>
+      (db.pragma(`table_info(${ident(table)})`) as { name: string }[]).some((c) =>
+        SECRET.test(c.name),
+      ),
+    )
+    .sort();
+  db.pragma("foreign_keys = OFF");
+  for (const table of hidden) db.exec(`DROP TABLE ${ident(table)}`);
+  schema = { db, hidden };
   return schema;
 }
 
-export type Plan = { why: string; redact?: never } | { why: null; redact: string[] };
+/** The tables prod-sql never reads. */
+export const hiddenTables = () => loadSchema().hidden;
 
 /**
- * Whether `sql` may be sent and, when it may, which of its result columns to
- * blank. SQLite decides, not a keyword list:
- *
- * - one statement, which SQLite calls read-only and which returns rows: so
- *   `WITH … DELETE`, `PRAGMA x = 1`, `ATTACH`, `BEGIN` and stacked statements
- *   are refused;
- * - every result column named once (rows come back keyed by name);
- * - a result column SQLite traces to a credential column (through aliases,
- *   subqueries and CTEs) is blanked;
- * - SQLite cannot trace an expression's column, nor a compound select's later
- *   arms, and it traces a table-valued function's column (`json_each(…)`) to
- *   the function, not to what was passed in: on a statement that names a
- *   table holding credentials, a column not traced to a real table, or a
- *   compound select, is refused, so `substr(password, …)`,
- *   `json_each(json_array(password))` or `… UNION SELECT password …` cannot
- *   carry one out under another name.
+ * Why `sql` may not be sent, or null when it may. SQLite decides, not a
+ * keyword list: one statement, which reads only, returns rows, and names no
+ * table that holds credentials. So `WITH … DELETE`, `PRAGMA x = 1`, `ATTACH`,
+ * `BEGIN`, stacked statements and any mention of a hidden table are refused.
  */
-export function plan(sql: string): Plan {
-  const { db, secret, tables, real } = loadSchema();
+export function refusal(sql: string): string | null {
+  const { db, hidden } = loadSchema();
   let stmt: Statement;
   try {
     stmt = db.prepare(sql);
   } catch (e) {
     const m = (e as Error).message;
-    return { why: /more than one statement/i.test(m) ? "one statement at a time" : `SQLite: ${m}` };
+    if (/more than one statement/i.test(m)) return "one statement at a time";
+    const missing = /no such table: (?:main\.)?(\S+)/i.exec(m)?.[1];
+    const table = hidden.find((t) => t.toLowerCase() === missing?.toLowerCase());
+    if (table) return `${table} holds credentials; prod-sql does not read it`;
+    return `SQLite: ${m}`;
   }
-  if (!stmt.readonly) return { why: "it would write; only reads are sent to production" };
-  if (!stmt.reader) return { why: "it returns no rows; only queries are sent to production" };
-  const columns = stmt.columns();
-  const names = columns.map((c) => c.name);
-  const twice = names.find((n, i) => names.indexOf(n) !== i);
-  if (twice) return { why: `two result columns are named ${twice}; name each column once` };
-  const text = sql.toLowerCase();
-  const touches = tables.filter((t) => new RegExp(`\\b${t}\\b`).test(text));
-  if (touches.length) {
-    if (columns.some((c) => !c.table || !real.has(c.table)))
-      return {
-        why: `a computed column over ${touches.join(", ")}, which hold credentials: select their columns directly`,
-      };
-    if (/\b(union|intersect|except)\b/.test(text))
-      return {
-        why: `a compound select over ${touches.join(", ")}, which hold credentials: query them on their own`,
-      };
-  }
-  return {
-    why: null,
-    redact: columns
-      .filter((c) => c.table && secret.has(`${c.table}.${c.column}`))
-      .map((c) => c.name),
-  };
-}
-
-/** The rows with the planned columns blanked, and which of them held a value. */
-export function redact(rows: Row[], columns: string[]): { rows: Row[]; redacted: string[] } {
-  const blank = new Set(columns);
-  const hit = new Set<string>();
-  const out = rows.map((r) => {
-    const o: Row = {};
-    for (const [k, v] of Object.entries(r)) {
-      if (blank.has(k) && v !== null) {
-        hit.add(k);
-        o[k] = "[redacted]";
-      } else o[k] = v;
-    }
-    return o;
-  });
-  return { rows: out, redacted: [...hit].sort() };
+  if (!stmt.readonly) return "it would write; only reads are sent to production";
+  if (!stmt.reader) return "it returns no rows; only queries are sent to production";
+  return null;
 }
 
 // Tests point this at a stub, so a gate that let a write through could never
@@ -171,10 +128,10 @@ export function redact(rows: Row[], columns: string[]): { rows: Row[]; redacted:
 const WRANGLER =
   process.env.CREEK_DEV_WRANGLER || join(CONTROL_PLANE, "node_modules", ".bin", "wrangler");
 
-/** One read-only statement on production, with its credential columns blanked. */
-async function query(sql: string): Promise<{ rows: Row[]; redacted: string[] }> {
-  const p = plan(sql);
-  if (p.why !== null) throw new UsageError(`not sent: ${p.why}`);
+/** One read-only statement on production. */
+async function query(sql: string): Promise<Row[]> {
+  const why = refusal(sql);
+  if (why) throw new UsageError(`not sent: ${why}`);
   const r = await run(
     WRANGLER,
     ["d1", "execute", DATABASE, "--remote", "--json", "--command", sql],
@@ -194,10 +151,7 @@ async function query(sql: string): Promise<{ rows: Row[]; redacted: string[] }> 
   } catch {
     throw new Failure(`wrangler printed something other than JSON:\n${tail(printable(r.out))}`);
   }
-  return redact(
-    parsed.flatMap((x) => x.results ?? []),
-    p.redact,
-  );
+  return parsed.flatMap((x) => x.results ?? []);
 }
 
 const limitOf = (values: Values) => {
@@ -210,15 +164,14 @@ export async function prodSql(values: Values, args: string[]): Promise<number> {
   const sql = args.join(" ").trim();
   if (!sql) throw new UsageError("SQL: a query to run");
   const limit = limitOf(values);
-  const p = plan(sql);
-  if (p.why !== null) throw new UsageError(`not sent: ${p.why}`);
+  const why = refusal(sql);
+  if (why) throw new UsageError(`not sent: ${why}`);
   note(`» reading production (${DATABASE})`);
-  const { rows, redacted } = await query(sql);
-  const list = capped(rows, limit);
-  emit(values, { ...list, redacted }, () =>
+  const list = capped(await query(sql), limit);
+  emit(values, list, () =>
     [
       ...list.items.map((r) => printable(JSON.stringify(r))),
-      `${list.shown} of ${list.total} rows${redacted.length ? `; redacted: ${redacted.join(", ")}` : ""}`,
+      `${list.shown} of ${list.total} rows`,
     ].join("\n"),
   );
   return EXIT.ok;
@@ -239,7 +192,7 @@ export async function prodProject(values: Values, args: string[]): Promise<numbe
   if (!SLUG.test(slug))
     throw new UsageError(`SLUG: lowercase letters, digits and hyphens (got "${printable(slug)}")`);
   note(`» reading production (${DATABASE}) for project ${slug}`);
-  const { rows: projects } = await query(
+  const projects = await query(
     `SELECT p.id, p.slug, p.framework, p.githubRepo, p.productionBranch, p.productionDeploymentId,
             p.createdAt, p.updatedAt, o.id AS teamId, o.slug AS teamSlug, o.name AS teamName, o.plan,
             d.status AS productionStatus,
@@ -255,15 +208,15 @@ export async function prodProject(values: Values, args: string[]): Promise<numbe
   for (const p of projects) {
     const id = quote(String(p.id));
     const team = quote(String(p.teamId));
-    const { rows: people } = await query(
+    const people = await query(
       `SELECT u.name, u.email, m.role FROM member m JOIN "user" u ON u.id = m.userId
         WHERE m.organizationId = ${team} AND m.role IN ('owner', 'admin') ORDER BY m.role DESC, m.createdAt`,
     );
-    const { rows: deployments } = await query(
+    const deployments = await query(
       `SELECT id, version, status, triggerType, branch, commitSha, failedStep, createdAt
          FROM deployment WHERE projectId = ${id} ORDER BY version DESC LIMIT 5`,
     );
-    const { rows: domains } = await query(
+    const domains = await query(
       `SELECT hostname, status, isPrimary FROM custom_domain WHERE projectId = ${id} ORDER BY createdAt`,
     );
     const { primaryDomain, productionStatus, ...rest } = p;

@@ -176,7 +176,7 @@ const commands: Command[] = [
   {
     name: "prod-sql",
     summary:
-      "run one read-only query on production's database (creek-db); SQLite must judge it read-only before it is sent, and credential columns come back redacted",
+      "run one read-only query on production's database (creek-db); SQLite must judge it read-only before it is sent, and tables holding credentials (account, session, apikey, …) cannot be named",
     args: [{ name: "SQL", required: true, variadic: true }],
     examples: [
       `${NAME} prod-sql "SELECT slug, plan FROM organization ORDER BY createdAt DESC" --json`,
