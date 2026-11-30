@@ -17,6 +17,7 @@ import {
   oneOf,
   ownDir,
   printable,
+  THEMES,
   type Values,
   VIEWPORTS,
 } from "../lib/cli.ts";
@@ -24,6 +25,7 @@ import { atStop, REPO } from "../lib/proc.ts";
 import { type Proc, type Stack, startStack, stop } from "../lib/stack.ts";
 
 type Viewport = (typeof VIEWPORTS)[number];
+type Theme = (typeof THEMES)[number];
 const SIZES: Record<Viewport, { width: number; height: number }> = {
   desktop: { width: 1440, height: 900 },
   mobile: { width: 390, height: 844 },
@@ -31,6 +33,7 @@ const SIZES: Record<Viewport, { width: number; height: number }> = {
 
 type Shot = {
   viewport: Viewport;
+  theme: Theme;
   name: string;
   path: string;
   url: string;
@@ -67,6 +70,7 @@ type Browser = {
 
 export async function shots(values: Values): Promise<number> {
   const viewports = oneOf("viewports", String(values.viewports), VIEWPORTS) as Viewport[];
+  const themes = oneOf("themes", String(values.themes), THEMES) as Theme[];
   // Before the slow setup, so a missing browser fails at once.
   const browser = await launchBrowser();
   const closeBrowser = atStop(() => browser.close());
@@ -100,8 +104,18 @@ export async function shots(values: Values): Promise<number> {
   const errors: ConsoleError[] = [];
   const missing: Missing[] = [];
   try {
-    for (const v of viewports)
-      await tour(browser, stack, v, join(out, v), shotsTaken, errors, missing);
+    for (const t of themes)
+      for (const v of viewports)
+        await tour(
+          browser,
+          stack,
+          v,
+          t,
+          join(out, t === "dark" ? v : `${v}-${t}`),
+          shotsTaken,
+          errors,
+          missing,
+        );
   } finally {
     await browser.close();
     closeBrowser();
@@ -149,15 +163,21 @@ async function tour(
   browser: Browser,
   stack: Stack,
   viewport: Viewport,
+  theme: Theme,
   dir: string,
   shots: Shot[],
   errors: ConsoleError[],
   missing: Missing[],
 ) {
-  note(`» capturing at ${viewport} (${SIZES[viewport].width}x${SIZES[viewport].height})`);
+  note(`» capturing at ${viewport} (${SIZES[viewport].width}x${SIZES[viewport].height}), ${theme}`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const base = stack.dashboard as string;
-  const context = await browser.newContext({ viewport: SIZES[viewport], deviceScaleFactor: 2 });
+  // The browser's colour scheme, not a stored choice: what a first visit sees.
+  const context = await browser.newContext({
+    viewport: SIZES[viewport],
+    deviceScaleFactor: 2,
+    colorScheme: theme,
+  });
   const page = await context.newPage();
   const where = () => {
     try {
@@ -178,7 +198,7 @@ async function tour(
     const overflow = await page.evaluate(measureOverflow);
     const path = join(dir, `${name}.png`);
     await page.screenshot({ path, fullPage: true });
-    shots.push({ viewport, name, path, url: where(), overflow });
+    shots.push({ viewport, theme, name, path, url: where(), overflow });
     note(`  ${name}  ${where()}${overflow ? "  OVERFLOW" : ""}`);
   };
   const visit = async (route: string, name: string) => {

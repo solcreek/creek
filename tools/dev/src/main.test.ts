@@ -106,6 +106,7 @@ describe("./dev contract", { timeout: 60_000 }, () => {
       ["check", "nope"],
       ["check", "--zz"],
       ["shots", "--viewports", "tablet"],
+      ["shots", "--themes", "sepia"],
       ["shots", "x"],
       ["cli"],
       ["cli", "--run", "Bad_Name", "--", "whoami"],

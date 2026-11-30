@@ -11,6 +11,7 @@ import {
   type Option,
   STEPS,
   UsageError,
+  THEMES,
   VIEWPORTS,
 } from "./lib/cli.ts";
 
@@ -79,7 +80,11 @@ const commands: Command[] = [
     name: "shots",
     summary: "screenshot every dashboard page against a disposable local Creek with sample data",
     args: [],
-    examples: [`${NAME} shots`, `${NAME} shots --viewports mobile --json`],
+    examples: [
+      `${NAME} shots`,
+      `${NAME} shots --viewports mobile --json`,
+      `${NAME} shots --themes dark,light --json`,
+    ],
     mutates: false,
     options: {
       viewports: {
@@ -87,6 +92,12 @@ const commands: Command[] = [
         value: "LIST",
         default: VIEWPORTS.join(","),
         description: `which viewports: ${VIEWPORTS.join(", ")}`,
+      },
+      themes: {
+        type: "string",
+        value: "LIST",
+        default: "dark",
+        description: `which colour schemes the browser reports: ${THEMES.join(", ")} (light lands in <viewport>-light)`,
       },
     },
     run: async (v) => (await import("./commands/shots.ts")).shots(v),
