@@ -63,7 +63,7 @@ Google may take a few minutes to start accepting a new client.
 
 Now opening the project sends people straight to Google. Whoever signs in still has to be on the list: a Google account alone gets nobody in.
 
-One Google sign-in serves every project protected in the same Cloudflare account. Once it exists, other projects offer it under **How people sign in** instead of asking for a client again.
+One Google sign-in serves every project protected in the same Cloudflare account. Once it exists, other projects use it instead of asking for a client again: they list it under **How people sign in**, or, when it is the account's only login method, sign people in with it without asking.
 
 ### Troubleshooting
 
@@ -72,4 +72,5 @@ One Google sign-in serves every project protected in the same Cloudflare account
 | Google says `redirect_uri_mismatch` | The redirect URI in Google must match Creek's exactly, including `https://` and `/cdn-cgi/access/callback`. |
 | Google says the app is restricted to its organization | The audience is Internal: sign in with a Workspace account, or switch the audience to External. |
 | Signed in to Google, but Access refuses | The email is not on the project's list. Add it, or its domain. |
-| **Add Google sign-in** is not offered | The account already has Google sign-in: choose it under **How people sign in**. |
+| **Add Google sign-in** is not offered, and Google is listed under **How people sign in** | The account already has Google sign-in: check only Google there, and save. |
+| **Add Google sign-in** is not offered, and nothing is listed | Either Google is the account's only login method, so people already sign in with it, or Creek could not read the account's login methods: reconnect Cloudflare under **Settings**, then try again. |
