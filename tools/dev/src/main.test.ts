@@ -83,6 +83,36 @@ const COMMANDS = [
 ];
 const MUTATING = ["format", "up", "down"];
 
+describe("./dev launches as ./dev", () => {
+  const repo = fileURLToPath(new URL("../../..", import.meta.url));
+
+  // Every other case spawns `node bin/dev`, which runs whatever the file's
+  // mode. A checkout gets its mode from git, and this repository is often used
+  // with core.fileMode=false, under which git never notices a missing +x: so
+  // read the mode git stores, not the one on this disk.
+  test("git stores the entry point as executable", () => {
+    const r = spawnSync("git", ["ls-files", "--stage", "--", "tools/dev/bin/dev"], {
+      cwd: repo,
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^100755 /, `tools/dev/bin/dev is stored as ${r.stdout.trim()}`);
+  });
+
+  test("./dev runs from the repository root, without node in front", () => {
+    const r = spawnSync(join(repo, "dev"), ["describe", "--json"], {
+      cwd: repo,
+      encoding: "utf8",
+      input: "",
+      timeout: 20_000,
+      env: { ...process.env, NO_COLOR: "1", CREEK_DEV_HOME: sandbox() },
+    });
+    assert.equal(r.error, undefined, String(r.error));
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(Array.isArray(JSON.parse(r.stdout).commands));
+  });
+});
+
 describe("./dev contract", { timeout: 60_000 }, () => {
   test.concurrent("help goes to stdout and exits 0, before any action", async () => {
     const cases = [
