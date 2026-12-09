@@ -71,6 +71,7 @@ const MANIFEST: Record<string, string> = {
   "POST /instant-deploy": "project:write deploy:production",
   "PUT /instant-deploy/:slug": "deploy:production",
   "GET /github/installations": "github:read",
+  "POST /github/installations/state": "github:write",
   "POST /github/installations/:id/claim": "github:write",
   "GET /github/installations/:id/repos": "github:read",
   "POST /github/connect": "github:write deploy:production",

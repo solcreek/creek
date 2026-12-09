@@ -35,8 +35,13 @@ export interface PullRequestPayload {
 
 export interface InstallationPayload {
   action: string;
-  installation: { id: number; account: { login: string; type: string }; app_id: number };
+  installation: {
+    id: number;
+    account: { id?: number; login: string; type: string };
+    app_id: number;
+  };
   repositories?: Array<{ name: string; full_name: string }>;
+  sender?: { id: number; login: string };
 }
 
 export interface RepositoryEventPayload {
@@ -140,25 +145,42 @@ export async function handleRepository(env: Env, payload: RepositoryEventPayload
 // --- Handler: Installation Events ---
 
 export async function handleInstallation(env: Env, payload: InstallationPayload): Promise<void> {
-  const { installation, action, repositories } = payload;
+  const { installation, action, repositories, sender } = payload;
 
   if (action === "created") {
-    // Upsert installation record
-    await env.DB.prepare(
-      `INSERT INTO github_installation (id, accountLogin, accountType, appId, createdAt, updatedAt)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET updatedAt = ?`,
-    )
-      .bind(
+    const now = Date.now();
+    // Persist the installation row and (when available) the initiating GitHub
+    // account in one atomic batch so setup confirmation never sees a partial write.
+    const statements = [
+      env.DB.prepare(
+        `INSERT INTO github_installation (id, accountLogin, accountType, appId, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET updatedAt = ?`,
+      ).bind(
         installation.id,
         installation.account.login,
         installation.account.type,
         installation.app_id,
-        Date.now(),
-        Date.now(),
-        Date.now(),
-      )
-      .run();
+        now,
+        now,
+        now,
+      ),
+    ];
+
+    if (typeof sender?.id === "number" && Number.isInteger(sender.id) && sender.id > 0) {
+      const senderKey = `github-install-sender:${installation.id}`;
+      const senderValue = JSON.stringify({ senderId: String(sender.id) });
+      const expiresAt = now + 30 * 60 * 1000;
+      statements.push(
+        env.DB.prepare(
+          `INSERT INTO verification (id, identifier, value, expiresAt, createdAt, updatedAt)
+           VALUES (?, 'github-install-sender', ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET value = ?, expiresAt = ?, updatedAt = ?`,
+        ).bind(senderKey, senderValue, expiresAt, now, now, senderValue, expiresAt, now),
+      );
+    }
+
+    await env.DB.batch(statements);
 
     // Background scan all repos
     if (repositories) {
@@ -176,13 +198,16 @@ export async function handleInstallation(env: Env, payload: InstallationPayload)
   }
 
   if (action === "deleted") {
-    // Clean up: delete installation + connections + scans
+    // Clean up: delete installation + connections + scans + temporary setup metadata
     await env.DB.batch([
       env.DB.prepare("DELETE FROM github_connection WHERE installationId = ?").bind(
         installation.id,
       ),
       env.DB.prepare("DELETE FROM repo_scan WHERE installationId = ?").bind(installation.id),
       env.DB.prepare("DELETE FROM github_installation WHERE id = ?").bind(installation.id),
+      env.DB.prepare(
+        "DELETE FROM verification WHERE id = ? AND identifier = 'github-install-sender'",
+      ).bind(`github-install-sender:${installation.id}`),
     ]);
   }
 }
@@ -216,6 +241,12 @@ export async function handlePush(env: Env, payload: PushPayload): Promise<void> 
   if (!isProduction && !connection.previewEnabled) return;
 
   if (!installation) return;
+  if (connection.installationId !== installation.id) {
+    console.log(
+      `[github/push] ignoring event for ${owner}/${repo}: installation ${installation.id} does not match connection ${connection.installationId}`,
+    );
+    return;
+  }
 
   const token = await exchangeInstallationToken(env, installation.id);
 

@@ -127,6 +127,17 @@ function ConnectPicker({ projectId }: { projectId: string }) {
     },
   });
 
+  const startGitHubInstall = useMutation({
+    mutationFn: () =>
+      api<{ state: string; installUrl: string }>("/github/installations/state", {
+        method: "POST",
+        body: JSON.stringify({ returnTo: window.location.pathname }),
+      }),
+    onSuccess: ({ installUrl }) => {
+      window.location.assign(installUrl);
+    },
+  });
+
   if (!expanded) {
     return (
       <div className="space-y-3">
@@ -148,16 +159,20 @@ function ConnectPicker({ projectId }: { projectId: string }) {
         <p className="text-muted-foreground">
           No GitHub App installations claimed by this team yet.
         </p>
-        <a
-          href="https://github.com/apps/creek-deploy/installations/new"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 rounded-md border px-3 py-1.5 text-xs hover:bg-accent"
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={startGitHubInstall.isPending}
+          onClick={() => startGitHubInstall.mutate()}
         >
-          <GithubIcon className="size-4" />
-          Install Creek Deploy on GitHub
-          <ExternalLink className="size-3" />
-        </a>
+          <GithubIcon className="mr-1.5 size-4" />
+          {startGitHubInstall.isPending ? "Redirecting…" : "Install Creek Deploy on GitHub"}
+        </Button>
+        {startGitHubInstall.isError && (
+          <p className="text-xs text-destructive">
+            {(startGitHubInstall.error as Error)?.message || "Failed to start GitHub setup"}
+          </p>
+        )}
       </div>
     );
   }

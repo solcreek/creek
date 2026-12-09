@@ -3,11 +3,14 @@
 For push-to-deploy + PR previews, the user installs the **Creek
 Deploy** GitHub App and connects a repository to a Creek project:
 
-1. Visit `https://github.com/apps/creek-deploy` and install on the
-   account or organization that owns the repo.
-2. GitHub redirects to `https://app.creek.dev/github/setup?installation_id=...`
-   which claims the installation for the current team and lists the
-   installation's repositories.
+1. Start from the Creek dashboard (**New Project → Continue with GitHub**, or
+   an existing project's **Settings → GitHub Connection → Install Creek Deploy on
+   GitHub**), which redirects to GitHub with a single-use setup token.
+2. Install the **Creek Deploy** GitHub App on the account or organization that
+   owns the repo. GitHub redirects back to
+   `https://app.creek.dev/github/setup?installation_id=...&state=...`; confirm the
+   prompt to attach the installation to the current team and list its
+   repositories.
 3. Either import a new project from the dashboard's New Project →
    Import Git Repository flow, or connect an existing project from
    its Settings → GitHub Connection section.

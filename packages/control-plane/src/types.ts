@@ -66,6 +66,8 @@ export interface Env {
   GITHUB_APP_ID: string;
   GITHUB_APP_PRIVATE_KEY: string; // PEM (PKCS#1 or PKCS#8 — auto-detected)
   GITHUB_WEBHOOK_SECRET: string;
+  GITHUB_APP_CLIENT_ID?: string;
+  GITHUB_APP_CLIENT_SECRET?: string;
 
   // "Connect Cloudflare" OAuth client (modules/cloudflare-connection). Both
   // unset = the feature answers 503 not_configured.

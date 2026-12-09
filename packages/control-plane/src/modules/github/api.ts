@@ -157,6 +157,198 @@ export function clearTokenCache(): void {
   tokenCache.clear();
 }
 
+export interface GitHubAppInstallation {
+  id: number;
+  account: {
+    id: number;
+    login: string;
+    type: string;
+  };
+}
+
+/**
+ * Look up a GitHub App installation using the App JWT.
+ * Returns null if the installation does not exist or cannot be read.
+ */
+export async function getAppInstallation(
+  env: Env,
+  installationId: number,
+): Promise<GitHubAppInstallation | null> {
+  const jwt = await createAppJWT(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY);
+
+  const res = await fetch(`${GITHUB_API}/app/installations/${installationId}`, {
+    headers: {
+      Authorization: `Bearer ${jwt}`,
+      Accept: "application/vnd.github+json",
+      "User-Agent": "Creek-Deploy",
+    },
+  });
+
+  if (!res.ok) return null;
+
+  const data = (await res.json()) as {
+    id: number;
+    account?: { id?: number; login?: string; type?: string };
+  };
+  if (
+    typeof data.id !== "number" ||
+    typeof data.account?.id !== "number" ||
+    typeof data.account.login !== "string" ||
+    typeof data.account.type !== "string"
+  ) {
+    return null;
+  }
+
+  return {
+    id: data.id,
+    account: {
+      id: data.account.id,
+      login: data.account.login,
+      type: data.account.type,
+    },
+  };
+}
+
+/**
+ * Exchange a GitHub user-authorization OAuth code for a user access token.
+ * Returns null if the exchange fails.
+ */
+export async function exchangeUserOAuthCode(
+  clientId: string,
+  clientSecret: string,
+  code: string,
+): Promise<string | null> {
+  const res = await fetch("https://github.com/login/oauth/access_token", {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      "User-Agent": "Creek-Deploy",
+    },
+    body: JSON.stringify({
+      client_id: clientId,
+      client_secret: clientSecret,
+      code,
+    }),
+  });
+
+  if (!res.ok) return null;
+
+  const data = (await res.json()) as { access_token?: unknown };
+  if (typeof data.access_token === "string" && data.access_token.length > 0) {
+    return data.access_token;
+  }
+  return null;
+}
+
+/**
+ * Look up the GitHub App installation ID covering a specific repository.
+ * Returns null if the App is not installed on that repository or cannot be read.
+ */
+export async function getRepoInstallationId(
+  env: Env,
+  owner: string,
+  repo: string,
+): Promise<number | null> {
+  const jwt = await createAppJWT(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY);
+
+  const res = await fetch(
+    `${GITHUB_API}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/installation`,
+    {
+      headers: {
+        Authorization: `Bearer ${jwt}`,
+        Accept: "application/vnd.github+json",
+        "User-Agent": "Creek-Deploy",
+      },
+    },
+  );
+
+  if (!res.ok) return null;
+
+  const data = (await res.json()) as { id?: unknown };
+  return typeof data.id === "number" && Number.isSafeInteger(data.id) ? data.id : null;
+}
+
+/**
+ * Look up the matching installation accessible to the authenticated GitHub user.
+ * Returns null if the installation is not accessible to that user.
+ */
+export async function userHasInstallationAccess(
+  userAccessToken: string,
+  installationId: number,
+): Promise<GitHubAppInstallation | null> {
+  let seen = 0;
+  let page = 1;
+
+  while (page <= 10) {
+    const res = await githubFetch(userAccessToken, `/user/installations?per_page=100&page=${page}`);
+    if (!res.ok) return null;
+
+    const data = (await res.json()) as {
+      installations?: Array<{
+        id?: number;
+        account?: { id?: number; login?: string; type?: string };
+      }>;
+      total_count?: number;
+    };
+    const installations = Array.isArray(data.installations) ? data.installations : [];
+    const found = installations.find((inst) => inst.id === installationId);
+    if (found) {
+      if (
+        typeof found.id === "number" &&
+        typeof found.account?.id === "number" &&
+        typeof found.account.login === "string" &&
+        typeof found.account.type === "string"
+      ) {
+        return {
+          id: found.id,
+          account: {
+            id: found.account.id,
+            login: found.account.login,
+            type: found.account.type,
+          },
+        };
+      }
+      return null;
+    }
+
+    seen += installations.length;
+    const total = typeof data.total_count === "number" ? data.total_count : seen;
+    if (seen >= total || installations.length < 100) break;
+    page++;
+  }
+
+  return null;
+}
+
+/**
+ * Fetch the authenticated GitHub user's numeric ID as a string.
+ */
+export async function getAuthenticatedGitHubUserId(
+  userAccessToken: string,
+): Promise<string | null> {
+  const res = await githubFetch(userAccessToken, "/user");
+  if (!res.ok) return null;
+  const data = (await res.json()) as { id?: unknown };
+  return typeof data.id === "number" && Number.isSafeInteger(data.id) ? String(data.id) : null;
+}
+
+/**
+ * Check whether the authenticated GitHub user is an active admin of `orgLogin`.
+ */
+export async function isGitHubOrgAdmin(
+  userAccessToken: string,
+  orgLogin: string,
+): Promise<boolean> {
+  const res = await githubFetch(
+    userAccessToken,
+    `/user/memberships/orgs/${encodeURIComponent(orgLogin)}`,
+  );
+  if (!res.ok) return false;
+  const data = (await res.json()) as { role?: unknown; state?: unknown };
+  return data.role === "admin" && data.state === "active";
+}
+
 // --- Repo Operations ---
 
 export interface GitHubRepo {

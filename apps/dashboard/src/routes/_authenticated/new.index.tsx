@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useMutation } from "@tanstack/react-query";
+import { api } from "@/lib/api";
 import { Button } from "@solcreek/ui/components/button";
 import { Input } from "@solcreek/ui/components/input";
 import { Card, CardHeader, CardPanel, CardTitle } from "@solcreek/ui/components/card";
-import { GitBranch, Link2, ArrowRight, Layout } from "lucide-react";
+import { GitBranch, Link2, ArrowRight, Layout, Loader2 } from "lucide-react";
 import { Page, PageHeader } from "@/components/page";
 
 function GithubIcon({ className }: { className?: string }) {
@@ -18,12 +20,20 @@ export const Route = createFileRoute("/_authenticated/new/")({
   component: NewProjectPage,
 });
 
-const GITHUB_APP_NAME = "creek-deploy"; // GitHub App slug
-
 function NewProjectPage() {
   const navigate = useNavigate();
   const [repoUrl, setRepoUrl] = useState("");
   const [urlError, setUrlError] = useState("");
+
+  const startGitHubInstall = useMutation({
+    mutationFn: () =>
+      api<{ state: string; installUrl: string }>("/github/installations/state", {
+        method: "POST",
+      }),
+    onSuccess: ({ installUrl }) => {
+      window.location.assign(installUrl);
+    },
+  });
 
   function handleUrlImport() {
     if (!repoUrl.trim()) {
@@ -49,9 +59,7 @@ function NewProjectPage() {
   }
 
   function handleGitHubConnect() {
-    // Open GitHub App installation page in new tab
-    // After install, GitHub redirects to our setup URL
-    window.open(`https://github.com/apps/${GITHUB_APP_NAME}/installations/new`, "_blank");
+    startGitHubInstall.mutate();
   }
 
   return (
@@ -104,11 +112,21 @@ function NewProjectPage() {
             <Button
               variant="outline"
               className="w-full justify-start gap-3"
+              disabled={startGitHubInstall.isPending}
               onClick={handleGitHubConnect}
             >
-              <GithubIcon className="size-5" />
-              Continue with GitHub
+              {startGitHubInstall.isPending ? (
+                <Loader2 className="size-5 animate-spin" />
+              ) : (
+                <GithubIcon className="size-5" />
+              )}
+              {startGitHubInstall.isPending ? "Preparing GitHub setup…" : "Continue with GitHub"}
             </Button>
+            {startGitHubInstall.isError && (
+              <p className="text-xs text-destructive">
+                {(startGitHubInstall.error as Error)?.message || "Failed to start GitHub setup"}
+              </p>
+            )}
             <Button variant="outline" className="w-full justify-start gap-3 opacity-50" disabled>
               <GitBranch className="size-5" />
               Continue with GitLab

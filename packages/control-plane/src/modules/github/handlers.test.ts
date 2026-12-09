@@ -46,8 +46,13 @@ describe("handleInstallation", () => {
   test("created action inserts installation record", async () => {
     const payload: InstallationPayload = {
       action: "created",
-      installation: { id: 12345, account: { login: "myorg", type: "Organization" }, app_id: 999 },
+      installation: {
+        id: 12345,
+        account: { id: 500, login: "myorg", type: "Organization" },
+        app_id: 999,
+      },
       repositories: [{ name: "my-app", full_name: "myorg/my-app" }],
+      sender: { id: 777, login: "alice" },
     };
 
     await handleInstallation(testEnv.env, payload);
@@ -58,10 +63,18 @@ describe("handleInstallation", () => {
     expect(row).toBeDefined();
     expect(row.id).toBe(12345);
     expect(row.accountLogin).toBe("myorg");
+
+    const senderRow = testEnv.db.db
+      .prepare(
+        "SELECT value FROM verification WHERE id = 'github-install-sender:12345' AND identifier = 'github-install-sender'",
+      )
+      .get() as { value: string } | undefined;
+    expect(senderRow).toBeDefined();
+    expect(JSON.parse(senderRow!.value)).toEqual({ senderId: "777" });
   });
 
   test("deleted action removes installation and related data", async () => {
-    // Seed installation + project (FK target) + connection + scan
+    // Seed installation + project (FK target) + connection + scan + sender metadata
     const now = Date.now();
     testEnv.db.db.exec(
       `INSERT INTO github_installation (id, accountLogin, accountType, appId, createdAt, updatedAt) VALUES (12345, 'myorg', 'Organization', 999, ${now}, ${now})`,
@@ -75,6 +88,9 @@ describe("handleInstallation", () => {
     testEnv.db.db.exec(
       `INSERT INTO repo_scan (repoOwner, repoName, installationId, deployable, scannedAt) VALUES ('myorg', 'my-app', 12345, 0, ${now})`,
     );
+    testEnv.db.db.exec(
+      `INSERT INTO verification (id, identifier, value, expiresAt, createdAt, updatedAt) VALUES ('github-install-sender:12345', 'github-install-sender', '{"senderId":"777"}', ${now + 60000}, ${now}, ${now})`,
+    );
 
     const payload: InstallationPayload = {
       action: "deleted",
@@ -83,7 +99,7 @@ describe("handleInstallation", () => {
 
     await handleInstallation(testEnv.env, payload);
 
-    // Should have deleted connections, scans, and installation
+    // Should have deleted connections, scans, installation, and sender verification
     expect(
       testEnv.db.db.prepare("SELECT * FROM github_connection WHERE installationId = 12345").get(),
     ).toBeUndefined();
@@ -92,6 +108,11 @@ describe("handleInstallation", () => {
     ).toBeUndefined();
     expect(
       testEnv.db.db.prepare("SELECT * FROM github_installation WHERE id = 12345").get(),
+    ).toBeUndefined();
+    expect(
+      testEnv.db.db
+        .prepare("SELECT * FROM verification WHERE id = 'github-install-sender:12345'")
+        .get(),
     ).toBeUndefined();
   });
 });
@@ -127,6 +148,22 @@ describe("handlePush", () => {
 
     const row = testEnv.db.db.prepare("SELECT * FROM deployment").get();
     expect(row).toBeUndefined();
+  });
+
+  test("no-op when webhook installation id does not match connection", async () => {
+    seedConnection();
+    seedProjectForPush();
+
+    const { exchangeInstallationToken } = await import("./api.js");
+
+    await handlePush(testEnv.env, {
+      ...basePushPayload,
+      installation: { id: 99999 },
+    });
+
+    const row = testEnv.db.db.prepare("SELECT * FROM deployment").get();
+    expect(row).toBeUndefined();
+    expect(exchangeInstallationToken).not.toHaveBeenCalled();
   });
 
   test("creates deployment for production push", async () => {
