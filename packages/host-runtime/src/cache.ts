@@ -109,12 +109,12 @@ class CreekCache {
     const rows = this.db
       .query(
         `SELECT key, metadata, expiration_ms FROM cache
-         WHERE key LIKE ? || '%' AND key > ?
+         WHERE substr(key, 1, length(?)) = ? AND key > ?
            AND (expiration_ms IS NULL OR expiration_ms > ?)
          ORDER BY key
          LIMIT ?`,
       )
-      .all(prefix, cursor, now, limit + 1) as Array<{
+      .all(prefix, prefix, cursor, now, limit + 1) as Array<{
       key: string;
       metadata: string | null;
       expiration_ms: number | null;

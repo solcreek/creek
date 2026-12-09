@@ -5,6 +5,7 @@
 
 import type { Context } from "hono";
 import type { Env } from "../../types.js";
+import { secretEqual } from "../../secret-equal.js";
 
 export type WebhookEvent = "push" | "pull_request" | "installation" | "installation_repositories";
 
@@ -36,7 +37,7 @@ export async function verifyWebhookSignature(
   const expected =
     "sha256=" + [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-  return signature === expected;
+  return secretEqual(signature, expected);
 }
 
 /**
