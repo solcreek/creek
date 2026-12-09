@@ -140,4 +140,51 @@ describe("createAuth (Better Auth on the migrated schema)", () => {
       { id: "o-s", createdAt: sec },
     ]);
   });
+
+  it("enforces organization slug format and reserved names on create and update", async () => {
+    t = createLocalTestEnv({ applyMigrations: true });
+    const auth = createAuth(authEnv(t));
+    const cookie = await signUp(auth, "dana@example.com");
+
+    for (const badSlug of ["Bad Slug", "foo/bar", 'a"b', "a\\b", "-leading", "dispatch"]) {
+      const res = await auth.handler(
+        new Request(`${BASE}/api/auth/organization/create`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: ORIGIN, cookie },
+          body: JSON.stringify({ name: "Team", slug: badSlug }),
+        }),
+      );
+      expect(res.status, `create slug ${badSlug}`).toBe(400);
+    }
+
+    const okCreate = await auth.handler(
+      new Request(`${BASE}/api/auth/organization/create`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: ORIGIN, cookie },
+        body: JSON.stringify({ name: "Team Alpha", slug: "team-alpha" }),
+      }),
+    );
+    expect(okCreate.status).toBe(200);
+    const createdOrg = (await okCreate.json()) as { id: string };
+
+    for (const badSlug of ["Bad Slug", "foo/bar", 'a"b', "a\\b", "dispatch"]) {
+      const res = await auth.handler(
+        new Request(`${BASE}/api/auth/organization/update`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: ORIGIN, cookie },
+          body: JSON.stringify({ organizationId: createdOrg.id, data: { slug: badSlug } }),
+        }),
+      );
+      expect(res.status, `update slug ${badSlug}`).toBe(400);
+    }
+
+    const okNameOnly = await auth.handler(
+      new Request(`${BASE}/api/auth/organization/update`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: ORIGIN, cookie },
+        body: JSON.stringify({ organizationId: createdOrg.id, data: { name: "Team Beta" } }),
+      }),
+    );
+    expect(okNameOnly.status).toBe(200);
+  });
 });

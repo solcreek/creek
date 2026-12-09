@@ -1,4 +1,5 @@
 import { betterAuth } from "better-auth";
+import { APIError } from "better-auth/api";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin, organization } from "better-auth/plugins";
 import { apiKey } from "@better-auth/api-key";
@@ -6,6 +7,33 @@ import { drizzle } from "drizzle-orm/d1";
 import type { Env } from "../../types.js";
 import * as schema from "../../db/schema.js";
 import { syncTeamManagedAccess } from "../domains/access-sync.js";
+
+const ORG_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const RESERVED_ORG_SLUGS = new Set([
+  "dispatch",
+  "control-plane",
+  "sandbox",
+  "sandbox-api",
+  "sandbox-dispatch",
+  "tail",
+  "realtime",
+  "remote-builder",
+  "deploy-api",
+  "mcp",
+  "mcp-server",
+  "og",
+  "og-api",
+  "creek",
+  "www",
+  "app",
+  "api",
+]);
+
+function validateOrgSlug(slug: unknown): void {
+  if (typeof slug !== "string" || !ORG_SLUG_RE.test(slug) || RESERVED_ORG_SLUGS.has(slug)) {
+    throw new APIError("BAD_REQUEST", { message: "Invalid organization slug" });
+  }
+}
 
 function generateUniqueSlug(name: string, email: string): string {
   const base = (name || email.split("@")[0])
@@ -180,6 +208,12 @@ export function createAuth(env: Env, waitUntil?: (work: Promise<unknown>) => voi
         allowUserToCreateOrganization: true,
         // Leaving a team runs no hook (Better Auth 1.7): the cron catches it.
         organizationHooks: {
+          beforeCreateOrganization: async ({ organization: org }) => {
+            validateOrgSlug(org.slug);
+          },
+          beforeUpdateOrganization: async ({ organization: org }) => {
+            if (org.slug !== undefined) validateOrgSlug(org.slug);
+          },
           afterAddMember: membersChanged,
           afterAcceptInvitation: membersChanged,
           afterRemoveMember: membersChanged,

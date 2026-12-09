@@ -51,11 +51,9 @@ export async function querySql<Row = Record<string, unknown>>(
 }
 
 /**
- * Quote a string for inclusion in SQL. Only handles ClickHouse-style
- * single-quote escaping. We use this for team/project slugs, which
- * the database already constrains to [a-z0-9-]. The quoting is
- * defence-in-depth — a malformed slug still won't break out.
+ * Quote a string for inclusion in ClickHouse/AE SQL literals, escaping
+ * backslashes and single quotes.
  */
 export function quote(s: string): string {
-  return `'${s.replace(/'/g, "''")}'`;
+  return `'${s.replace(/\\/g, "\\\\").replace(/'/g, "''")}'`;
 }

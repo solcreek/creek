@@ -1,6 +1,23 @@
 import type { DeployEnv, AssetManifestEntry } from "./types.js";
 import { cfApi } from "./cf-api.js";
 
+const SCRIPT_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+
+/**
+ * Validate and URL-encode a Cloudflare script name as a single path segment.
+ */
+export function encodeScriptName(scriptName: string): string {
+  if (
+    scriptName.length === 0 ||
+    scriptName === "." ||
+    scriptName === ".." ||
+    !SCRIPT_NAME_RE.test(scriptName)
+  ) {
+    throw new Error(`Invalid script name: ${scriptName}`);
+  }
+  return encodeURIComponent(scriptName);
+}
+
 /**
  * Compute a 32-char hex hash for an asset file, salted for tenant isolation.
  * WfP Static Assets deduplicates by hash within a namespace — salting ensures
@@ -25,7 +42,7 @@ export async function createAssetUploadSession(
   scriptName: string,
   manifest: Record<string, AssetManifestEntry>,
 ): Promise<{ jwt: string; buckets: string[][] }> {
-  const path = `/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/workers/dispatch/namespaces/${env.DISPATCH_NAMESPACE}/scripts/${scriptName}/assets-upload-session`;
+  const path = `/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/workers/dispatch/namespaces/${env.DISPATCH_NAMESPACE}/scripts/${encodeScriptName(scriptName)}/assets-upload-session`;
   return cfApi(env, "POST", path, { manifest });
 }
 

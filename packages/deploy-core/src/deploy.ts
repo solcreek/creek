@@ -1,6 +1,11 @@
 import type { DeployEnv, DeployAssetsInput, WfPBinding } from "./types.js";
 import { cfApi } from "./cf-api.js";
-import { hashAsset, createAssetUploadSession, uploadAssetFiles } from "./assets.js";
+import {
+  hashAsset,
+  createAssetUploadSession,
+  uploadAssetFiles,
+  encodeScriptName,
+} from "./assets.js";
 import { extractAssetMetafiles } from "./asset-metafiles.js";
 import { SPA_WORKER_SCRIPT } from "./spa-worker.js";
 import { workerAssetsOptions } from "./worker-assets.js";
@@ -71,7 +76,7 @@ export async function deployScriptWithAssets(
   compatibilityFlags?: string[],
   framework?: string | null,
 ): Promise<void> {
-  const path = `/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/workers/dispatch/namespaces/${env.DISPATCH_NAMESPACE}/scripts/${scriptName}`;
+  const path = `/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/workers/dispatch/namespaces/${env.DISPATCH_NAMESPACE}/scripts/${encodeScriptName(scriptName)}`;
 
   // Next.js (via the Creek adapter) emits a worker that statically imports
   // node:http etc. In Workers for Platforms node:http is served by

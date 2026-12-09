@@ -8,6 +8,7 @@ import type { WfPBinding } from "../resources/service.js";
 import {
   cfApi,
   deployScriptWithAssets,
+  encodeScriptName,
   extractAssetMetafiles,
   selectMainModule,
   workerAssetsOptions,
@@ -78,7 +79,7 @@ async function createAssetUploadSession(
   scriptName: string,
   manifest: Record<string, AssetManifestEntry>,
 ): Promise<AssetUploadSessionResponse> {
-  const path = `/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/workers/dispatch/namespaces/${env.DISPATCH_NAMESPACE}/scripts/${scriptName}/assets-upload-session`;
+  const path = `/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/workers/dispatch/namespaces/${env.DISPATCH_NAMESPACE}/scripts/${encodeScriptName(scriptName)}/assets-upload-session`;
   return cfApi(env, "POST", path, { manifest });
 }
 

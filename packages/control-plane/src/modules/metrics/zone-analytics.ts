@@ -121,13 +121,16 @@ export async function queryZoneHttpAnalytics(
   const timeFilterKey = dim === "date" ? "date_geq" : "datetime_geq";
   const timeFilterValue = dim === "date" ? since.slice(0, 10) : since;
 
+  const zoneTagLiteral = JSON.stringify(zoneId);
+  const hostLiteral = JSON.stringify(hostname);
+
   const query = `
     query {
       viewer {
-        zones(filter: { zoneTag: "${zoneId}" }) {
+        zones(filter: { zoneTag: ${zoneTagLiteral} }) {
           totals: httpRequestsAdaptiveGroups(
             filter: {
-              clientRequestHTTPHost: "${hostname}"
+              clientRequestHTTPHost: ${hostLiteral}
               ${timeFilterKey}: "${timeFilterValue}"
             }
             limit: 1
@@ -136,7 +139,7 @@ export async function queryZoneHttpAnalytics(
           }
           cached: httpRequestsAdaptiveGroups(
             filter: {
-              clientRequestHTTPHost: "${hostname}"
+              clientRequestHTTPHost: ${hostLiteral}
               ${timeFilterKey}: "${timeFilterValue}"
               cacheStatus: "hit"
             }
@@ -146,7 +149,7 @@ export async function queryZoneHttpAnalytics(
           }
           series: httpRequestsAdaptiveGroups(
             filter: {
-              clientRequestHTTPHost: "${hostname}"
+              clientRequestHTTPHost: ${hostLiteral}
               ${timeFilterKey}: "${timeFilterValue}"
             }
             limit: 1000
@@ -157,7 +160,7 @@ export async function queryZoneHttpAnalytics(
           }
           cachedSeries: httpRequestsAdaptiveGroups(
             filter: {
-              clientRequestHTTPHost: "${hostname}"
+              clientRequestHTTPHost: ${hostLiteral}
               ${timeFilterKey}: "${timeFilterValue}"
               cacheStatus: "hit"
             }
@@ -169,7 +172,7 @@ export async function queryZoneHttpAnalytics(
           }
           errors: httpRequestsAdaptiveGroups(
             filter: {
-              clientRequestHTTPHost: "${hostname}"
+              clientRequestHTTPHost: ${hostLiteral}
               ${timeFilterKey}: "${timeFilterValue}"
               edgeResponseStatus_gt: 499
             }

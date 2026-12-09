@@ -170,4 +170,29 @@ describe("queryZoneHttpAnalyticsMerged", () => {
     expect(result!.totals.reqs).toBe(265);
     expect(result!.totals.cachedReqs).toBe(180);
   });
+
+  test("escapes quotes and backslashes in hostname filter literals", async () => {
+    let graphqlBody = "";
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/zones?name=")) {
+        return { ok: true, json: async () => ({ result: [{ id: "z-test" }] }) };
+      }
+      graphqlBody = (init?.body as string) ?? "";
+      return {
+        ok: true,
+        json: async () => ({
+          data: {
+            viewer: {
+              zones: [{ totals: [], cached: [], series: [], cachedSeries: [], errors: [] }],
+            },
+          },
+        }),
+      };
+    });
+
+    await queryZoneHttpAnalyticsMerged(envWithToken(), ['a"b\\c.bycreek.com'], 24, NO_FALLBACK);
+    const parsed = JSON.parse(graphqlBody) as { query: string };
+    expect(parsed.query).toContain('clientRequestHTTPHost: "a\\"b\\\\c.bycreek.com"');
+  });
 });
