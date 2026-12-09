@@ -540,7 +540,7 @@ async function dryRunPlan(
           unsupportedMode,
           target,
           message: `Dry-run is not yet supported for --${unsupportedMode} deploys`,
-          hint: `Run without --dry-run and pass --prod (required in non-interactive environments). Inspect --help for flags.`,
+          hint: `Run without --dry-run and pass --sandbox or --prod (required in non-interactive environments). Inspect --help for flags.`,
         },
         0,
         [],
@@ -551,7 +551,7 @@ async function dryRunPlan(
       `\n  \x1b[2m[dry-run]\x1b[0m Dry-run is not yet supported for --${unsupportedMode} deploys.\n`,
     );
     consola.log(
-      `  Run without --dry-run and pass --prod (required in non-interactive environments).\n`,
+      `  Run without --dry-run and pass --sandbox or --prod (required in non-interactive environments).\n`,
     );
     return;
   }
@@ -762,9 +762,9 @@ function destinationDescription(d: Exclude<DeployDestination, { kind: "refused" 
   if (d.kind === "creekd") {
     return 'Your self-hosted creekd (creek.toml target = "creekd"), authenticated with CREEKD_TOKEN / CREEKCTL_TOKEN';
   }
-  if (d.kind === "sandbox") return "Sandbox (disabled)";
+  if (d.kind === "sandbox") return "Free 60-minute sandbox (no signup required)";
   return d.implicit
-    ? "Your team's production slot (permanent URL). Implied by being signed in without --prod: an interactive terminal asks you to confirm, while --yes or --json deploys with a deprecation warning instead; a non-interactive run with no flag is refused (pass --prod to deploy)."
+    ? "Your team's production slot (permanent URL). Implied by being signed in without --prod: an interactive terminal asks you to confirm, while --yes or --json deploys with a deprecation warning instead; a non-interactive run with no flag is refused (pass --prod to deploy or --sandbox to preview)."
     : "Your team's production slot (permanent URL via creek.toml)";
 }
 
@@ -810,12 +810,11 @@ export async function resolveDeployEnv(opts: {
   if (opts.prod && opts.sandbox) {
     throw new Error("resolveDeployEnv: prod and sandbox are mutually exclusive");
   }
-  if (opts.sandbox) {
-    throw new Error("resolveDeployEnv: anonymous sandbox deploys have been disabled");
+  if (opts.sandbox) return "sandbox";
+  if (opts.prod && !opts.authenticated) {
+    throw new Error("resolveDeployEnv: --prod requires a signed-in session");
   }
-  if (!opts.authenticated) {
-    throw new Error("resolveDeployEnv: requires a signed-in session");
-  }
+  if (!opts.authenticated) return "sandbox";
   if (opts.prod) return "production";
 
   // Signed in, no explicit target flag — production is about to happen.
@@ -829,7 +828,9 @@ export async function resolveDeployEnv(opts: {
       { type: "confirm" },
     );
     if (!confirmed) {
-      consola.info("  Deploy cancelled. Pass --prod to skip this prompt.");
+      consola.info(
+        "  Deploy cancelled. Use --sandbox for an ephemeral preview, or --prod to skip this prompt.",
+      );
       return "abort";
     }
     return "production";
@@ -848,7 +849,7 @@ function emitProductionDeprecationWarning(jsonMode: boolean): void {
   const msg =
     "[deprecation] Deployed to PRODUCTION because you are signed in. " +
     "A future version will require an explicit --prod flag. " +
-    "Pass --prod to opt in now.";
+    "Pass --prod to opt in now, or --sandbox for an ephemeral preview.";
   if (jsonMode) {
     process.stderr.write(msg + "\n");
   } else {
@@ -1026,7 +1027,7 @@ export const deployCommand = defineCommand({
   meta: {
     name: "deploy",
     description:
-      "Deploy the current project to Creek. Requires sign-in (`creek login`): publishes to your team's production slot — an interactive confirm gates it, while --prod, --yes, or --json proceed without the prompt. Anonymous sandbox deploys have been disabled. Auto-detects framework from creek.toml, wrangler files, package.json, or index.html. Safe to run from an AI coding agent — use --dry-run first to inspect the plan without executing.",
+      "Deploy the current project to Creek. Signed-in: publishes to your team's production slot — an interactive confirm gates it, while --prod, --yes, or --json proceed without the prompt (--sandbox previews instead). Not signed in: creates a free 60-minute sandbox URL (no signup). Auto-detects framework from creek.toml, wrangler files, package.json, or index.html. Safe to run from an AI coding agent — use --dry-run first to inspect the plan without executing.",
   },
   args: {
     dir: {
@@ -1105,7 +1106,7 @@ export const deployCommand = defineCommand({
     sandbox: {
       type: "boolean",
       description:
-        "Disabled: anonymous sandbox deploys are no longer available. Sign in with `creek login` and pass --prod instead.",
+        'Deploy to an ephemeral 60-minute sandbox even when signed in — preview without touching production. Never ends in production or creekd: --from-github and a creekd project (target = "creekd") have no sandbox and refuse with sandbox_unsupported. Mutually exclusive with --prod.',
       default: false,
     },
     wait: {
@@ -1175,6 +1176,9 @@ export const deployCommand = defineCommand({
       const prodCmd = localSubpath
         ? `creek deploy --path ${shellQuote(localSubpath)} --prod`
         : "creek deploy --prod";
+      const sandboxCmd = localSubpath
+        ? `creek deploy --path ${shellQuote(localSubpath)} --sandbox`
+        : "creek deploy --sandbox";
       const breadcrumbs: Breadcrumb[] = [
         {
           command: dryCmd,
@@ -1184,9 +1188,13 @@ export const deployCommand = defineCommand({
           command: prodCmd,
           description: "Publish to your team's production slot (no prompt; requires sign-in)",
         },
+        {
+          command: sandboxCmd,
+          description: "Deploy to an ephemeral 60-minute sandbox preview",
+        },
       ];
       const message =
-        "Refusing to deploy from a non-interactive environment without an explicit target. Re-run with --dry-run to preview or --prod to publish to production.";
+        "Refusing to deploy from a non-interactive environment without an explicit target. Re-run with --dry-run to preview, --prod to publish to production, or --sandbox for an ephemeral preview.";
       if (jsonMode) {
         jsonOutput({ ok: false, error: "confirmation_required", message }, 1, breadcrumbs);
       }

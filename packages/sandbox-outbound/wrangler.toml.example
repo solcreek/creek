@@ -1,0 +1,15 @@
+name = "creek-sandbox-outbound"
+main = "src/index.ts"
+compatibility_date = "2025-03-14"
+
+[observability]
+enabled = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "creek-sandbox-db"
+database_id = ""  # wrangler d1 list
+
+[[kv_namespaces]]
+binding = "KV"
+id = ""  # wrangler kv namespace list

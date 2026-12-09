@@ -287,4 +287,67 @@ describe("scanBundle", () => {
     });
     expect(result.ok).toBe(true); // Large file is skipped
   });
+
+  // --- serverFiles static scan ---
+
+  test("blocks static import of cloudflare:sockets in serverFiles", () => {
+    const result = scanBundle(
+      {},
+      {
+        hasWorker: true,
+        serverFiles: {
+          "worker.js": b64(`import { connect } from "cloudflare:sockets"; export default {};`),
+        },
+      },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.reason).toBe("content_policy");
+    expect(result.detail).toContain("cloudflare:sockets");
+    expect(result.detail).toContain("worker.js");
+  });
+
+  test("blocks dynamic import() of cloudflare:sockets in serverFiles", () => {
+    const result = scanBundle(
+      {},
+      {
+        hasWorker: true,
+        serverFiles: {
+          "server/entry.mjs": b64(`const { connect } = await import('cloudflare:sockets');`),
+        },
+      },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.reason).toBe("content_policy");
+    expect(result.detail).toContain("server/entry.mjs");
+  });
+
+  test("blocks require() of cloudflare:sockets in serverFiles", () => {
+    const result = scanBundle(
+      {},
+      {
+        hasWorker: true,
+        serverFiles: {
+          "index.js": b64(`const sockets = require("cloudflare:sockets");`),
+        },
+      },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.reason).toBe("content_policy");
+    expect(result.detail).toContain("index.js");
+  });
+
+  test("allows clean worker serverFiles", () => {
+    const result = scanBundle(
+      {},
+      {
+        hasWorker: true,
+        serverFiles: {
+          "worker.js": b64(
+            `export default { async fetch(req, env) { return new Response("hello"); } };`,
+          ),
+        },
+      },
+    );
+    expect(result.ok).toBe(true);
+  });
 });

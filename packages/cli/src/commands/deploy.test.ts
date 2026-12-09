@@ -279,13 +279,10 @@ describe("resolveDeployEnv (production-safety gate)", () => {
     projectName: "hivemind",
   };
 
-  test("--sandbox is rejected because anonymous sandboxes are disabled", async () => {
-    await expect(resolveDeployEnv({ ...base, sandbox: true, interactive: true })).rejects.toThrow(
-      /disabled/,
-    );
-    await expect(resolveDeployEnv({ ...base, sandbox: true, yes: true })).rejects.toThrow(
-      /disabled/,
-    );
+  test("--sandbox always wins, even when signed in", async () => {
+    expect(await resolveDeployEnv({ ...base, sandbox: true, interactive: true })).toBe("sandbox");
+    // and even with --yes / non-interactive
+    expect(await resolveDeployEnv({ ...base, sandbox: true, yes: true })).toBe("sandbox");
   });
 
   test("prod + sandbox together is rejected at the source of truth", async () => {
@@ -294,10 +291,8 @@ describe("resolveDeployEnv (production-safety gate)", () => {
     );
   });
 
-  test("not signed in is rejected rather than resolved to a sandbox", async () => {
-    await expect(resolveDeployEnv({ ...base, authenticated: false })).rejects.toThrow(
-      /requires a signed-in session/,
-    );
+  test("not signed in deploys to sandbox (the only option)", async () => {
+    expect(await resolveDeployEnv({ ...base, authenticated: false })).toBe("sandbox");
   });
 
   test("signed out --prod is rejected rather than resolved to a sandbox", async () => {

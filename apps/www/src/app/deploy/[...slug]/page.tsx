@@ -72,7 +72,7 @@ export async function generateMetadata({
   if (!parsed) {
     return {
       title: "Deploy to Creek",
-      description: "Sign in to Creek to deploy any GitHub repository in seconds.",
+      description: "Sign in to Creek to deploy any GitHub, GitLab, or Bitbucket repository.",
     };
   }
 
@@ -89,8 +89,8 @@ export async function generateMetadata({
   // Description: prefer GitHub repo description when present. Subpath
   // context goes in a parenthetical suffix.
   const baseDesc = meta?.description
-    ? `${meta.description} — Sign in to deploy on Creek.`
-    : `Sign in to Creek to deploy this ${provider.displayName} repo in ~15 seconds.`;
+    ? `${meta.description} — Sign in to Creek to deploy.`
+    : `Sign in to Creek to deploy this ${provider.displayName} repo.`;
   const description = subpath ? `${baseDesc} (Deploying from ${subpath})` : baseDesc;
 
   // Canonical URL mirrors the deploy URL grammar exactly.
@@ -176,7 +176,7 @@ export default async function DeployPathPage({ params }: { params: Promise<{ slu
   return (
     <FallbackShell
       title={`Deploy ${visualLabel}`}
-      subtitle="One click → live URL in ~15 seconds. No signup."
+      subtitle="Sign in to Creek to deploy this repository to the edge."
       ctaHref={target}
       ctaLabel="Continue to deploy"
       redirectScriptTarget={target}
@@ -232,7 +232,9 @@ function FallbackShell({
           >
             {ctaLabel} →
           </a>
-          <p className="mt-6 text-xs text-[#555]">Sign in to Creek to deploy to your account.</p>
+          <p className="mt-6 text-xs text-[#555]">
+            Deploying custom Git repositories requires signing in to Creek.
+          </p>
         </div>
       </main>
 

@@ -30,6 +30,11 @@ import {
 import { aliasPartner, deprecatedAliasBindings } from "@solcreek/sdk/bindings";
 import type { Env } from "./types.js";
 
+export const MAX_SANDBOX_D1 = 1;
+export const MAX_SANDBOX_R2 = 1;
+export const MAX_SANDBOX_KV = 1;
+export const MAX_SANDBOX_RESOURCES = 3;
+
 export interface BindingRequirement {
   type: string;
   bindingName: string;
@@ -43,22 +48,10 @@ export interface ProvisionedResources {
 }
 
 /**
- * Provision every D1 / R2 / KV binding declared in the bundle.
- * Returns the deploy-time `WfPBinding[]` for the CF Workers API
- * alongside a `ProvisionedResources` record for later cleanup.
+ * Deduplicate binding requirements and refuse any binding name declared with
+ * two different types (one name, one binding, as production deploys require).
  */
-export async function provisionSandboxResources(
-  env: Env,
-  sandboxId: string,
-  requirements: readonly BindingRequirement[],
-): Promise<{ bindings: WfPBinding[]; provisioned: ProvisionedResources }> {
-  const bindings: WfPBinding[] = [];
-  const provisioned: ProvisionedResources = {};
-
-  // One name, one binding, as production deploys require: refuse a bundle
-  // that declares a name with two types (a framework adapter's IMAGES beside
-  // the user's own IMAGES bucket) before creating anything, rather than fail
-  // at the Workers upload with resources already made.
+function deduplicateBindings(requirements: readonly BindingRequirement[]): BindingRequirement[] {
   const declared = new Map<string, string>();
   const unique: BindingRequirement[] = [];
   for (const req of requirements) {
@@ -72,6 +65,82 @@ export async function provisionSandboxResources(
       );
     }
   }
+  return unique;
+}
+
+/**
+ * Validate binding requirements for an anonymous sandbox before provisioning
+ * any Cloudflare resources. Refuses `worker_loader`, conflicting binding names,
+ * and resource counts above the anonymous sandbox caps.
+ */
+export function validateSandboxBindings(requirements: readonly BindingRequirement[]): void {
+  for (const req of requirements) {
+    if (req.type === "worker_loader") {
+      throw new Error(
+        "worker_loader binding is not allowed in anonymous sandboxes. Run `creek login` to deploy Dynamic Workers.",
+      );
+    }
+  }
+
+  const unique = deduplicateBindings(requirements);
+
+  // Count distinct provisioned resources per type, accounting for alias pairs
+  // (DATABASE+DB share one D1; CACHE+KV share one KV).
+  const seenByName = new Map<string, string>();
+  let d1 = 0;
+  let r2 = 0;
+  let kv = 0;
+
+  for (const req of unique) {
+    if (req.type !== "d1" && req.type !== "r2" && req.type !== "kv") continue;
+    const partner = aliasPartner(req.bindingName, req.type);
+    const partnerType = partner ? seenByName.get(partner) : undefined;
+    seenByName.set(req.bindingName, req.type);
+    if (partnerType === req.type) continue;
+
+    if (req.type === "d1") d1++;
+    else if (req.type === "r2") r2++;
+    else if (req.type === "kv") kv++;
+  }
+
+  if (d1 > MAX_SANDBOX_D1) {
+    throw new Error(
+      `Anonymous sandboxes allow at most ${MAX_SANDBOX_D1} D1 database (requested ${d1}). Run \`creek login\` for more.`,
+    );
+  }
+  if (r2 > MAX_SANDBOX_R2) {
+    throw new Error(
+      `Anonymous sandboxes allow at most ${MAX_SANDBOX_R2} R2 bucket (requested ${r2}). Run \`creek login\` for more.`,
+    );
+  }
+  if (kv > MAX_SANDBOX_KV) {
+    throw new Error(
+      `Anonymous sandboxes allow at most ${MAX_SANDBOX_KV} KV namespace (requested ${kv}). Run \`creek login\` for more.`,
+    );
+  }
+  const total = d1 + r2 + kv;
+  if (total > MAX_SANDBOX_RESOURCES) {
+    throw new Error(
+      `Anonymous sandboxes allow at most ${MAX_SANDBOX_RESOURCES} provisioned resources (requested ${total}). Run \`creek login\` for more.`,
+    );
+  }
+}
+
+/**
+ * Provision every D1 / R2 / KV binding declared in the bundle.
+ * Returns the deploy-time `WfPBinding[]` for the CF Workers API
+ * alongside a `ProvisionedResources` record for later cleanup.
+ */
+export async function provisionSandboxResources(
+  env: Env,
+  sandboxId: string,
+  requirements: readonly BindingRequirement[],
+): Promise<{ bindings: WfPBinding[]; provisioned: ProvisionedResources }> {
+  validateSandboxBindings(requirements);
+
+  const bindings: WfPBinding[] = [];
+  const provisioned: ProvisionedResources = {};
+  const unique = deduplicateBindings(requirements);
 
   // D1 / KV id provisioned under each binding name so far, with its type:
   // a partner of another type (a KV named DB beside a D1 DATABASE) is not
@@ -133,15 +202,10 @@ export async function provisionSandboxResources(
         break;
       }
       // Declare-only bindings — no resource to provision, just include
-      // in the deploy metadata so `env.LOADER` / `env.IMAGES` etc. are
-      // defined when the Worker boots. These are account-level CF
-      // features (Dynamic Workers / CF Images) and require the
-      // appropriate plan; the deploy will fail at the CF API layer
-      // if the account lacks the entitlement.
-      case "worker_loader": {
-        bindings.push({ type: "worker_loader", name: req.bindingName });
-        break;
-      }
+      // in the deploy metadata so `env.IMAGES` etc. are defined when the
+      // Worker boots. Account-level CF features (e.g. CF Images) require
+      // the appropriate plan; the deploy will fail at the CF API layer if
+      // the account lacks the entitlement.
       case "images": {
         bindings.push({ type: "images", name: req.bindingName });
         break;

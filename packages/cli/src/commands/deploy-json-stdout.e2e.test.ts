@@ -247,28 +247,25 @@ describe.skipIf(!existsSync(CLI))(
   "creek deploy --json: stdout is one JSON document (#62)",
   { timeout: E2E_TIMEOUT_MS },
   () => {
-    test("--sandbox refuses cleanly with one JSON document (sandbox_disabled)", async () => {
+    test("sandbox deploy with a noisy build", async () => {
       const r = await deploy(["--sandbox", "--json"]);
-      expect(r.code).toBe(1);
-      expect(parseOnlyJson(r.stdout)).toMatchObject({ ok: false, error: "sandbox_disabled" });
-    });
-
-    test("production deploy with a noisy build keeps stdout as one JSON document", async () => {
-      const r = await deploy(["--prod", "--json"], { CREEK_TOKEN: "test-token" });
       const out = parseOnlyJson(r.stdout);
-      expect(out).toMatchObject({ ok: true, mode: "production" });
+      expect(out).toMatchObject({ ok: true, mode: "sandbox" });
       expect(r.code).toBe(0);
       // Every source that used to leak is still visible, on stderr.
       expect(r.stderr).toContain("Terms of Service");
+      // npm's own script banner ("> build" on npm 11, "npm notice run build" on
+      // stderr from npm 12) is covered by stdout parsing as JSON; its wording
+      // depends on the npm version, so it isn't asserted here.
       expect(r.stderr).toContain("LEAK-BUILD-STDOUT");
       expect(r.stderr).toContain("LEAK-GRANDCHILD");
       expect(r.stderr).toContain("BUILD-STDERR");
       expect(r.stdout).not.toContain("LEAK-");
     });
 
-    test("production deploy with --skip-build (Terms notice on stderr, one JSON on stdout)", async () => {
-      const r = await deploy(["--prod", "--skip-build", "--json"], { CREEK_TOKEN: "test-token" });
-      expect(parseOnlyJson(r.stdout)).toMatchObject({ ok: true, mode: "production" });
+    test("sandbox deploy with --skip-build (the Terms notice alone used to break it)", async () => {
+      const r = await deploy(["--sandbox", "--skip-build", "--json"]);
+      expect(parseOnlyJson(r.stdout)).toMatchObject({ ok: true });
       expect(r.stderr).toContain("Terms of Service");
     });
 
@@ -294,24 +291,34 @@ describe.skipIf(!existsSync(CLI))(
     });
 
     test("a failing build still yields one JSON error document", async () => {
-      const r = await deploy(["--prod", "--json"], {
-        CREEK_TOKEN: "test-token",
-        FAIL_BUILD: "1",
-      });
+      const r = await deploy(["--sandbox", "--json"], { FAIL_BUILD: "1" });
       expect(parseOnlyJson(r.stdout)).toMatchObject({ ok: false, error: "build_failed" });
       expect(r.code).toBe(1);
       expect(r.stderr).toContain("LEAK-BUILD-STDOUT");
     });
 
-    test("template deploy refuses with sandbox_disabled JSON error", async () => {
-      const r = await deploy(["--template", "landing", "--sandbox", "--json"]);
-      expect(parseOnlyJson(r.stdout)).toMatchObject({ ok: false, error: "sandbox_disabled" });
+    test("template deploy: a rejected template name is a JSON error", async () => {
+      const r = await deploy(["--template", "../etc", "--sandbox", "--json"]);
+      expect(parseOnlyJson(r.stdout)).toMatchObject({ ok: false, error: "invalid_template" });
+      expect(r.code).toBe(1);
+    });
+
+    test("template deploy: malformed --data is a JSON error", async () => {
+      const r = await deploy([
+        "--template",
+        "landing",
+        "--data",
+        "{not json",
+        "--sandbox",
+        "--json",
+      ]);
+      expect(parseOnlyJson(r.stdout)).toMatchObject({ ok: false, error: "invalid_data" });
       expect(r.code).toBe(1);
     });
 
     test("JSON mode switched on by a pipe, without --json", async () => {
-      const r = await deploy(["--prod"], { CREEK_TOKEN: "test-token" });
-      expect(parseOnlyJson(r.stdout)).toMatchObject({ ok: true, mode: "production" });
+      const r = await deploy(["--sandbox"]);
+      expect(parseOnlyJson(r.stdout)).toMatchObject({ ok: true });
     });
 
     test("production deploy blames quoted CREEK_TOKEN without leaking the secret", async () => {
@@ -452,6 +459,13 @@ describe.skipIf(!existsSync(CLI))(
       expect(prodOut.buildSkipped).toBe(false);
       expect(typeof prodOut.buildTimeS).toBe("number");
       expect(typeof prodOut.deployTimeS).toBe("number");
+
+      const sandbox = await deploy(["--sandbox", "--json"]);
+      expect(sandbox.code, sandbox.stderr).toBe(0);
+      const sandboxOut = parseOnlyJson(sandbox.stdout);
+      expect(sandboxOut.buildSkipped).toBe(false);
+      expect(typeof sandboxOut.buildTimeS).toBe("number");
+      expect(typeof sandboxOut.deployTimeS).toBe("number");
     });
 
     test("--skip-build with empty dist fails with nothing_to_deploy", async () => {
@@ -485,9 +499,10 @@ describe.skipIf(!existsSync(CLI))(
       }
     });
 
-    test("static-site monorepo sandbox deploys are refused with sandbox_disabled", async () => {
+    test("static-site monorepo sandbox deploys emit buildSkipped, buildTimeS: null, and deployTimeS", async () => {
       const repo = mkdtempSync(join(tmpdir(), "creek-static-monorepo-e2e-"));
       try {
+        // Pure index.html path (resolved.source === "index.html")
         mkdirSync(join(repo, "apps/site"), { recursive: true });
         writeFileSync(join(repo, "apps/site/index.html"), "<!doctype html><title>static</title>");
 
@@ -496,11 +511,32 @@ describe.skipIf(!existsSync(CLI))(
           {},
           repo,
         );
-        expect(pure.code).toBe(1);
-        expect(parseOnlyJson(pure.stdout)).toMatchObject({
-          ok: false,
-          error: "sandbox_disabled",
+        expect(pure.code, pure.stderr).toBe(0);
+        const pureOut = parseOnlyJson(pure.stdout);
+        expect(pureOut).toMatchObject({
+          ok: true,
+          mode: "sandbox",
+          buildSkipped: true,
+          buildTimeS: null,
         });
+        expect(typeof pureOut.deployTimeS).toBe("number");
+
+        // No-package.json static fallback (creek.toml + index.html, no package.json)
+        writeFileSync(
+          join(repo, "apps/site/creek.toml"),
+          '[project]\nname = "site"\n\n[build]\ncommand = "npm run build"\noutput = "."\n',
+        );
+
+        const fallback = await deploy(["--path", "apps/site", "--sandbox", "--json"], {}, repo);
+        expect(fallback.code, fallback.stderr).toBe(0);
+        const fallbackOut = parseOnlyJson(fallback.stdout);
+        expect(fallbackOut).toMatchObject({
+          ok: true,
+          mode: "sandbox",
+          buildSkipped: false,
+          buildTimeS: null,
+        });
+        expect(typeof fallbackOut.deployTimeS).toBe("number");
       } finally {
         rmSync(repo, { recursive: true, force: true });
       }

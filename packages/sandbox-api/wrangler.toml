@@ -13,6 +13,10 @@ database_id = "be9f7649-0aaf-4902-a719-5e936ca20a5d"
 binding = "ASSETS"
 bucket_name = "creek-sandbox-assets"
 
+[[kv_namespaces]]
+binding = "KV"
+id = "8179581b1bc340d2b4fb593297146a99"
+
 [vars]
 SANDBOX_DOMAIN = "creeksandbox.com"
 DISPATCH_NAMESPACE = "creek-sandbox-workers"

@@ -17,6 +17,10 @@ binding = "DISPATCHER"
 namespace = "creek-sandbox-workers"
 remote = true
 
+[dispatch_namespaces.outbound]
+service = "creek-sandbox-outbound"
+parameters = ["sandboxId", "ipHash"]
+
 [[d1_databases]]
 binding = "DB"
 database_name = "creek-sandbox-db"

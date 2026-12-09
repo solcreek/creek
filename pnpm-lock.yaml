@@ -971,6 +971,18 @@ importers:
         specifier: ^4.82.2
         version: 4.82.2(@cloudflare/workers-types@4.20260414.1)
 
+  packages/sandbox-outbound:
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^4.20260405.1
+        version: 4.20260414.1
+      typescript:
+        specifier: ^5.8.2
+        version: 5.9.3
+      wrangler:
+        specifier: ^4.82.2
+        version: 4.82.2(@cloudflare/workers-types@4.20260414.1)
+
   packages/sdk:
     dependencies:
       ignore:

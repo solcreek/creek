@@ -252,7 +252,7 @@ function validateStructure(assetPaths: string[], hasWorker: boolean): ScanResult
  */
 export function scanBundle(
   assets: Record<string, string>,
-  opts: { hasWorker?: boolean } = {},
+  opts: { hasWorker?: boolean; serverFiles?: Record<string, string> } = {},
 ): ScanResult {
   const assetPaths = Object.keys(assets);
 
@@ -305,6 +305,31 @@ export function scanBundle(
           ok: false,
           reason: "content_policy",
           detail: `Suspicious script accessing credentials and sending to external endpoint (in ${path})`,
+        };
+      }
+    }
+  }
+
+  // 5. Scan serverFiles for disallowed runtime APIs (e.g., raw TCP sockets)
+  if (opts.serverFiles) {
+    const socketsPattern =
+      /(?:from\s+["']cloudflare:sockets["']|import\s*\(\s*["']cloudflare:sockets["']\s*\)|require\s*\(\s*["']cloudflare:sockets["']\s*\))/i;
+    for (const [path, b64Content] of Object.entries(opts.serverFiles)) {
+      if (!path.endsWith(".js") && !path.endsWith(".mjs")) continue;
+      if (b64Content.length > 500_000) continue;
+
+      let js: string;
+      try {
+        js = atob(b64Content);
+      } catch {
+        continue;
+      }
+
+      if (socketsPattern.test(js)) {
+        return {
+          ok: false,
+          reason: "content_policy",
+          detail: `Raw TCP sockets (cloudflare:sockets) are not allowed in anonymous sandboxes (in ${path})`,
         };
       }
     }

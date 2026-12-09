@@ -370,10 +370,10 @@ describe("control-plane Turnstile route enforcement", () => {
     expect(signedIn.status).toBe(200);
   });
 
-  test("POST /web-deploy returns 403 sandbox_disabled while anonymous sandboxes are disabled", async () => {
+  test("POST /web-deploy enforces Turnstile with www secret + creek.dev hostname + web-deploy action", async () => {
     const env = makeAppEnv();
 
-    const res = await app.request(
+    const missing = await app.request(
       "/web-deploy",
       {
         method: "POST",
@@ -385,7 +385,61 @@ describe("control-plane Turnstile route enforcement", () => {
       },
       env,
     );
-    expect(res.status).toBe(403);
-    expect(await res.json()).toMatchObject({ error: "sandbox_disabled" });
+    expect(missing.status).toBe(403);
+    expect(await missing.json()).toMatchObject({ error: "turnstile_failed" });
+
+    // Token minted for dashboard widget (app.creek.dev) must be rejected on /web-deploy
+    server.use(
+      http.post(SITEVERIFY_URL, () =>
+        HttpResponse.json({
+          success: true,
+          action: "web-deploy",
+          hostname: "app.creek.dev",
+        }),
+      ),
+    );
+
+    const wrongHost = await app.request(
+      "/web-deploy",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "https://creek.dev",
+          [TURNSTILE_HEADER]: "tok",
+        },
+        body: JSON.stringify({ type: "template", template: "landing" }),
+      },
+      env,
+    );
+    expect(wrongHost.status).toBe(403);
+
+    // Valid token for creek.dev + web-deploy succeeds with 202
+    server.use(
+      http.post(SITEVERIFY_URL, async ({ request }) => {
+        const params = new URLSearchParams(await request.text());
+        expect(params.get("secret")).toBe("www-secret");
+        return HttpResponse.json({
+          success: true,
+          action: "web-deploy",
+          hostname: "creek.dev",
+        });
+      }),
+    );
+
+    const accepted = await app.request(
+      "/web-deploy",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "https://creek.dev",
+          [TURNSTILE_HEADER]: "www-tok",
+        },
+        body: JSON.stringify({ type: "template", template: "landing" }),
+      },
+      env,
+    );
+    expect(accepted.status).toBe(202);
   });
 });

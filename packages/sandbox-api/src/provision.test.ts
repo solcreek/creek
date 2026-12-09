@@ -8,8 +8,16 @@ vi.mock("@solcreek/deploy-core", () => ({
   createKVNamespace: vi.fn(async (_env: unknown, name: string) => `kv:${name}`),
 }));
 
-import { createD1Database } from "@solcreek/deploy-core";
-import { migrationDatabase, provisionSandboxResources } from "./provision.js";
+import { createD1Database, createKVNamespace, createR2Bucket } from "@solcreek/deploy-core";
+import {
+  MAX_SANDBOX_D1,
+  MAX_SANDBOX_KV,
+  MAX_SANDBOX_R2,
+  MAX_SANDBOX_RESOURCES,
+  migrationDatabase,
+  provisionSandboxResources,
+  validateSandboxBindings,
+} from "./provision.js";
 import type { Env } from "./types.js";
 
 const env = {} as Env;
@@ -125,19 +133,107 @@ describe("provisionSandboxResources: one name, one binding", () => {
 });
 
 describe("migrationDatabase", () => {
-  test("is the database DATABASE and DB share, whatever D1 comes first", async () => {
+  test("is the database DATABASE and DB share", async () => {
     const { provisioned } = await provisionSandboxResources(env, "abc123", [
-      { type: "d1", bindingName: "AUDIT" },
       { type: "d1", bindingName: "DATABASE" },
       { type: "d1", bindingName: "DB" },
     ]);
     expect(migrationDatabase(provisioned)?.id).toBe("d1:sbox-abc123-database");
   });
 
-  test("is DB without DATABASE, else the first D1, else none", async () => {
+  test("prefers DATABASE over other D1s, then DB, else the first D1, else none", async () => {
     const d1 = (binding: string) => ({ binding, name: binding, id: binding });
+    expect(migrationDatabase({ d1: [d1("AUDIT"), d1("DATABASE")] })?.binding).toBe("DATABASE");
     expect(migrationDatabase({ d1: [d1("AUDIT"), d1("DB")] })?.binding).toBe("DB");
     expect(migrationDatabase({ d1: [d1("AUDIT"), d1("MAIN")] })?.binding).toBe("AUDIT");
     expect(migrationDatabase({})).toBeUndefined();
+  });
+});
+
+describe("validateSandboxBindings & resource limits", () => {
+  test("exports expected resource limits", () => {
+    expect(MAX_SANDBOX_D1).toBe(1);
+    expect(MAX_SANDBOX_R2).toBe(1);
+    expect(MAX_SANDBOX_KV).toBe(1);
+    expect(MAX_SANDBOX_RESOURCES).toBe(3);
+  });
+
+  test("rejects worker_loader before any D1/R2/KV is created", async () => {
+    await expect(
+      provisionSandboxResources(env, "abc123", [
+        { type: "d1", bindingName: "DB" },
+        { type: "r2", bindingName: "MEDIA" },
+        { type: "kv", bindingName: "CACHE" },
+        { type: "worker_loader", bindingName: "LOADER" },
+      ]),
+    ).rejects.toThrow("worker_loader binding is not allowed in anonymous sandboxes");
+    expect(createD1Database).not.toHaveBeenCalled();
+    expect(createR2Bucket).not.toHaveBeenCalled();
+    expect(createKVNamespace).not.toHaveBeenCalled();
+  });
+
+  test("rejects >1 D1 before creating any resource", async () => {
+    await expect(
+      provisionSandboxResources(env, "abc123", [
+        { type: "d1", bindingName: "DB" },
+        { type: "d1", bindingName: "AUDIT" },
+      ]),
+    ).rejects.toThrow(/at most 1 D1 database/);
+    expect(createD1Database).not.toHaveBeenCalled();
+  });
+
+  test("DATABASE + DB alias counts as 1 D1 and is allowed", () => {
+    expect(() =>
+      validateSandboxBindings([
+        { type: "d1", bindingName: "DATABASE" },
+        { type: "d1", bindingName: "DB" },
+      ]),
+    ).not.toThrow();
+  });
+
+  test("rejects >1 R2 before creating any resource", async () => {
+    await expect(
+      provisionSandboxResources(env, "abc123", [
+        { type: "r2", bindingName: "MEDIA" },
+        { type: "r2", bindingName: "ASSETS_B" },
+      ]),
+    ).rejects.toThrow(/at most 1 R2 bucket/);
+    expect(createR2Bucket).not.toHaveBeenCalled();
+  });
+
+  test("rejects >1 KV before creating any resource", async () => {
+    await expect(
+      provisionSandboxResources(env, "abc123", [
+        { type: "kv", bindingName: "CACHE" },
+        { type: "kv", bindingName: "SESSIONS" },
+      ]),
+    ).rejects.toThrow(/at most 1 KV namespace/);
+    expect(createKVNamespace).not.toHaveBeenCalled();
+  });
+
+  test("CACHE + KV alias counts as 1 KV and is allowed", () => {
+    expect(() =>
+      validateSandboxBindings([
+        { type: "kv", bindingName: "CACHE" },
+        { type: "kv", bindingName: "KV" },
+      ]),
+    ).not.toThrow();
+  });
+
+  test("allows 1 D1 + 1 R2 + 1 KV (total 3)", async () => {
+    const { bindings, provisioned } = await provisionSandboxResources(env, "abc123", [
+      { type: "d1", bindingName: "DATABASE" },
+      { type: "d1", bindingName: "DB" },
+      { type: "r2", bindingName: "MEDIA" },
+      { type: "kv", bindingName: "CACHE" },
+      { type: "kv", bindingName: "KV" },
+    ]);
+    expect(createD1Database).toHaveBeenCalledTimes(1);
+    expect(createR2Bucket).toHaveBeenCalledTimes(1);
+    expect(createKVNamespace).toHaveBeenCalledTimes(1);
+    expect(provisioned.d1).toHaveLength(1);
+    expect(provisioned.r2).toHaveLength(1);
+    expect(provisioned.kv).toHaveLength(1);
+    expect(bindings.length).toBeGreaterThanOrEqual(5);
   });
 });

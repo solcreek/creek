@@ -13,6 +13,10 @@ database_id = ""  # wrangler d1 list
 binding = "ASSETS"
 bucket_name = "creek-sandbox-assets"
 
+[[kv_namespaces]]
+binding = "KV"
+id = ""  # wrangler kv namespace list
+
 [vars]
 SANDBOX_DOMAIN = ""            # e.g. "creeksandbox.com"
 DISPATCH_NAMESPACE = "creek-sandbox-workers"

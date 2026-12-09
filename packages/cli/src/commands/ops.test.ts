@@ -53,12 +53,4 @@ describe("creek ops health (human mode)", () => {
       })) as typeof fetch;
     expect(await exitCode()).toBe(0);
   });
-
-  it("exits 0 when sandbox-api returns 403 (sandbox disabled)", async () => {
-    globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) =>
-      new Response(null, {
-        status: new URL(String(input)).hostname === "cp.test" ? 404 : 403,
-      })) as typeof fetch;
-    expect(await exitCode()).toBe(0);
-  });
 });

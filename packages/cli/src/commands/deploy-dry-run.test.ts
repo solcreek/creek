@@ -8,18 +8,13 @@ import {
   deployCommand,
   productionSuccessBreadcrumbs,
 } from "./deploy.js";
-import { AGENT_PROD_DEPLOY } from "../utils/output.js";
+import { AGENT_PROD_DEPLOY, AGENT_SANDBOX_DEPLOY } from "../utils/output.js";
 import { sandboxDeploy } from "../utils/sandbox.js";
 import { materializeVinextFixture } from "../../../sdk/src/framework/__fixtures__/vinext-cf-output/materialize.js";
 
-const auth = vi.hoisted(() => ({ signedIn: true }));
 vi.mock("../utils/config.js", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../utils/config.js")>();
-  return {
-    ...orig,
-    getToken: () => (auth.signedIn ? "test-token" : null),
-    isSignedIn: () => auth.signedIn,
-  };
+  return { ...orig, getToken: () => null, isSignedIn: () => false };
 });
 
 // The real-run test below must never reach the network or write ToS state.
@@ -71,43 +66,55 @@ describe("hasDeployablePayload", () => {
 
 describe("dryRunNextStep", () => {
   it("points at doctor when there are blocking findings", () => {
-    expect(
-      dryRunNextStep({ blockingCount: 1, wouldDeploy: false, targetType: "production" }),
-    ).toMatch(/creek doctor --json/);
-    expect(
-      dryRunNextStep({ blockingCount: 2, wouldDeploy: true, targetType: "production" }),
-    ).toMatch(/2 blocking issues/);
+    expect(dryRunNextStep({ blockingCount: 1, wouldDeploy: false, targetType: "sandbox" })).toMatch(
+      /creek doctor --json/,
+    );
+    expect(dryRunNextStep({ blockingCount: 2, wouldDeploy: true, targetType: "sandbox" })).toMatch(
+      /2 blocking issues/,
+    );
   });
 
   it("tells the agent to add files when nothing is deployable", () => {
     const step = dryRunNextStep({
       blockingCount: 0,
       wouldDeploy: false,
-      targetType: "production",
+      targetType: "sandbox",
     });
     expect(step).toContain("Nothing deployable yet");
-    expect(step).toContain(AGENT_PROD_DEPLOY);
+    expect(step).toContain(AGENT_SANDBOX_DEPLOY);
   });
 
   it("never suggests a command the destination refuses when nothing is deployable", () => {
     const creekd = dryRunNextStep({ blockingCount: 0, wouldDeploy: false, targetType: "creekd" });
     expect(creekd).toContain("creek deploy --yes --json");
     expect(creekd).not.toContain("--sandbox");
-    const prod = dryRunNextStep({
+    const dir = dryRunNextStep({
       blockingCount: 0,
       wouldDeploy: false,
-      targetType: "production",
+      targetType: "sandbox",
+      dir: "site",
     });
-    expect(prod).toContain(AGENT_PROD_DEPLOY);
+    expect(dir).toContain("creek deploy site --sandbox --json");
   });
 
-  it("emits a copy-pasteable --prod command, never a bare creek deploy", () => {
+  it("emits a copy-pasteable --sandbox/--prod command, never a bare creek deploy", () => {
+    expect(dryRunNextStep({ blockingCount: 0, wouldDeploy: true, targetType: "sandbox" })).toBe(
+      AGENT_SANDBOX_DEPLOY,
+    );
     expect(dryRunNextStep({ blockingCount: 0, wouldDeploy: true, targetType: "production" })).toBe(
       AGENT_PROD_DEPLOY,
     );
   });
 
   it("preserves --path in nextStep for monorepo targets", () => {
+    expect(
+      dryRunNextStep({
+        blockingCount: 0,
+        wouldDeploy: true,
+        targetType: "sandbox",
+        subpath: "apps/web",
+      }),
+    ).toBe("creek deploy --path apps/web --sandbox --json");
     expect(
       dryRunNextStep({
         blockingCount: 0,
@@ -142,7 +149,6 @@ describe("creek deploy --dry-run (agent path)", () => {
   let writeSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
-    auth.signedIn = true;
     dir = mkdtempSync(join(tmpdir(), "creek-dry-run-"));
     prevCwd = process.cwd();
     process.chdir(dir);
@@ -175,15 +181,15 @@ describe("creek deploy --dry-run (agent path)", () => {
     expect(String(plan.nextStep)).not.toMatch(/^npx creek deploy$/);
     expect(String(plan.nextStep)).not.toBe("creek deploy");
     expect(String(plan.nextStep)).toContain("index.html");
-    expect(String(plan.nextStep)).toContain("--prod");
+    expect(String(plan.nextStep)).toContain("--sandbox");
   });
 
-  it("index.html is wouldDeploy: true and nextStep is --prod --json", async () => {
+  it("index.html is wouldDeploy: true and nextStep is --sandbox --json", async () => {
     writeFileSync(join(dir, "index.html"), "<h1>hi</h1>");
     const plan = await dryRunJson();
     expect(plan.wouldDeploy).toBe(true);
-    expect(plan.nextStep).toBe(AGENT_PROD_DEPLOY);
-    expect(plan.target).toMatchObject({ type: "production" });
+    expect(plan.nextStep).toBe(AGENT_SANDBOX_DEPLOY);
+    expect(plan.target).toMatchObject({ type: "sandbox" });
   });
 
   it("resolves monorepo subdir config and preserves --path in --dry-run", async () => {
@@ -197,16 +203,17 @@ describe("creek deploy --dry-run (agent path)", () => {
     expect(String(plan.cwd).endsWith("apps/web")).toBe(true);
     expect(plan.config).toMatchObject({ projectName: "web-app" });
     expect(plan.wouldDeploy).toBe(true);
-    expect(plan.nextStep).toBe("creek deploy --path apps/web --prod --json");
+    expect(plan.nextStep).toBe("creek deploy --path apps/web --sandbox --json");
   });
 
-  it("explicit directory refuses with sandbox_disabled", async () => {
+  it("explicit directory with only style.css is wouldDeploy: true (matches deployDirectory)", async () => {
     const dist = join(dir, "dist");
     mkdirSync(dist);
     writeFileSync(join(dist, "style.css"), "body{color:red}");
     const plan = await dryRunJson({ dir: dist });
-    expect(plan).toMatchObject({ ok: false, error: "sandbox_disabled" });
-    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(plan.wouldDeploy).toBe(true);
+    // The next command names the same directory the plan was made for.
+    expect(plan.nextStep).toBe(`creek deploy ${dist} --sandbox --json`);
   });
 
   it("cwd with only style.css (no explicit dir) is not wouldDeploy", async () => {
@@ -222,6 +229,14 @@ describe("creek deploy --dry-run (agent path)", () => {
     expect(plan.wouldDeploy).toBe(false);
   });
 
+  it("explicit dir with only README is wouldDeploy: true", async () => {
+    const dist = join(dir, "dist");
+    mkdirSync(dist);
+    writeFileSync(join(dist, "README.md"), "# hi");
+    const plan = await dryRunJson({ dir: dist });
+    expect(plan.wouldDeploy).toBe(true);
+  });
+
   it("empty dir surfaces blocking findings and does not suggest a bare deploy", async () => {
     const plan = await dryRunJson();
     expect(plan.wouldDeploy).toBe(false);
@@ -229,20 +244,18 @@ describe("creek deploy --dry-run (agent path)", () => {
     expect(String(plan.nextStep)).not.toContain("npx creek deploy");
   });
 
-  it("signed out, --prod --dry-run refuses with not_authenticated and never suggests --sandbox", async () => {
-    auth.signedIn = false;
+  it("signed out, --prod --dry-run refuses with not_authenticated instead of planning a sandbox", async () => {
     writeFileSync(join(dir, "index.html"), "<h1>hi</h1>");
     const out = await dryRunJson({ prod: true });
     expect(out).toMatchObject({ ok: false, error: "not_authenticated" });
     expect(out.target).toBeUndefined();
     const crumbs = (out.breadcrumbs as { command: string }[]).map((b) => b.command);
     expect(crumbs).toContain("creek login --token <KEY> --json");
-    expect(crumbs.join("\n")).not.toContain("--sandbox");
+    expect(crumbs).toContain(AGENT_SANDBOX_DEPLOY);
     expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
   it("signed out, a real --prod run refuses with not_authenticated before deploying", async () => {
-    auth.signedIn = false;
     writeFileSync(join(dir, "index.html"), "<h1>hi</h1>");
     await (deployCommand.run as (ctx: { args: Record<string, unknown> }) => Promise<unknown>)({
       args: { prod: true, json: true },
@@ -255,7 +268,6 @@ describe("creek deploy --dry-run (agent path)", () => {
   });
 
   it("signed out, --prod --dry-run on a creekd target is not refused (creekd has its own token)", async () => {
-    auth.signedIn = false;
     writeFileSync(join(dir, "index.html"), "<h1>hi</h1>");
     writeFileSync(
       join(dir, "creek.toml"),
@@ -268,16 +280,14 @@ describe("creek deploy --dry-run (agent path)", () => {
 
   it("a dry-run plan sets ok explicitly", async () => {
     writeFileSync(join(dir, "index.html"), "<h1>hi</h1>");
-    const out = await dryRunJson({ prod: true });
+    const out = await dryRunJson({ sandbox: true });
     expect(out.ok).toBe(true);
   });
 
-  it("signed out, no target flag refuses with not_authenticated instead of planning a sandbox", async () => {
-    auth.signedIn = false;
+  it("signed out, no target flag still plans a sandbox (implicit behaviour unchanged)", async () => {
     writeFileSync(join(dir, "index.html"), "<h1>hi</h1>");
-    const out = await dryRunJson();
-    expect(out).toMatchObject({ ok: false, error: "not_authenticated" });
-    expect(exitSpy).toHaveBeenCalledWith(1);
+    const plan = await dryRunJson();
+    expect(plan.target).toMatchObject({ type: "sandbox" });
   });
 });
 
@@ -288,7 +298,6 @@ describe("creek deploy --dry-run (vinext)", () => {
   let writeSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
-    auth.signedIn = true;
     dir = mkdtempSync(join(tmpdir(), "creek-dry-run-vinext-"));
     prevCwd = process.cwd();
     process.chdir(dir);
@@ -313,7 +322,7 @@ describe("creek deploy --dry-run (vinext)", () => {
 
   async function dryRunJson(): Promise<Record<string, any>> {
     await (deployCommand.run as (ctx: { args: Record<string, unknown> }) => Promise<unknown>)({
-      args: { "dry-run": true, json: true, prod: true },
+      args: { "dry-run": true, json: true, sandbox: true },
     });
     const out = writeSpy.mock.calls.map((c) => String(c[0])).join("");
     return JSON.parse(out.slice(out.indexOf("{")));

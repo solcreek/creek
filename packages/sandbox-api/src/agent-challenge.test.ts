@@ -1,5 +1,5 @@
-import { describe, test, expect } from "vitest";
-import { verifyAgentToken, QUESTION_BANK, challengeRoutes } from "./agent-challenge.js";
+import { describe, test, expect, vi, afterEach } from "vitest";
+import { challengeRoutes, verifyAgentToken, QUESTION_BANK } from "./agent-challenge.js";
 
 // ---------------------------------------------------------------------------
 // Crypto helpers (mirror the module's internal helpers for test assertions)
@@ -203,28 +203,125 @@ describe("challenge digest computation", () => {
   });
 });
 
-describe("agent-verify routes (disabled)", () => {
-  test("POST /start returns 403 sandbox_disabled", async () => {
-    const res = await challengeRoutes.request("/start", { method: "POST" }, {});
-    expect(res.status).toBe(403);
-    const json = (await res.json()) as { error: string; loginUrl: string };
-    expect(json.error).toBe("sandbox_disabled");
-    expect(json.loginUrl).toBe("https://app.creek.dev/login");
+// ---------------------------------------------------------------------------
+// Route hardening tests
+// ---------------------------------------------------------------------------
+
+describe("challengeRoutes hardening", () => {
+  const MOCK_DOC_HTML =
+    "<html><body><h2><code>creek deploy</code></h2><h2>hono</h2><code>/projects</code><li><code>deploy_sandbox</code></li></body></html>";
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
-  test("POST /:id/submit returns 403 sandbox_disabled", async () => {
+  function stubDocFetch() {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(MOCK_DOC_HTML, { status: 200 })),
+    );
+  }
+
+  test("POST /start returns 403 ip_blocked when blocked_ip:<ipHash> is set in KV", async () => {
+    const ip = "203.0.113.50";
+    const salt = "test-salt";
+    const ipHash = await sha256hex(ip + salt);
     const res = await challengeRoutes.request(
-      "/abc123/submit",
+      "/start",
+      { method: "POST", headers: { "cf-connecting-ip": ip } },
       {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ digest: "x", tosAccepted: true, tosVersion: "1" }),
-      },
-      {},
+        INTERNAL_SECRET: TEST_SECRET,
+        IP_HASH_SALT: salt,
+        KV: { get: async (k: string) => (k === `blocked_ip:${ipHash}` ? "1" : null) },
+      } as never,
     );
     expect(res.status).toBe(403);
-    const json = (await res.json()) as { error: string; loginUrl: string };
-    expect(json.error).toBe("sandbox_disabled");
-    expect(json.loginUrl).toBe("https://app.creek.dev/login");
+    expect(await res.json()).toMatchObject({ error: "ip_blocked" });
+  });
+
+  test("POST /:id/submit returns 403 ip_blocked when blocked_ip:<ipHash> is set in KV", async () => {
+    const ip = "203.0.113.51";
+    const salt = "test-salt";
+    const ipHash = await sha256hex(ip + salt);
+    const res = await challengeRoutes.request(
+      "/some-challenge-id/submit",
+      {
+        method: "POST",
+        headers: { "cf-connecting-ip": ip, "content-type": "application/json" },
+        body: JSON.stringify({ digest: "abc", tosAccepted: true, tosVersion: "2026-01-01" }),
+      },
+      {
+        INTERNAL_SECRET: TEST_SECRET,
+        IP_HASH_SALT: salt,
+        KV: { get: async (k: string) => (k === `blocked_ip:${ipHash}` ? "1" : null) },
+      } as never,
+    );
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ error: "ip_blocked" });
+  });
+
+  test("POST /start rate limit triggers at 10 requests per hour per IP", async () => {
+    stubDocFetch();
+    const ip = "203.0.113.60";
+    const env = { INTERNAL_SECRET: TEST_SECRET, IP_HASH_SALT: "test-salt" } as never;
+
+    for (let i = 0; i < 10; i++) {
+      const res = await challengeRoutes.request(
+        "/start",
+        { method: "POST", headers: { "cf-connecting-ip": ip } },
+        env,
+      );
+      expect(res.status).toBe(200);
+    }
+
+    const eleventh = await challengeRoutes.request(
+      "/start",
+      { method: "POST", headers: { "cf-connecting-ip": ip } },
+      env,
+    );
+    expect(eleventh.status).toBe(429);
+    expect(await eleventh.json()).toMatchObject({ error: "rate_limited" });
+  });
+
+  test("POST /:id/submit returns rateLimit: 15 for verified_agent", async () => {
+    stubDocFetch();
+    const ip = "203.0.113.70";
+    const env = { INTERNAL_SECRET: TEST_SECRET, IP_HASH_SALT: "test-salt" } as never;
+
+    const startRes = await challengeRoutes.request(
+      "/start",
+      { method: "POST", headers: { "cf-connecting-ip": ip } },
+      env,
+    );
+    expect(startRes.status).toBe(200);
+    const { challengeId, nonce, task } = (await startRes.json()) as {
+      challengeId: string;
+      nonce: string;
+      task: { url: string };
+    };
+
+    const q = QUESTION_BANK.find((item) => item.url === task.url)!;
+    const answer = q.solve(MOCK_DOC_HTML)!;
+    const digest = await sha256hex(`${nonce}|${answer}`);
+
+    const submitRes = await challengeRoutes.request(
+      `/${challengeId}/submit`,
+      {
+        method: "POST",
+        headers: { "cf-connecting-ip": ip, "content-type": "application/json" },
+        body: JSON.stringify({
+          digest,
+          tosAccepted: true,
+          tosVersion: "2026-01-01",
+        }),
+      },
+      env,
+    );
+    expect(submitRes.status).toBe(200);
+    expect(await submitRes.json()).toMatchObject({
+      ok: true,
+      tier: "verified_agent",
+      rateLimit: 15,
+    });
   });
 });
