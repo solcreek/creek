@@ -1,5 +1,12 @@
 import type { Env } from "../../types.js";
 
+const SAFE_CF_RESOURCE_ID_RE = /^[a-zA-Z0-9._-]+$/;
+
+/** Ensure a Cloudflare resource identifier is a safe single URL path segment. */
+export function isSafeCfResourceId(id: string): boolean {
+  return id.length > 0 && id !== "." && id !== ".." && SAFE_CF_RESOURCE_ID_RE.test(id);
+}
+
 // --- Internal CF API helper ---
 
 async function cfApi(env: Env, method: string, path: string, body?: unknown): Promise<any> {

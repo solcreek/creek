@@ -752,4 +752,28 @@ describe("POST /resources/:id/query", () => {
     expect(body.error).toBe("query_failed");
     expect(body.message).toContain("no such table");
   });
+
+  test("rejects malformed cfResourceId on query without calling Cloudflare", async () => {
+    seedDatabase({ cfResourceId: "bad/id" });
+    const fetchSpy = vi.fn();
+    globalThis.fetch = fetchSpy;
+
+    const res = await req("POST", `/resources/${resourceId}/query`, { sql: "SELECT 1" });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe("invalid_resource_id");
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  test("rejects malformed cfResourceId on metrics without calling Cloudflare", async () => {
+    seedDatabase({ kind: "storage", cfResourceType: "r2", cfResourceId: "bad/bucket" });
+    const fetchSpy = vi.fn();
+    globalThis.fetch = fetchSpy;
+
+    const res = await req("GET", `/resources/${resourceId}/metrics`);
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe("invalid_resource_id");
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
 });
