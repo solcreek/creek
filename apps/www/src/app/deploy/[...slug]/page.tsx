@@ -72,7 +72,7 @@ export async function generateMetadata({
   if (!parsed) {
     return {
       title: "Deploy to Creek",
-      description: "Deploy any GitHub repository to Creek in seconds — no signup, no config.",
+      description: "Sign in to Creek to deploy any GitHub repository in seconds.",
     };
   }
 
@@ -89,8 +89,8 @@ export async function generateMetadata({
   // Description: prefer GitHub repo description when present. Subpath
   // context goes in a parenthetical suffix.
   const baseDesc = meta?.description
-    ? `${meta.description} — Deploy in ~15 seconds, no signup.`
-    : `Deploy this ${provider.displayName} repo to Creek in ~15 seconds — no signup, no config, free sandbox URL.`;
+    ? `${meta.description} — Sign in to deploy on Creek.`
+    : `Sign in to Creek to deploy this ${provider.displayName} repo in ~15 seconds.`;
   const description = subpath ? `${baseDesc} (Deploying from ${subpath})` : baseDesc;
 
   // Canonical URL mirrors the deploy URL grammar exactly.
@@ -232,9 +232,7 @@ function FallbackShell({
           >
             {ctaLabel} →
           </a>
-          <p className="mt-6 text-xs text-[#555]">
-            No account needed — deploys to a 60-minute preview URL.
-          </p>
+          <p className="mt-6 text-xs text-[#555]">Sign in to Creek to deploy to your account.</p>
         </div>
       </main>
 

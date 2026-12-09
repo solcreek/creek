@@ -85,10 +85,11 @@ async function deploy(args: Record<string, unknown>): Promise<number | null> {
 const json = () => JSON.parse(stdout.slice(stdout.indexOf("{")));
 
 describe("creek deploy with a saved key bound to another API", () => {
-  it("--sandbox deploys (the key is never sent)", async () => {
-    await deploy({ sandbox: true });
+  it("--sandbox refuses with sandbox_disabled before checking the key or deploying", async () => {
+    expect(await deploy({ sandbox: true })).toBe(1);
+    expect(json()).toMatchObject({ ok: false, error: "sandbox_disabled" });
     expect(stdout).not.toContain("api_mismatch");
-    expect(handlers.deploySandbox).toHaveBeenCalledOnce();
+    expect(handlers.deploySandbox).not.toHaveBeenCalled();
   });
 
   it("--dry-run plans (no request, no key)", async () => {

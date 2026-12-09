@@ -54,7 +54,7 @@ export async function generateMetadata({
     if (template) {
       return {
         title: `Deploy ${template} template — Creek`,
-        description: `Deploy the ${template} template to a live URL in ~15 seconds. No signup.`,
+        description: `Sign in to Creek to deploy the ${template} template to a live URL in ~15 seconds.`,
       };
     }
     return {};
@@ -62,7 +62,7 @@ export async function generateMetadata({
 
   const { owner, repo } = parsed;
   const title = `Deploy ${owner}/${repo} to Creek`;
-  const description = `Deploy this repo to Creek in ~15 seconds — no signup, no config, free sandbox URL.`;
+  const description = `Sign in to Creek to deploy this repo in ~15 seconds.`;
   const ogImage = `https://og.creek.dev/deploy/gh/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 
   return {

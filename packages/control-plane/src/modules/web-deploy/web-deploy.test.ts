@@ -80,183 +80,46 @@ function createApp(envOverrides?: Partial<WebDeployEnv>) {
 }
 
 // ============================================================================
-// A. POST /web-deploy — Input validation
+// A. POST /web-deploy & GET /web-deploy/preflight — Sandbox disabled
 // ============================================================================
 
-describe("POST /web-deploy — input validation", () => {
-  test("invalid type → 400", async () => {
-    const { req } = createApp();
-    const res = await req("POST", "/web-deploy", { type: "invalid" });
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ error: "type must be 'template' or 'repo'" });
-  });
-
-  test("template with special chars → 400", async () => {
-    const { req } = createApp();
-    const res = await req("POST", "/web-deploy", { type: "template", template: "../evil" });
-    expect(res.status).toBe(400);
-  });
-
-  test("template without name → 400", async () => {
-    const { req } = createApp();
-    const res = await req("POST", "/web-deploy", { type: "template" });
-    expect(res.status).toBe(400);
-  });
-
-  test("valid template → 202 with buildId + statusUrl", async () => {
-    const { req } = createApp();
+describe("POST /web-deploy — sandbox disabled", () => {
+  test("template deploy → 403 sandbox_disabled without touching queue or KV", async () => {
+    const { req, env } = createApp();
     const res = await req("POST", "/web-deploy", { type: "template", template: "landing" });
-    expect(res.status).toBe(202);
-    const json = (await res.json()) as { buildId: string; statusUrl: string };
-    expect(json.buildId).toBeTruthy();
-    expect(json.statusUrl).toMatch(/^\/web-deploy\/.+/);
-  });
-
-  test("valid repo → 202", async () => {
-    const { req } = createApp();
-    const res = await req("POST", "/web-deploy", {
-      type: "repo",
-      repo: "https://github.com/user/repo",
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({
+      error: "sandbox_disabled",
+      loginUrl: "https://app.creek.dev/login",
     });
-    expect(res.status).toBe(202);
+    expect((env.WEB_BUILDS as any).send).not.toHaveBeenCalled();
   });
 
-  test("repo from unsupported host → 400", async () => {
-    const { req } = createApp();
-    const res = await req("POST", "/web-deploy", { type: "repo", repo: "https://evil.com/repo" });
-    expect(res.status).toBe(400);
-  });
-
-  test("missing repo URL → 400", async () => {
-    const { req } = createApp();
-    const res = await req("POST", "/web-deploy", { type: "repo" });
-    expect(res.status).toBe(400);
-  });
-});
-
-// ============================================================================
-// B. POST /web-deploy — CSRF
-// ============================================================================
-
-describe("POST /web-deploy — CSRF", () => {
-  test("no origin → allowed", async () => {
-    const { req } = createApp();
-    const res = await req("POST", "/web-deploy", { type: "template", template: "landing" });
-    expect(res.status).toBe(202);
-  });
-
-  test("origin: creek.dev → allowed", async () => {
-    const { req } = createApp();
+  test("repo deploy → 403 sandbox_disabled without touching queue or KV", async () => {
+    const { req, env } = createApp();
     const res = await req(
       "POST",
       "/web-deploy",
-      { type: "template", template: "landing" },
+      { type: "repo", repo: "https://github.com/user/repo" },
       { Origin: "https://creek.dev" },
     );
-    expect(res.status).toBe(202);
-  });
-
-  test("origin: templates.creek.dev → allowed", async () => {
-    const { req } = createApp();
-    const res = await req(
-      "POST",
-      "/web-deploy",
-      { type: "template", template: "landing" },
-      { Origin: "https://templates.creek.dev" },
-    );
-    expect(res.status).toBe(202);
-  });
-
-  test("origin: localhost → allowed", async () => {
-    const { req } = createApp();
-    const res = await req(
-      "POST",
-      "/web-deploy",
-      { type: "template", template: "landing" },
-      { Origin: "http://localhost:3000" },
-    );
-    expect(res.status).toBe(202);
-  });
-
-  test("origin: evil.com → 403", async () => {
-    const { req } = createApp();
-    const res = await req(
-      "POST",
-      "/web-deploy",
-      { type: "template", template: "landing" },
-      { Origin: "https://evil.com" },
-    );
     expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({
+      error: "sandbox_disabled",
+      loginUrl: "https://app.creek.dev/login",
+    });
+    expect((env.WEB_BUILDS as any).send).not.toHaveBeenCalled();
   });
 
-  test("origin: notcreek.dev → 403", async () => {
+  test("GET /web-deploy/preflight → 403 sandbox_disabled", async () => {
     const { req } = createApp();
-    const res = await req(
-      "POST",
-      "/web-deploy",
-      { type: "template", template: "landing" },
-      { Origin: "https://notcreek.dev" },
-    );
+    const res = await req("GET", "/web-deploy/preflight?repo=https://github.com/user/repo");
     expect(res.status).toBe(403);
-  });
-});
-
-// ============================================================================
-// C. POST /web-deploy — Rate limiting
-// ============================================================================
-
-describe("POST /web-deploy — rate limiting", () => {
-  test("first 5 requests → 202", async () => {
-    const { req } = createApp();
-    for (let i = 0; i < 5; i++) {
-      const res = await req(
-        "POST",
-        "/web-deploy",
-        { type: "template", template: "landing" },
-        { "cf-connecting-ip": "1.2.3.4" },
-      );
-      expect(res.status).toBe(202);
-    }
-  });
-
-  test("6th request same IP → 429", async () => {
-    const { req } = createApp();
-    for (let i = 0; i < 5; i++) {
-      await req(
-        "POST",
-        "/web-deploy",
-        { type: "template", template: "landing" },
-        { "cf-connecting-ip": "1.2.3.4" },
-      );
-    }
-    const res = await req(
-      "POST",
-      "/web-deploy",
-      { type: "template", template: "landing" },
-      { "cf-connecting-ip": "1.2.3.4" },
-    );
-    expect(res.status).toBe(429);
-    const json = (await res.json()) as { retryAfter: number };
-    expect(json.retryAfter).toBe(3600);
-  });
-
-  test("different IP → independent counter", async () => {
-    const { req } = createApp();
-    for (let i = 0; i < 5; i++) {
-      await req(
-        "POST",
-        "/web-deploy",
-        { type: "template", template: "landing" },
-        { "cf-connecting-ip": "1.2.3.4" },
-      );
-    }
-    const res = await req(
-      "POST",
-      "/web-deploy",
-      { type: "template", template: "landing" },
-      { "cf-connecting-ip": "5.6.7.8" },
-    );
-    expect(res.status).toBe(202);
+    expect(await res.json()).toMatchObject({
+      cached: false,
+      error: "sandbox_disabled",
+      loginUrl: "https://app.creek.dev/login",
+    });
   });
 });
 
@@ -356,31 +219,6 @@ describe("buildAndDeploy — queue dispatch", () => {
     await buildAndDeploy("b-5", { type: "repo", repo: "user/repo", branch: "develop" }, env);
 
     expect(queue._messages[0].branch).toBe("develop");
-  });
-});
-
-// ============================================================================
-// F. Integration: POST → Queue → KV
-// ============================================================================
-
-describe("POST /web-deploy → queue integration", () => {
-  test("successful POST writes building to KV and enqueues message", async () => {
-    const { req, env } = createApp();
-    const res = await req("POST", "/web-deploy", { type: "template", template: "landing" });
-    expect(res.status).toBe(202);
-
-    const { buildId } = (await res.json()) as { buildId: string };
-
-    // KV has "building" status
-    const status = await getKVStatus(env, buildId);
-    expect(status.status).toBe("building");
-    expect(status.type).toBe("template");
-
-    // Queue has the message
-    const queue = env.WEB_BUILDS as any;
-    expect(queue._messages).toHaveLength(1);
-    expect(queue._messages[0].buildId).toBe(buildId);
-    expect(queue._messages[0].path).toBe("landing");
   });
 });
 

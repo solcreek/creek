@@ -1,5 +1,5 @@
-import { describe, test, expect, vi, beforeEach } from "vitest";
-import { verifyAgentToken, QUESTION_BANK } from "./agent-challenge.js";
+import { describe, test, expect } from "vitest";
+import { verifyAgentToken, QUESTION_BANK, challengeRoutes } from "./agent-challenge.js";
 
 // ---------------------------------------------------------------------------
 // Crypto helpers (mirror the module's internal helpers for test assertions)
@@ -200,5 +200,31 @@ describe("challenge digest computation", () => {
     const d1 = await sha256hex(nonce + "|" + "answer-a");
     const d2 = await sha256hex(nonce + "|" + "answer-b");
     expect(d1).not.toBe(d2);
+  });
+});
+
+describe("agent-verify routes (disabled)", () => {
+  test("POST /start returns 403 sandbox_disabled", async () => {
+    const res = await challengeRoutes.request("/start", { method: "POST" }, {});
+    expect(res.status).toBe(403);
+    const json = (await res.json()) as { error: string; loginUrl: string };
+    expect(json.error).toBe("sandbox_disabled");
+    expect(json.loginUrl).toBe("https://app.creek.dev/login");
+  });
+
+  test("POST /:id/submit returns 403 sandbox_disabled", async () => {
+    const res = await challengeRoutes.request(
+      "/abc123/submit",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ digest: "x", tosAccepted: true, tosVersion: "1" }),
+      },
+      {},
+    );
+    expect(res.status).toBe(403);
+    const json = (await res.json()) as { error: string; loginUrl: string };
+    expect(json.error).toBe("sandbox_disabled");
+    expect(json.loginUrl).toBe("https://app.creek.dev/login");
   });
 });

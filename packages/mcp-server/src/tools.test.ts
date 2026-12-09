@@ -5,8 +5,6 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { registerTools, type ToolContext } from "./tools.js";
-// The sandbox API's real routes, for end-to-end checks of what MCP sends.
-import { routes as sandboxRoutes } from "../../sandbox-api/src/routes.js";
 import type { Env } from "./types.js";
 
 // MSW mocks the sandbox API so we can drive the MCP tool handlers (which the
@@ -55,145 +53,33 @@ afterEach(() => {
 });
 afterAll(() => server.close());
 
-describe("MCP deploy tool", () => {
-  it("deploys, polls to active, and returns the preview URL + forwards client IP", async () => {
-    let deployHeaders: Record<string, string> = {};
-    server.use(
-      http.post(`${SANDBOX}/api/sandbox/deploy`, ({ request }) => {
-        deployHeaders = Object.fromEntries(request.headers);
-        return HttpResponse.json({ statusUrl: `${SANDBOX}/api/sandbox/sb-1/status` });
-      }),
-      http.get(`${SANDBOX}/api/sandbox/sb-1/status`, () =>
-        HttpResponse.json({
-          status: "active",
-          sandboxId: "sb-1",
-          previewUrl: "https://sb-1.creeksandbox.test",
-          expiresInSeconds: 3600,
-        }),
-      ),
-      http.get("https://sb-1.creeksandbox.test/", () =>
-        HttpResponse.html("<html><head><title>hi</title></head><body><h1>hi</h1></body></html>"),
-      ),
-    );
-
+describe("MCP deploy tool (sandbox disabled)", () => {
+  it("immediately returns sandbox_disabled without calling sandbox-api", async () => {
     const deploy = registerAndCapture().get("deploy")!;
     const result = await deploy({ files: { "index.html": "<h1>hi</h1>" } });
 
-    expect(result.isError).toBeUndefined();
-    const payload = JSON.parse(result.content[0].text);
-    expect(payload.url).toBe("https://sb-1.creeksandbox.test");
-    expect(payload.sandboxId).toBe("sb-1");
-    expect(payload.proof).toMatchObject({ ok: true, status: 200, title: "hi" });
-    // client IP forwarded so sandbox-api rate-limits the real caller
-    expect(deployHeaders["x-forwarded-for"]).toBe("203.0.113.7");
-    expect(deployHeaders["x-internal-secret"]).toBe("test-internal-secret");
-    // …and asks to be rate-limited per that IP, not exempted as internal
-    expect(deployHeaders["x-creek-rate-limit"]).toBe("client-ip");
-  });
-
-  it("returns an MCP error result when the sandbox API rejects the deploy", async () => {
-    server.use(
-      http.post(`${SANDBOX}/api/sandbox/deploy`, () =>
-        HttpResponse.json({ message: "rate limited" }, { status: 429 }),
-      ),
-    );
-    const deploy = registerAndCapture().get("deploy")!;
-    const result = await deploy({ files: { "a.txt": "x" } });
     expect(result.isError).toBe(true);
-    expect(JSON.parse(result.content[0].text)).toEqual({
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload).toMatchObject({
       ok: false,
-      error: "api_error",
-      message: "rate limited",
-      status: 429,
+      error: "sandbox_disabled",
     });
-  });
-
-  it("marks isError when the preview URL is not live", async () => {
-    server.use(
-      http.post(`${SANDBOX}/api/sandbox/deploy`, () =>
-        HttpResponse.json({ statusUrl: `${SANDBOX}/api/sandbox/sb-2/status` }),
-      ),
-      http.get(`${SANDBOX}/api/sandbox/sb-2/status`, () =>
-        HttpResponse.json({
-          status: "active",
-          sandboxId: "sb-2",
-          previewUrl: "https://sb-2.creeksandbox.test",
-        }),
-      ),
-      http.get("https://sb-2.creeksandbox.test/", () => new HttpResponse("nope", { status: 502 })),
-    );
-    const deploy = registerAndCapture().get("deploy")!;
-    const result = await deploy({ files: { "index.html": "<h1>x</h1>" } });
-    expect(result.isError).toBe(true);
-    const payload = JSON.parse(result.content[0].text);
-    expect(payload.url).toBe("https://sb-2.creeksandbox.test");
-    expect(payload.error).toBe("verify_failed");
-    expect(payload.proof.ok).toBe(false);
+    expect(payload.message).toContain("https://app.creek.dev/settings/api-keys");
   });
 });
 
-describe("MCP deploy_demo tool", () => {
-  it("includes the success message when the preview is live", async () => {
-    let demoHeader: string | null = null;
-    let sentSource: unknown;
-    server.use(
-      http.post(`${SANDBOX}/api/sandbox/deploy`, async ({ request }) => {
-        demoHeader = request.headers.get("x-creek-demo");
-        sentSource = ((await request.json()) as { source?: unknown }).source;
-        return HttpResponse.json({ statusUrl: `${SANDBOX}/api/sandbox/sb-demo/status` });
-      }),
-      http.get(`${SANDBOX}/api/sandbox/sb-demo/status`, () =>
-        HttpResponse.json({
-          status: "active",
-          sandboxId: "sb-demo",
-          previewUrl: "https://sb-demo.creeksandbox.test",
-        }),
-      ),
-      http.get("https://sb-demo.creeksandbox.test/", () =>
-        HttpResponse.html(
-          "<html><head><title>Creek MCP Demo</title></head><body><h1>Deployed via MCP</h1></body></html>",
-        ),
-      ),
-    );
+describe("MCP deploy_demo tool (sandbox disabled)", () => {
+  it("immediately returns sandbox_disabled without calling sandbox-api", async () => {
     const deployDemo = registerAndCapture().get("deploy_demo")!;
     const result = await deployDemo({});
-    expect(result.isError).toBeUndefined();
-    const payload = JSON.parse(result.content[0].text);
-    expect(payload.message).toBe("Demo deployed successfully.");
-    // A demo is marked by a header the sandbox API trusts only with the
-    // internal secret, never by a reserved body label.
-    expect(demoHeader).toBe("1");
-    expect(sentSource).toBe("mcp");
-    expect(payload.proof.ok).toBe(true);
-  });
 
-  it("omits the success message when the preview is not live", async () => {
-    server.use(
-      http.post(`${SANDBOX}/api/sandbox/deploy`, () =>
-        HttpResponse.json({ statusUrl: `${SANDBOX}/api/sandbox/sb-demo-fail/status` }),
-      ),
-      http.get(`${SANDBOX}/api/sandbox/sb-demo-fail/status`, () =>
-        HttpResponse.json({
-          status: "active",
-          sandboxId: "sb-demo-fail",
-          previewUrl: "https://sb-demo-fail.creeksandbox.test",
-        }),
-      ),
-      http.get(
-        "https://sb-demo-fail.creeksandbox.test/",
-        () => new HttpResponse("nope", { status: 502 }),
-      ),
-    );
-    const deployDemo = registerAndCapture().get("deploy_demo")!;
-    const result = await deployDemo({});
     expect(result.isError).toBe(true);
     const payload = JSON.parse(result.content[0].text);
-    expect(payload.ok).toBe(false);
-    expect(payload.error).toBe("verify_failed");
-    expect(payload.proof.ok).toBe(false);
-    // Envelope: a failure carries its own message, never the success one.
-    expect(payload.message).not.toBe("Demo deployed successfully.");
-    expect(payload.message).toContain("sb-demo-fail");
+    expect(payload).toMatchObject({
+      ok: false,
+      error: "sandbox_disabled",
+    });
+    expect(payload.message).toContain("https://app.creek.dev/settings/api-keys");
   });
 });
 
@@ -874,16 +760,14 @@ describe("MCP result envelope — sandbox tools", () => {
     });
   });
 
-  it("deploy reports an unreachable sandbox API as api_unreachable, not a throw", async () => {
-    server.use(http.post(`${SANDBOX}/api/sandbox/deploy`, () => HttpResponse.error()));
-    const result = await registerAndCapture().get("deploy")!({ files: { "a.txt": "x" } });
+  it("deploy_status reports an unreachable sandbox API as api_unreachable, not a throw", async () => {
+    server.use(http.get(`${SANDBOX}/api/sandbox/sb-9/status`, () => HttpResponse.error()));
+    const result = await registerAndCapture().get("deploy_status")!({ sandboxId: "sb-9" });
     expect(result.isError).toBe(true);
-    // A POST that failed without a cause may have reached the server.
     expect(parse(result)).toMatchObject({
       ok: false,
       error: "api_unreachable",
-      retryable: false,
-      mayHaveApplied: true,
+      retryable: true,
     });
   });
 });
@@ -1042,79 +926,6 @@ describe("MCP result envelope — authenticated tools", () => {
     const found = parse(await log({ projectSlug: "hello", deploymentId: "11111111" }));
     expect(found).toMatchObject({ ok: true, summary: { status: "failed", errorStep: "build" } });
     expect(found.importantLines).toHaveLength(1);
-  });
-});
-
-describe("MCP sandbox deploy keeps the sandboxId on every outcome", () => {
-  const created = (id: string) =>
-    http.post(`${SANDBOX}/api/sandbox/deploy`, () =>
-      HttpResponse.json(
-        {
-          sandboxId: id,
-          status: "queued",
-          statusUrl: `${SANDBOX}/api/sandbox/${id}/status`,
-          previewUrl: `https://${id}.creeksandbox.test`,
-        },
-        { status: 202 },
-      ),
-    );
-
-  it("a sandbox that never goes live is a timeout result with its id, not a throw", async () => {
-    server.use(
-      created("sb-slow"),
-      http.get(`${SANDBOX}/api/sandbox/sb-slow/status`, () =>
-        HttpResponse.json({ sandboxId: "sb-slow", status: "deploying" }),
-      ),
-    );
-    const result = await registerAndCapture().get("deploy")!({ files: { "a.txt": "x" } });
-    expect(result.isError).toBe(true);
-    const payload = parse(result);
-    expect(payload).toMatchObject({
-      ok: false,
-      error: "timeout",
-      sandboxId: "sb-slow",
-      url: "https://sb-slow.creeksandbox.test",
-      sandboxStatus: "deploying",
-      retryable: false,
-    });
-    expect(payload.nextStep).toContain("deploy_status");
-  });
-
-  it("a failed sandbox build is deploy_failed with its id and step", async () => {
-    server.use(
-      created("sb-bad"),
-      http.get(`${SANDBOX}/api/sandbox/sb-bad/status`, () =>
-        HttpResponse.json({
-          sandboxId: "sb-bad",
-          status: "failed",
-          failedStep: "upload",
-          errorMessage: "too big",
-        }),
-      ),
-    );
-    const result = await registerAndCapture().get("deploy_demo")!({});
-    expect(parse(result)).toMatchObject({
-      ok: false,
-      error: "deploy_failed",
-      sandboxId: "sb-bad",
-      failedStep: "upload",
-      errorMessage: "too big",
-    });
-  });
-
-  it("an unreadable status after the sandbox was created is not retryable", async () => {
-    server.use(
-      created("sb-lost"),
-      http.get(`${SANDBOX}/api/sandbox/sb-lost/status`, () => HttpResponse.error()),
-    );
-    const result = await registerAndCapture().get("deploy")!({ files: { "a.txt": "x" } });
-    expect(parse(result)).toMatchObject({
-      ok: false,
-      error: "api_unreachable",
-      sandboxId: "sb-lost",
-      retryable: false,
-      mayHaveApplied: true,
-    });
   });
 });
 
@@ -1767,127 +1578,5 @@ describe("MCP polling budgets hold when a response stalls", () => {
     const payload = parse(result);
     expect(payload).toMatchObject({ ok: true, triggered: true, deploymentId: null });
     expect(payload.nextStep).toContain("list_deployments");
-  });
-});
-
-// ----------------------------------------------------------------
-// End to end with the real sandbox API routes: a caller cannot label
-// its way out of the rate limit
-// ----------------------------------------------------------------
-
-describe("MCP deploy against the sandbox API's rate limit", () => {
-  /** Route the MCP server's sandbox calls into sandbox-api, whose window is full. */
-  function fullWindowSandbox() {
-    const bodies: unknown[] = [];
-    const env = {
-      INTERNAL_SECRET: "test-internal-secret",
-      IP_HASH_SALT: "test-salt",
-      SANDBOX_DOMAIN: "creeksandbox.test",
-      DB: {
-        prepare: (sql: string) => ({
-          bind: () => ({
-            first: async () => {
-              if (!sql.includes("COUNT(*)")) throw new Error("past the rate limit");
-              return { count: 100, oldest: Date.now() };
-            },
-            run: async () => {
-              throw new Error("past the rate limit");
-            },
-          }),
-        }),
-      },
-    };
-    server.use(
-      http.post(`${SANDBOX}/api/sandbox/deploy`, async ({ request }) => {
-        const text = await request.text();
-        bodies.push(JSON.parse(text));
-        return sandboxRoutes.request(
-          "/deploy",
-          { method: "POST", headers: request.headers, body: text },
-          env as never,
-        );
-      }),
-    );
-    return bodies;
-  }
-
-  it("deploy with source mcp-demo is rate-limited like any deploy (429)", async () => {
-    const bodies = fullWindowSandbox();
-    const result = await registerAndCapture().get("deploy")!({
-      files: { "index.html": "<h1>not a demo</h1>" },
-      source: "mcp-demo",
-    });
-    expect(result.isError).toBe(true);
-    expect(parse(result)).toMatchObject({ ok: false, error: "rate_limited", status: 429 });
-    expect((bodies[0] as { source?: unknown }).source).toBe("mcp");
-  });
-});
-
-describe("MCP sandbox deploy: a stalled status request still ends with the sandboxId", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  /** POST /deploy creates sb-stall; status reads follow `status` in order. */
-  function sandboxFetch(statuses: Array<() => Promise<Response>>) {
-    let reads = 0;
-    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-      if (init?.method === "POST") {
-        return Promise.resolve(
-          Response.json(
-            {
-              sandboxId: "sb-stall",
-              statusUrl: `${SANDBOX}/api/sandbox/sb-stall/status`,
-              previewUrl: "https://sb-stall.creeksandbox.test",
-            },
-            { status: 202 },
-          ),
-        );
-      }
-      return statuses[Math.min(reads++, statuses.length - 1)]();
-    });
-  }
-
-  async function settleWithin(call: Promise<any>, ms: number) {
-    let out: any;
-    void call.then((r) => {
-      out = r;
-    });
-    await vi.advanceTimersByTimeAsync(ms);
-    return out;
-  }
-
-  it("a status fetch that never resolves ends in the timeout result with the id and last status", async () => {
-    vi.useFakeTimers();
-    sandboxFetch([
-      () => Promise.resolve(Response.json({ sandboxId: "sb-stall", status: "deploying" })),
-      () => new Promise<Response>(() => {}),
-    ]);
-    const call = registerAndCapture(undefined, { sandboxMaxWaitMs: 2_000 }).get("deploy")!({
-      files: { "index.html": "<h1>x</h1>" },
-    });
-    const result = await settleWithin(call, 2_100);
-    expect(result).toBeDefined();
-    const payload = parse(result);
-    expect(payload).toMatchObject({
-      ok: false,
-      error: "timeout",
-      sandboxId: "sb-stall",
-      sandboxStatus: "deploying",
-      url: "https://sb-stall.creeksandbox.test",
-      retryable: false,
-    });
-    expect(payload.nextStep).toContain("deploy_status");
-  });
-
-  it("a status body that never finishes is cut off at the budget too", async () => {
-    vi.useFakeTimers();
-    sandboxFetch([
-      () => Promise.resolve(new Response(new ReadableStream({ start() {} }), { status: 200 })),
-    ]);
-    const call = registerAndCapture(undefined, { sandboxMaxWaitMs: 1_000 }).get("deploy_demo")!({});
-    const result = await settleWithin(call, 1_100);
-    expect(result).toBeDefined();
-    expect(parse(result)).toMatchObject({ error: "timeout", sandboxId: "sb-stall" });
   });
 });

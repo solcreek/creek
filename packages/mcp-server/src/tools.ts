@@ -10,7 +10,6 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import type { Env } from "./types.js";
 import { missingKeyResult, resolveApiKey } from "./auth.js";
-import { provePreview } from "./proof.js";
 
 export interface ToolContext {
   env: Env;
@@ -175,7 +174,6 @@ export const ANNOTATIONS: Record<string, ToolAnnotations> = {
 export function registerTools(server: McpServer, ctx: ToolContext) {
   const { env, clientIp, requestHeaders } = ctx;
   const timing: Timing = { ...DEFAULT_TIMING, ...ctx.timing };
-  const sandboxTiming = { maxWaitMs: timing.sandboxMaxWaitMs, intervalMs: timing.pollIntervalMs };
 
   function requireKey(): string | null {
     return resolveApiKey(requestHeaders);
@@ -310,36 +308,21 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
   // Tier 1: No Auth (Sandbox) — any agent can use these
   // ================================================================
 
+  const SANDBOX_DISABLED_MSG =
+    "Anonymous sandbox deploys have been disabled. Authenticate with a Creek API key (https://app.creek.dev/settings/api-keys) and use create_project / deploy_prod, or run `creek login` and `creek deploy --prod`.";
+
   server.registerTool(
     "deploy",
     {
-      description: "Deploy files to a sandbox preview (60 min, no account needed)",
+      description:
+        "Disabled: anonymous sandbox deploys are no longer available. Authenticate with a Creek API key and use create_project / deploy_prod.",
       inputSchema: {
         files: boundedFiles.describe("File path → file content (UTF-8 string, not base64)"),
       },
       annotations: ANNOTATIONS["deploy"],
     },
-    async ({ files }) => {
-      // Convert string content to base64 for sandbox API
-      const assets: Record<string, string> = {};
-      for (const [path, content] of Object.entries(files)) {
-        assets[path] = btoa(unescape(encodeURIComponent(content)));
-      }
-
-      const posted = await sandboxFetch("/api/sandbox/deploy", {
-        method: "POST",
-        headers: apiHeaders(),
-        // Always "mcp": the source is the sandbox API's record of where a
-        // deploy came from, so a caller never chooses it. (A `source`
-        // argument from an older client is dropped by the schema.)
-        body: JSON.stringify({ assets, source: "mcp" }),
-      });
-      if (!posted.ok) return posted.result;
-
-      // Poll for active status
-      const live = await pollSandbox(asRecord(posted.data), sandboxTiming);
-      if (!live.ok) return live.result;
-      return sandboxResult(live.status);
+    async () => {
+      return errorResult("sandbox_disabled", SANDBOX_DISABLED_MSG);
     },
   );
 
@@ -347,28 +330,12 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     "deploy_demo",
     {
       description:
-        "Deploy a sample Creek demo page instantly (zero files needed, great for testing)",
+        "Disabled: anonymous sandbox demo deploys are no longer available. Authenticate with a Creek API key and use create_project / deploy_prod.",
       inputSchema: {},
       annotations: ANNOTATIONS["deploy_demo"],
     },
     async () => {
-      const html = `<!DOCTYPE html><html><head><title>Creek MCP Demo</title></head><body><h1>Deployed via MCP</h1><p>This site was deployed by an AI agent using Creek's MCP server.</p></body></html>`;
-
-      const posted = await sandboxFetch("/api/sandbox/deploy", {
-        method: "POST",
-        // The sandbox API exempts a demo only on this header from a trusted
-        // caller; a body label decides nothing.
-        headers: { ...apiHeaders(), "X-Creek-Demo": "1" },
-        body: JSON.stringify({
-          assets: { "index.html": btoa(html) },
-          source: "mcp",
-        }),
-      });
-      if (!posted.ok) return posted.result;
-
-      const live = await pollSandbox(asRecord(posted.data), sandboxTiming);
-      if (!live.ok) return live.result;
-      return sandboxResult(live.status, { message: "Demo deployed successfully." });
+      return errorResult("sandbox_disabled", SANDBOX_DISABLED_MSG);
     },
   );
 
@@ -1454,123 +1421,4 @@ export async function apiRequest(
 // Helpers
 // ================================================================
 
-async function sandboxResult(
-  status: {
-    previewUrl: string;
-    sandboxId: string;
-    deployDurationMs?: number;
-    expiresAt?: string;
-    expiresInSeconds?: number;
-  },
-  extra: Record<string, unknown> = {},
-) {
-  const proof = await provePreview(status.previewUrl);
-  const payload = {
-    url: status.previewUrl,
-    sandboxId: status.sandboxId,
-    deployDurationMs: status.deployDurationMs,
-    expiresAt: status.expiresAt,
-    expiresInSeconds: status.expiresInSeconds,
-    proof,
-  };
-  if (!proof.ok) {
-    return errorResult(
-      "verify_failed",
-      `Sandbox ${status.sandboxId} deployed, but its preview URL did not answer as a live site${proof.error ? ` (${proof.error})` : ""}.`,
-      payload,
-    );
-  }
-  return okResult({ ...payload, ...extra });
-}
-
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** The sandbox API's 202 answer to POST /api/sandbox/deploy. */
-interface SandboxCreated {
-  sandboxId?: string;
-  statusUrl?: string;
-  previewUrl?: string;
-}
-
-/**
- * Poll a freshly created sandbox until it is active. Never throws: every
- * other outcome (failed, expired, timed out, status unreadable) is an error
- * result that still carries the sandboxId, so the agent can follow up with
- * deploy_status / deploy_delete instead of deploying again. The sandbox
- * exists by now, so nothing here is retryable.
- */
-async function pollSandbox(
-  created: SandboxCreated,
-  timing: { maxWaitMs: number; intervalMs: number },
-): Promise<{ ok: true; status: any } | { ok: false; result: ToolResult }> {
-  const sandboxId =
-    created.sandboxId ?? /\/sandbox\/([^/]+)\/status$/.exec(created.statusUrl ?? "")?.[1] ?? null;
-  const ref = {
-    sandboxId,
-    ...(created.previewUrl ? { url: created.previewUrl } : {}),
-    nextStep: sandboxId
-      ? `Call deploy_status with sandboxId ${sandboxId}; do not deploy again.`
-      : "Do not deploy again; the sandbox may still go live.",
-  };
-  if (!created.statusUrl) {
-    return {
-      ok: false,
-      result: errorResult(
-        "api_error",
-        "The sandbox API accepted the deploy but returned no status URL.",
-        ref,
-      ),
-    };
-  }
-
-  // The budget covers each status request too (aborted at the deadline,
-  // body included): a stalled one ends in the timeout result below, which
-  // still carries the sandboxId, instead of outlasting the client's timeout.
-  const deadline = Date.now() + timing.maxWaitMs;
-  let last: string | null = null;
-  while (Date.now() < deadline) {
-    const got = await apiRequest("sandbox API", created.statusUrl, undefined, {
-      applied: true,
-      extra: ref,
-      deadline,
-    });
-    if (!got.ok && got.timedOut) break;
-    if (!got.ok) return { ok: false, result: got.result };
-    const status = asRecord(got.data) as any;
-    last = typeof status.status === "string" ? status.status : null;
-    if (last === "active") return { ok: true, status: { sandboxId, ...status } };
-    if (last === "failed") {
-      return {
-        ok: false,
-        result: errorResult(
-          "deploy_failed",
-          `Sandbox deploy failed: ${status.errorMessage ?? "unknown error"}`,
-          {
-            sandboxId,
-            failedStep: status.failedStep ?? null,
-            errorMessage: status.errorMessage ?? null,
-          },
-        ),
-      };
-    }
-    if (last === "expired") {
-      return {
-        ok: false,
-        result: errorResult("sandbox_expired", "The sandbox expired before it went live.", {
-          sandboxId,
-        }),
-      };
-    }
-    if (Date.now() + timing.intervalMs >= deadline) break;
-    await sleep(timing.intervalMs);
-  }
-
-  return {
-    ok: false,
-    result: errorResult(
-      "timeout",
-      `Sandbox${sandboxId ? ` ${sandboxId}` : ""} was not live after ${Math.round(timing.maxWaitMs / 1000)}s (last status: ${last ?? "unknown"}). It may still finish.`,
-      { ...ref, sandboxStatus: last, retryable: false },
-    ),
-  };
-}

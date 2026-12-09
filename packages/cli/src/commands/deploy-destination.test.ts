@@ -54,6 +54,7 @@ type Outcome =
   | "creekd"
   | "not_authenticated"
   | "prod_unsupported"
+  | "sandbox_disabled"
   | "sandbox_unsupported"
   | "creekd_dir_unsupported"
   | "invalid_config";
@@ -61,16 +62,26 @@ type Outcome =
 // Expected destination, written out per scenario (not computed).
 const MATRIX: Record<Scenario, { out: Record<Flag, Outcome>; in: Record<Flag, Outcome> }> = {
   "project-cf": {
-    out: { prod: "not_authenticated", sandbox: "sandbox", yes: "sandbox", none: "sandbox" },
-    in: { prod: "production", sandbox: "sandbox", yes: "production", none: "production" },
+    out: {
+      prod: "not_authenticated",
+      sandbox: "sandbox_disabled",
+      yes: "not_authenticated",
+      none: "not_authenticated",
+    },
+    in: { prod: "production", sandbox: "sandbox_disabled", yes: "production", none: "production" },
   },
   "project-creekd": {
     out: { prod: "creekd", sandbox: "sandbox_unsupported", yes: "creekd", none: "creekd" },
     in: { prod: "creekd", sandbox: "sandbox_unsupported", yes: "creekd", none: "creekd" },
   },
   "monorepo-path-cf": {
-    out: { prod: "not_authenticated", sandbox: "sandbox", yes: "sandbox", none: "sandbox" },
-    in: { prod: "production", sandbox: "sandbox", yes: "production", none: "production" },
+    out: {
+      prod: "not_authenticated",
+      sandbox: "sandbox_disabled",
+      yes: "not_authenticated",
+      none: "not_authenticated",
+    },
+    in: { prod: "production", sandbox: "sandbox_disabled", yes: "production", none: "production" },
   },
   "monorepo-path-creekd": {
     out: { prod: "creekd", sandbox: "sandbox_unsupported", yes: "creekd", none: "creekd" },
@@ -82,8 +93,18 @@ const MATRIX: Record<Scenario, { out: Record<Flag, Outcome>; in: Record<Flag, Ou
     in: { prod: "creekd", sandbox: "sandbox_unsupported", yes: "creekd", none: "creekd" },
   },
   directory: {
-    out: { prod: "prod_unsupported", sandbox: "sandbox", yes: "sandbox", none: "sandbox" },
-    in: { prod: "prod_unsupported", sandbox: "sandbox", yes: "sandbox", none: "sandbox" },
+    out: {
+      prod: "prod_unsupported",
+      sandbox: "sandbox_disabled",
+      yes: "sandbox_disabled",
+      none: "sandbox_disabled",
+    },
+    in: {
+      prod: "prod_unsupported",
+      sandbox: "sandbox_disabled",
+      yes: "sandbox_disabled",
+      none: "sandbox_disabled",
+    },
   },
   "directory-creekd": {
     out: {
@@ -100,12 +121,32 @@ const MATRIX: Record<Scenario, { out: Record<Flag, Outcome>; in: Record<Flag, Ou
     },
   },
   "build-output": {
-    out: { prod: "prod_unsupported", sandbox: "sandbox", yes: "sandbox", none: "sandbox" },
-    in: { prod: "prod_unsupported", sandbox: "sandbox", yes: "sandbox", none: "sandbox" },
+    out: {
+      prod: "prod_unsupported",
+      sandbox: "sandbox_disabled",
+      yes: "sandbox_disabled",
+      none: "sandbox_disabled",
+    },
+    in: {
+      prod: "prod_unsupported",
+      sandbox: "sandbox_disabled",
+      yes: "sandbox_disabled",
+      none: "sandbox_disabled",
+    },
   },
   template: {
-    out: { prod: "prod_unsupported", sandbox: "sandbox", yes: "sandbox", none: "sandbox" },
-    in: { prod: "prod_unsupported", sandbox: "sandbox", yes: "sandbox", none: "sandbox" },
+    out: {
+      prod: "prod_unsupported",
+      sandbox: "sandbox_disabled",
+      yes: "sandbox_disabled",
+      none: "sandbox_disabled",
+    },
+    in: {
+      prod: "prod_unsupported",
+      sandbox: "sandbox_disabled",
+      yes: "sandbox_disabled",
+      none: "sandbox_disabled",
+    },
   },
   "from-github": {
     out: {
@@ -122,8 +163,13 @@ const MATRIX: Record<Scenario, { out: Record<Flag, Outcome>; in: Record<Flag, Ou
     },
   },
   "repo-url": {
-    out: { prod: "not_authenticated", sandbox: "sandbox", yes: "sandbox", none: "sandbox" },
-    in: { prod: "production", sandbox: "sandbox", yes: "production", none: "production" },
+    out: {
+      prod: "not_authenticated",
+      sandbox: "sandbox_disabled",
+      yes: "not_authenticated",
+      none: "not_authenticated",
+    },
+    in: { prod: "production", sandbox: "sandbox_disabled", yes: "production", none: "production" },
   },
   // A broken creek.toml next to a dist/ folder: the parse error, never a
   // build-output guess (prod_unsupported → `creek init`) or a sandbox.
@@ -421,16 +467,18 @@ describe("creek deploy destination matrix", () => {
     expect(exitSpy).not.toHaveBeenCalledWith(1);
   });
 
-  it("interactive, no flag, signed in: a directory upload is a sandbox, not production", async () => {
+  it("interactive, no flag, signed in: a directory upload is refused with sandbox_disabled", async () => {
     tty.value = true;
     auth.token = "test-token";
     const prompt = vi.spyOn(consola, "prompt").mockResolvedValue(true as never);
     vi.spyOn(consola, "info").mockImplementation(() => {});
+    vi.spyOn(consola, "error").mockImplementation(() => {});
     setUp(dir, "directory");
     await (deployCommand.run as (ctx: { args: Record<string, unknown> }) => Promise<unknown>)({
       args: { dir: "site" },
     });
-    expect(handlerSpies.deployDirectory).toHaveBeenCalledTimes(1);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(handlerSpies.deployDirectory).not.toHaveBeenCalled();
     expect(handlerSpies.deployAuthenticated).not.toHaveBeenCalled();
     expect(prompt).not.toHaveBeenCalled();
   });
@@ -453,11 +501,11 @@ describe("creek deploy destination matrix", () => {
 
   it("the plan's nextStep follows the destination", async () => {
     auth.token = "test-token";
-    setUp(dir, "directory");
-    const dirPlan = await runDeploy({ dir: "site", "dry-run": true });
-    expect(dirPlan.nextStep).toBe("creek deploy site --sandbox --json");
+    setUp(dir, "project-cf");
+    const prodPlan = await runDeploy({ "dry-run": true });
+    expect(prodPlan.nextStep).toBe("creek deploy --prod --json");
 
-    rmSync(join(dir, "site"), { recursive: true });
+    rmSync(join(dir, "index.html"));
     setUp(dir, "project-creekd");
     const creekdPlan = await runDeploy({ prod: true, "dry-run": true });
     expect(creekdPlan.nextStep).toBe("creek deploy --yes --json");
@@ -506,13 +554,13 @@ describe("creek deploy destination matrix", () => {
     },
   );
 
-  it("prod_unsupported points at what works instead", async () => {
+  it("prod_unsupported points at what works instead (without suggesting --sandbox)", async () => {
     auth.token = "test-token";
     setUp(dir, "directory");
     const out = await runDeploy({ dir: "site", prod: true });
     const cmds = (out.breadcrumbs as { command: string }[]).map((b) => b.command);
     expect(cmds).toContain("creek deploy --path site --prod --json");
-    expect(cmds).toContain("creek deploy site --sandbox --json");
+    expect(cmds).not.toContain("creek deploy site --sandbox --json");
     expect(cmds).toContain("creek init --json");
 
     // Unsafe traversal paths must never generate a --path breadcrumb.
@@ -569,7 +617,7 @@ describe("creek deploy destination matrix", () => {
     for (const spy of Object.values(handlerSpies)) expect(spy).not.toHaveBeenCalled();
   });
 
-  it("signed-out repo-url with --path --prod suggests local sandbox without remote --path", async () => {
+  it("signed-out repo-url with --path --prod suggests login without --sandbox", async () => {
     auth.token = null;
     const out = await runDeploy({
       dir: "https://github.com/solcreek/example",
@@ -578,7 +626,8 @@ describe("creek deploy destination matrix", () => {
     });
     expect(out).toMatchObject({ ok: false, error: "not_authenticated" });
     const cmds = (out.breadcrumbs as { command: string }[]).map((b) => b.command);
-    expect(cmds).toContain("creek deploy --sandbox --json");
+    expect(cmds).toContain("creek login --token <KEY> --json");
+    expect(cmds.join("\n")).not.toContain("--sandbox");
     expect(cmds.join("\n")).not.toContain("--path apps/web");
   });
 

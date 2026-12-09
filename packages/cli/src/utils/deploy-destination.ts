@@ -21,7 +21,7 @@
 import { existsSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { resolveConfig, ConfigNotFoundError } from "@solcreek/sdk";
-import { AUTH_BREADCRUMBS, AGENT_SANDBOX_DEPLOY, type Breadcrumb } from "./output.js";
+import { AUTH_BREADCRUMBS, AGENT_PROD_DEPLOY, type Breadcrumb } from "./output.js";
 import { isRepoUrl, RepoUrlError, validateSubpath } from "./repo-url.js";
 import { shellQuote } from "./shell-quote.js";
 
@@ -73,6 +73,7 @@ export type RefusalError =
   | "not_found"
   | "not_authenticated"
   | "prod_unsupported"
+  | "sandbox_disabled"
   | "sandbox_unsupported"
   | "creekd_dir_unsupported";
 
@@ -108,23 +109,19 @@ function prodUnsupported(input: DestinationInput): DeployDestination {
     return {
       kind: "refused",
       error: "prod_unsupported",
-      message: `--template deploys only to a 60-minute sandbox; it has no production path. Scaffold the template into a project, then deploy that with --prod.`,
+      message: `--template has no direct production path. Scaffold the template into a project, then deploy that with --prod.`,
       breadcrumbs: [
         {
           command: `npx create-creek-app my-app --template ${name}`,
           description: "Scaffold the template locally, then run `creek deploy --prod --json` in it",
-        },
-        {
-          command: `creek deploy --template ${name} --sandbox --json`,
-          description: "Preview the template in a 60-minute sandbox instead",
         },
       ],
     };
   }
   const where =
     input.path === "directory"
-      ? `\`creek deploy ${input.dir ?? "<dir>"}\` uploads that directory to a 60-minute sandbox`
-      : "Without a project config, the build-output folder is uploaded to a 60-minute sandbox";
+      ? `\`creek deploy ${input.dir ?? "<dir>"}\` uploads a raw directory`
+      : "A bare build-output folder has no project config";
   const breadcrumbs: Breadcrumb[] = [];
   if (input.path === "directory" && input.dir && isSafeSubpath(input.dir)) {
     breadcrumbs.push({
@@ -133,27 +130,78 @@ function prodUnsupported(input: DestinationInput): DeployDestination {
         "If this is a monorepo project subdir, deploy it to production with --path instead",
     });
   }
-  breadcrumbs.push(
-    {
-      command: "creek init --json",
-      description:
-        'In the project directory: write creek.toml (set [build] output to the built folder, and command = "" if it is prebuilt), then `creek deploy --prod --json`',
-    },
-    {
-      command:
-        input.path === "directory"
-          ? `creek deploy ${input.dir ? shellQuote(input.dir) : "<dir>"} --sandbox --json`
-          : input.subpath
-            ? subpathDeployCmd(input.subpath, "--sandbox")
-            : AGENT_SANDBOX_DEPLOY,
-      description: "Deploy to a 60-minute sandbox instead",
-    },
-  );
+  breadcrumbs.push({
+    command: "creek init --json",
+    description:
+      'In the project directory: write creek.toml (set [build] output to the built folder, and command = "" if it is prebuilt), then `creek deploy --prod --json`',
+  });
   return {
     kind: "refused",
     error: "prod_unsupported",
     message: `${where}; it has no production path. Production deploys run from a project directory with a config (creek.toml, wrangler, package.json or index.html).`,
     breadcrumbs,
+  };
+}
+
+function sandboxDisabled(input: DestinationInput): DeployDestination {
+  const authBreadcrumbs = input.authenticated ? [] : AUTH_BREADCRUMBS;
+  if (input.path === "template") {
+    const name = input.template ? shellQuote(input.template) : "<name>";
+    return {
+      kind: "refused",
+      error: "sandbox_disabled",
+      message:
+        "Anonymous sandbox deploys have been disabled. Sign in and scaffold the template locally with `create-creek-app`, then deploy with `creek deploy --prod`.",
+      breadcrumbs: [
+        ...authBreadcrumbs,
+        {
+          command: `npx create-creek-app my-app --template ${name}`,
+          description: "Scaffold the template locally, then run `creek deploy --prod --json` in it",
+        },
+      ],
+    };
+  }
+  if (input.path === "directory" || input.path === "build-output") {
+    const where =
+      input.path === "directory"
+        ? `\`creek deploy ${input.dir ?? "<dir>"}\` only deployed to a sandbox`
+        : "Deploying a build-output folder without a project config only deployed to a sandbox";
+    const breadcrumbs: Breadcrumb[] = [...authBreadcrumbs];
+    if (input.path === "directory" && input.dir && isSafeSubpath(input.dir)) {
+      breadcrumbs.push({
+        command: `creek deploy --path ${shellQuote(input.dir)} --prod --json`,
+        description:
+          "If this is a monorepo project subdir, deploy it to production with --path instead",
+      });
+    }
+    breadcrumbs.push({
+      command: "creek init --json",
+      description:
+        'In the project directory: write creek.toml (set [build] output to the built folder, and command = "" if it is prebuilt), then `creek deploy --prod --json`',
+    });
+    return {
+      kind: "refused",
+      error: "sandbox_disabled",
+      message: `${where}, and anonymous sandbox deploys have been disabled. Sign in, initialize a project with \`creek init\`, and deploy with \`creek deploy --prod\`.`,
+      breadcrumbs,
+    };
+  }
+  const prodCmd =
+    input.subpath && input.path !== "repo-url"
+      ? subpathDeployCmd(input.subpath, "--prod")
+      : AGENT_PROD_DEPLOY;
+  return {
+    kind: "refused",
+    error: "sandbox_disabled",
+    message:
+      "Anonymous sandbox deploys have been disabled. Sign in at https://app.creek.dev/login or run `creek login`, then deploy with `creek deploy --prod`.",
+    breadcrumbs: [
+      ...authBreadcrumbs,
+      {
+        command: prodCmd,
+        description: "Publish to your team's production slot (requires sign-in)",
+      },
+    ],
   };
 }
 
@@ -247,18 +295,17 @@ export function deployDestination(input: DestinationInput): DeployDestination {
         kind: "refused",
         error: "sandbox_unsupported",
         message:
-          "--from-github deploys the production branch through the project's GitHub connection; it has no sandbox. Drop --from-github to preview local files in a sandbox.",
+          "--from-github deploys the production branch through the project's GitHub connection; it has no sandbox.",
         breadcrumbs: [
+          ...(input.authenticated ? [] : AUTH_BREADCRUMBS),
           {
-            command: input.subpath
-              ? subpathDeployCmd(input.subpath, "--sandbox")
-              : AGENT_SANDBOX_DEPLOY,
-            description: "Deploy local files to a 60-minute sandbox",
+            command: input.subpath ? subpathDeployCmd(input.subpath, "--prod") : AGENT_PROD_DEPLOY,
+            description: "Deploy the project to production (requires sign-in)",
           },
         ],
       };
     }
-    if (!input.authenticated) return notAuthenticated("--from-github", input.subpath);
+    if (!input.authenticated) return notAuthenticated("--from-github");
     return {
       kind: "production",
       implicit: !input.prod,
@@ -269,24 +316,13 @@ export function deployDestination(input: DestinationInput): DeployDestination {
   if (SANDBOX_ONLY.has(input.path)) {
     // Signing in would not help: this path has no production support at all.
     if (input.prod) return prodUnsupported(input);
-    return {
-      kind: "sandbox",
-      reason:
-        input.path === "template"
-          ? "--template deploys to a 60-minute sandbox"
-          : input.path === "directory"
-            ? "an explicit directory is uploaded to a 60-minute sandbox"
-            : "no project config: the build-output folder is uploaded to a 60-minute sandbox",
-    };
+    return sandboxDisabled(input);
   }
 
-  // project / repo-url: production when signed in, sandbox otherwise.
-  if (input.sandbox) return { kind: "sandbox", reason: "--sandbox" };
+  // project / repo-url: require sign-in; sandboxes are disabled.
+  if (input.sandbox) return sandboxDisabled(input);
   if (!input.authenticated) {
-    if (input.prod) {
-      return notAuthenticated("--prod", input.path === "repo-url" ? undefined : input.subpath);
-    }
-    return { kind: "sandbox", reason: "not signed in: the only target without a session" };
+    return notAuthenticated(input.prod ? "--prod" : "creek deploy");
   }
   return input.prod
     ? { kind: "production", implicit: false, reason: "--prod" }
@@ -298,16 +334,12 @@ export function deployDestination(input: DestinationInput): DeployDestination {
       };
 }
 
-function notAuthenticated(flag: string, subpath?: string): DeployDestination {
-  const sandboxCmd = subpath ? subpathDeployCmd(subpath, "--sandbox") : AGENT_SANDBOX_DEPLOY;
+function notAuthenticated(flag: string): DeployDestination {
   return {
     kind: "refused",
     error: "not_authenticated",
-    message: `${flag} publishes to your team's production slot and requires sign-in. Not signed in, so nothing was deployed. Run \`creek login --token <KEY> --json\` (or \`creek login\`), or pass --sandbox for a 60-minute preview.`,
-    breadcrumbs: [
-      ...AUTH_BREADCRUMBS,
-      { command: sandboxCmd, description: "Deploy to a 60-minute sandbox instead" },
-    ],
+    message: `${flag} publishes to your team's production slot and requires sign-in. Not signed in, so nothing was deployed. Run \`creek login --token <KEY> --json\` (or \`creek login\`).`,
+    breadcrumbs: AUTH_BREADCRUMBS,
   };
 }
 

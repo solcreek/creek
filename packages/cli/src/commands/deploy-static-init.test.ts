@@ -65,7 +65,7 @@ describe("init → sandbox deploy of a static site", () => {
     errSpy.mockRestore();
   });
 
-  it("uploads public/ (the init'd output), not the project root", async () => {
+  it("init writes output = public and prepareDeployBundle collects public/, while --sandbox is refused", async () => {
     writeFileSync(join(dir, "index.html"), "<h1>root draft</h1>");
     writeFileSync(join(dir, "notes.txt"), "not for publishing");
     mkdirSync(join(dir, "public"));
@@ -74,16 +74,12 @@ describe("init → sandbox deploy of a static site", () => {
     await (initCommand.run as Run)({ args: { _: [], name: "site", yes: true } });
     expect(resolveConfig(dir).buildOutput).toBe("public");
 
+    // --sandbox is disabled and must refuse before touching sandboxDeploy.
     await (deployCommand.run as Run)({ args: { sandbox: true, json: true } });
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(sandboxDeploy).not.toHaveBeenCalled();
 
-    expect(collectAssets).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(collectAssets).mock.calls[0][0]).toBe(join(dir, "public"));
-    const uploaded = vi.mocked(sandboxDeploy).mock.calls[0][0] as {
-      assets: Record<string, unknown>;
-    };
-    expect(Object.keys(uploaded.assets).sort()).toEqual(["index.html"]);
-
-    // Production's bundle step collects from the same directory.
+    // Production's bundle step collects from the init'd directory.
     vi.mocked(collectAssets).mockClear();
     await prepareDeployBundle({
       cwd: dir,
@@ -94,7 +90,7 @@ describe("init → sandbox deploy of a static site", () => {
     expect(vi.mocked(collectAssets).mock.calls[0][0]).toBe(join(dir, "public"));
   });
 
-  it("without a usable output (old init config), keeps the root-first fallback", async () => {
+  it("refuses --sandbox on old init config without touching sandboxDeploy", async () => {
     writeFileSync(join(dir, "index.html"), "<h1>root</h1>");
     mkdirSync(join(dir, "public"));
     writeFileSync(join(dir, "public/index.html"), "<h1>site</h1>");
@@ -104,7 +100,7 @@ describe("init → sandbox deploy of a static site", () => {
     );
 
     await (deployCommand.run as Run)({ args: { sandbox: true, json: true } });
-
-    expect(vi.mocked(collectAssets).mock.calls[0][0]).toBe(dir);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(sandboxDeploy).not.toHaveBeenCalled();
   });
 });

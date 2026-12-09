@@ -154,7 +154,7 @@ async function health(jsonMode: boolean) {
     checks["control-plane"] = `unreachable: ${err instanceof Error ? err.message : String(err)}`;
   }
 
-  // Sandbox API — probe with empty POST (expect 400 validation error = alive)
+  // Sandbox API — probe with empty POST (403 sandbox_disabled, 400 validation, or 429 rate-limit = alive)
   try {
     const res = await fetch("https://sandbox-api.creek.dev/api/sandbox/deploy", {
       method: "POST",
@@ -162,7 +162,9 @@ async function health(jsonMode: boolean) {
       body: "{}",
     });
     checks["sandbox-api"] =
-      res.status === 400 || res.status === 429 ? "ok" : `unexpected ${res.status}`;
+      res.status === 400 || res.status === 403 || res.status === 429
+        ? "ok"
+        : `unexpected ${res.status}`;
   } catch (err) {
     checks["sandbox-api"] = `unreachable: ${err instanceof Error ? err.message : String(err)}`;
   }
