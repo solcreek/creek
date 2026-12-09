@@ -15,7 +15,7 @@
 // isolation is Phase 1 production work.
 
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import {
   createEnv,
   type BindingsConfig,
@@ -82,7 +82,7 @@ async function deploy(body: DeployBody): Promise<{ id: string; url: string }> {
   if (!body.id || !/^[a-z0-9][a-z0-9._-]*$/i.test(body.id)) {
     throw new Error(`Invalid app id: "${body.id}". Use [a-z0-9._-]+ starting with alphanumeric.`);
   }
-  if (!body.entry || !body.files[body.entry]) {
+  if (!body.entry || !Object.hasOwn(body.files, body.entry)) {
     throw new Error(`entry "${body.entry}" must be one of the uploaded files.`);
   }
 
@@ -92,8 +92,8 @@ async function deploy(body: DeployBody): Promise<{ id: string; url: string }> {
 
   for (const [filename, b64] of Object.entries(body.files)) {
     const filePath = join(appDir, filename);
-    if (!filePath.startsWith(appDir)) {
-      throw new Error(`unsafe file path: ${filename}`);
+    if (!filePath.startsWith(appDir + sep)) {
+      throw new Error(`invalid file path: ${filename}`);
     }
     await mkdir(dirname(filePath), { recursive: true });
     await writeFile(filePath, Buffer.from(b64, "base64"));
@@ -234,7 +234,7 @@ async function main(): Promise<void> {
 
   const server = Bun.serve({
     port: PORT,
-    hostname: "0.0.0.0",
+    hostname: process.env.CREEKD_HOST || "127.0.0.1",
     fetch: handle,
   });
 
