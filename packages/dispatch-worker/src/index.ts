@@ -11,6 +11,7 @@ import { deliverQueueBatch } from "./queue.js";
 import { inferContentType } from "@solcreek/deploy-core/content-type";
 import {
   ACCESS_JWT_HEADER,
+  ACCESS_STRIPPED_HEADERS,
   type AccessConfig,
   accessDenied,
   accessUnavailable,
@@ -636,17 +637,21 @@ function memberQuery(db: D1Database) {
  * in every project of the team at once, not when each project's sync gives
  * Cloudflare the new list. No Access session needs ending for that.
  */
+type AccessDecision = { ok: true; bypassed: boolean } | { ok: false; response: Response };
+
 async function enforceAccess(
   request: Request,
   url: URL,
   access: AccessConfig,
   isCustomDomain: boolean,
   db: D1Database,
-): Promise<Response | null> {
-  if (isBypassed(url.pathname, access.bypassPaths)) return null;
-  if (!isCustomDomain) return accessDenied(false);
+): Promise<AccessDecision> {
+  if (isBypassed(url.pathname, access.bypassPaths)) return { ok: true, bypassed: true };
+  if (!isCustomDomain) return { ok: false, response: accessDenied(false) };
   const covered = access.coveredHostnames;
-  if (covered && !covered.includes(url.hostname.toLowerCase())) return accessDenied(true);
+  if (covered && !covered.includes(url.hostname.toLowerCase())) {
+    return { ok: false, response: accessDenied(true) };
+  }
   try {
     const result = await verifyAccessJwt(
       request.headers.get(ACCESS_JWT_HEADER),
@@ -654,15 +659,15 @@ async function enforceAccess(
       accessKeys,
     );
     if (result.ok) {
-      if (!access.allowed) return null; // the customer's own application
+      if (!access.allowed) return { ok: true, bypassed: false }; // the customer's own application
       const by = allowedBy(access.allowed, result.email);
-      if (by === "list") return null;
+      if (by === "list") return { ok: true, bypassed: false };
       if (
         by === "member" &&
         access.teamId &&
         (await membership(access.teamId, result.email!, memberQuery(db)))
       ) {
-        return null;
+        return { ok: true, bypassed: false };
       }
       // A valid token from someone the list no longer names (or never did),
       // or a member who has left the team: refused like no token at all.
@@ -671,9 +676,9 @@ async function enforceAccess(
     }
   } catch (e: unknown) {
     console.error(`[dispatch] Access check for ${url.hostname} unavailable: ${errorText(e)}`);
-    return accessUnavailable();
+    return { ok: false, response: accessUnavailable() };
   }
-  return accessDenied(isCustomDomain);
+  return { ok: false, response: accessDenied(isCustomDomain) };
 }
 
 // --- Main handler ---
@@ -750,9 +755,11 @@ export default {
     // A protected project answers nothing without its Access token. This runs
     // after the canonical redirect, which reveals nothing and sends the visitor
     // to the domain Access guards.
+    let accessBypassed = false;
     if (route.access) {
-      const denied = await enforceAccess(request, url, route.access, isCustomDomain, env.DB);
-      if (denied) return denied;
+      const decision = await enforceAccess(request, url, route.access, isCustomDomain, env.DB);
+      if (!decision.ok) return decision.response;
+      accessBypassed = decision.bypassed;
     }
 
     // Resolve plan-based limits
@@ -762,6 +769,11 @@ export default {
       // Forward Cloudflare geo data to user workers via headers
       const cf = (request as any).cf as Record<string, string> | undefined;
       const forwarded = new Request(request);
+      if (!isCustomDomain || accessBypassed) {
+        for (const header of ACCESS_STRIPPED_HEADERS) {
+          forwarded.headers.delete(header);
+        }
+      }
       if (cf?.country) forwarded.headers.set("cf-ipcountry", cf.country);
       if (cf?.city) forwarded.headers.set("cf-ipcity", cf.city);
       if (cf?.colo) forwarded.headers.set("cf-ipcolo", cf.colo);

@@ -71,14 +71,25 @@ export function normalizeTeamDomain(value: string): string {
   return v;
 }
 
+const ENCODED_PATH_SPECIAL_RE = /%(?:25)*(?:2e|2f|5c|00)/i;
+const DOT_SEGMENT_RE = /(?:^|\/)\.\.?(?:\/|$)/;
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
 /** Same rule as the dispatch worker's isBypassPath. */
 export function isBypassPath(value: unknown): value is string {
   if (typeof value !== "string") return false;
   if (!value.startsWith("/") || value.length > 256) return false;
-  if (/[?#\s\\]/.test(value) || value.includes("//")) return false;
+  if (
+    /[?#\s\\]/.test(value) ||
+    value.includes("//") ||
+    CONTROL_CHAR_RE.test(value) ||
+    ENCODED_PATH_SPECIAL_RE.test(value)
+  ) {
+    return false;
+  }
   const body = value.endsWith("/*") ? value.slice(0, -2) : value;
   if (body === "" || body === "/") return false;
-  return !body.includes("*") && !body.includes("/../") && !body.endsWith("/..");
+  return !body.includes("*") && !DOT_SEGMENT_RE.test(body);
 }
 
 type Parsed =

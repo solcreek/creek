@@ -147,6 +147,7 @@ function createMockD1(opts: MockOptions): D1Database {
 }
 
 let dispatched: { name: string; token: string | null }[];
+let dispatchedHeaders: Headers[];
 let certFetches: string[];
 let certsStatus: number;
 let signer: TestSigner;
@@ -159,6 +160,7 @@ function makeEnv(opts: MockOptions) {
         return {
           fetch: async (req: Request) => {
             dispatched.push({ name, token: req.headers.get("cf-access-jwt-assertion") });
+            dispatchedHeaders.push(new Headers(req.headers));
             return new Response("tenant content", { status: 200 });
           },
         };
@@ -180,6 +182,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   d1Calls = [];
   dispatched = [];
+  dispatchedHeaders = [];
   certFetches = [];
   certsStatus = 200;
   vi.stubGlobal("fetch", async (url: string) => {
@@ -276,6 +279,78 @@ describe("protected project", () => {
       makeEnv({ access: PROTECTED }),
     );
     expect(res.status).toBe(403);
+  });
+
+  test.each([
+    "https://site-acme.bycreek.com/health/%2e%2e/admin",
+    "https://site-acme.bycreek.com/health/%2E%2E/admin",
+    "https://app.customer.com/health/%2e%2e/admin",
+    "https://site-acme.bycreek.com/health/%2f../admin",
+    "https://site-acme.bycreek.com/health/%252e%252e/admin",
+  ])("a bypass path with encoded segments does not match prefix rules: %s", async (url) => {
+    const res = await worker.fetch(get(url), makeEnv({ access: PROTECTED }));
+    expect(res.status).toBe(403);
+    expect(dispatched).toEqual([]);
+  });
+
+  test.each(["https://site-acme.bycreek.com/health/live", "https://app.customer.com/health/live"])(
+    "incoming Access headers are removed on bypassed routes: %s",
+    async (url) => {
+      const req = new Request(url, {
+        headers: {
+          "Cf-Access-Jwt-Assertion": "incoming-jwt",
+          "Cf-Access-Authenticated-User-Email": "caller@example.com",
+          "Cf-Access-Client-Id": "incoming-id",
+          "Cf-Access-Client-Secret": "incoming-cred",
+          "X-Keep-Me": "yes",
+        },
+      });
+      const res = await worker.fetch(req, makeEnv({ access: PROTECTED }));
+      expect(res.status).toBe(200);
+      expect(dispatchedHeaders).toHaveLength(1);
+      const forwarded = dispatchedHeaders[0];
+      expect(forwarded.get("cf-access-jwt-assertion")).toBeNull();
+      expect(forwarded.get("cf-access-authenticated-user-email")).toBeNull();
+      expect(forwarded.get("cf-access-client-id")).toBeNull();
+      expect(forwarded.get("cf-access-client-secret")).toBeNull();
+      expect(forwarded.get("x-keep-me")).toBe("yes");
+    },
+  );
+
+  test("incoming Access headers are removed on default hostnames even when unprotected", async () => {
+    const req = new Request("https://site-acme.bycreek.com/", {
+      headers: {
+        "Cf-Access-Jwt-Assertion": "incoming-jwt",
+        "Cf-Access-Authenticated-User-Email": "caller@example.com",
+        "Cf-Access-Client-Id": "incoming-id",
+        "Cf-Access-Client-Secret": "incoming-cred",
+      },
+    });
+    const res = await worker.fetch(req, makeEnv({}));
+    expect(res.status).toBe(200);
+    expect(dispatchedHeaders).toHaveLength(1);
+    const forwarded = dispatchedHeaders[0];
+    expect(forwarded.get("cf-access-jwt-assertion")).toBeNull();
+    expect(forwarded.get("cf-access-authenticated-user-email")).toBeNull();
+    expect(forwarded.get("cf-access-client-id")).toBeNull();
+    expect(forwarded.get("cf-access-client-secret")).toBeNull();
+  });
+
+  test("verified custom-domain requests keep incoming Access headers", async () => {
+    const token = await signer.sign(validClaims());
+    const req = new Request("https://app.customer.com/", {
+      headers: {
+        "Cf-Access-Jwt-Assertion": token,
+        "Cf-Access-Authenticated-User-Email": "visitor@example.com",
+      },
+    });
+    const res = await worker.fetch(req, makeEnv({ access: PROTECTED }));
+    expect(res.status).toBe(200);
+    expect(dispatchedHeaders).toHaveLength(1);
+    expect(dispatchedHeaders[0].get("cf-access-jwt-assertion")).toBe(token);
+    expect(dispatchedHeaders[0].get("cf-access-authenticated-user-email")).toBe(
+      "visitor@example.com",
+    );
   });
 
   test("the default hostname still redirects to the primary domain first", async () => {

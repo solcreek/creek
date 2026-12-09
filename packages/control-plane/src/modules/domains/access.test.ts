@@ -266,7 +266,18 @@ describe("parsing", () => {
 
   test("the worker and the API agree on bypass paths", () => {
     // Mirrors dispatch-worker's isBypassPath table (access.test.ts).
-    for (const bad of ["/", "/*", "//", "health", "/a?b", "/a*b", "/a/../b"]) {
+    for (const bad of [
+      "/",
+      "/*",
+      "//",
+      "health",
+      "/a?b",
+      "/a*b",
+      "/a/../b",
+      "/a/./b",
+      "/a/%2e%2e/b",
+      "/a/%2f/b",
+    ]) {
       expect(
         parseAccessBody({
           teamDomain: TEAM_DOMAIN,

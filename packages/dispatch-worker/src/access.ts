@@ -155,6 +155,13 @@ export function parseCoveredHostnames(accessManaged: string | null | undefined):
 
 export const ACCESS_JWT_HEADER = "cf-access-jwt-assertion";
 
+export const ACCESS_STRIPPED_HEADERS = [
+  "cf-access-jwt-assertion",
+  "cf-access-authenticated-user-email",
+  "cf-access-client-id",
+  "cf-access-client-secret",
+] as const;
+
 const TEAM_DOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/;
 const AUD = /^[0-9a-f]{64}$/;
 /** Access tokens are ~1 KB. Anything far larger is not one, and isn't worth decoding. */
@@ -214,6 +221,10 @@ export function parseAccessConfig(row: {
 
 // --- Bypass paths ---
 
+const ENCODED_PATH_SPECIAL_RE = /%(?:25)*(?:2e|2f|5c|00)/i;
+const DOT_SEGMENT_RE = /(?:^|\/)\.\.?(?:\/|$)/;
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
 /**
  * A bypass entry is an absolute path prefix with no query, fragment, or
  * wildcard except a trailing `/*` (which means the same as the bare prefix).
@@ -221,22 +232,38 @@ export function parseAccessConfig(row: {
 export function isBypassPath(value: unknown): value is string {
   if (typeof value !== "string") return false;
   if (!value.startsWith("/") || value.length > 256) return false;
-  if (/[?#\s\\]/.test(value) || value.includes("//")) return false;
+  if (
+    /[?#\s\\]/.test(value) ||
+    value.includes("//") ||
+    CONTROL_CHAR_RE.test(value) ||
+    ENCODED_PATH_SPECIAL_RE.test(value)
+  ) {
+    return false;
+  }
   const body = value.endsWith("/*") ? value.slice(0, -2) : value;
   // `/` and `/*` would bypass the whole site: that is turning protection off.
   if (body === "" || body === "/") return false;
-  return !body.includes("*") && !body.includes("/../") && !body.endsWith("/..");
+  return !body.includes("*") && !DOT_SEGMENT_RE.test(body);
 }
 
 /**
  * Whether `pathname` falls under one of the bypass prefixes: the prefix itself,
  * or anything below it at a `/` boundary (`/health` covers `/health` and
- * `/health/live`, never `/healthz`). `pathname` must be a URL's parsed
- * pathname, so dot segments are already resolved. Matching is exact and
- * case-sensitive: where Cloudflare Access would be more lenient, this refuses,
- * which costs a 403 and never a leak.
+ * `/health/live`, never `/healthz`). Paths containing dot segments, backslashes,
+ * control characters, or encoded dot/slash/backslash/null sequences do not
+ * match prefix rules so downstream path normalization cannot shift segments
+ * outside the prefix. Matching is exact and case-sensitive.
  */
 export function isBypassed(pathname: string, bypassPaths: readonly string[]): boolean {
+  if (
+    !pathname.startsWith("/") ||
+    pathname.includes("\\") ||
+    CONTROL_CHAR_RE.test(pathname) ||
+    DOT_SEGMENT_RE.test(pathname) ||
+    ENCODED_PATH_SPECIAL_RE.test(pathname)
+  ) {
+    return false;
+  }
   for (const entry of bypassPaths) {
     if (!isBypassPath(entry)) continue;
     const prefix = entry.endsWith("/*") ? entry.slice(0, -2) : entry;
