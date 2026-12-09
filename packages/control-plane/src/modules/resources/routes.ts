@@ -18,7 +18,7 @@ import { Hono, type Context } from "hono";
 import type { Env } from "../../types.js";
 import type { AuthUser } from "../tenant/types.js";
 import { requirePermission } from "../tenant/permissions.js";
-import { provisionCFResource, findExistingCFResource } from "./cloudflare.js";
+import { provisionCFResource, findExistingCFResource, isSafeCfResourceId } from "./cloudflare.js";
 import { provisionedName, queueRolledBackResource } from "./service.js";
 import { requireScopes } from "../tenant/scope-guard.js";
 
@@ -420,8 +420,15 @@ resources.post(
       );
     }
 
+    if (!isSafeCfResourceId(resource.cfResourceId)) {
+      return c.json(
+        { error: "invalid_resource_id", message: "Invalid Cloudflare resource ID" },
+        400,
+      );
+    }
+
     // Proxy to CF D1 HTTP API
-    const d1Url = `https://api.cloudflare.com/client/v4/accounts/${c.env.CLOUDFLARE_ACCOUNT_ID}/d1/database/${resource.cfResourceId}/query`;
+    const d1Url = `https://api.cloudflare.com/client/v4/accounts/${c.env.CLOUDFLARE_ACCOUNT_ID}/d1/database/${encodeURIComponent(resource.cfResourceId)}/query`;
     const d1Res = await fetch(d1Url, {
       method: "POST",
       headers: {
@@ -487,7 +494,14 @@ resources.get(
     if (!resource.cfResourceId || resource.status !== "active") {
       return c.json({ error: "not_provisioned" }, 400);
     }
+    if (!isSafeCfResourceId(resource.cfResourceId)) {
+      return c.json(
+        { error: "invalid_resource_id", message: "Invalid Cloudflare resource ID" },
+        400,
+      );
+    }
 
+    const cfResourceId = encodeURIComponent(resource.cfResourceId);
     const accountId = c.env.CLOUDFLARE_ACCOUNT_ID;
     const token = c.env.CLOUDFLARE_API_TOKEN;
     const headers = { Authorization: `Bearer ${token}` };
@@ -497,7 +511,7 @@ resources.get(
         case "d1": {
           // D1 database info
           const res = await fetch(
-            `https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/${resource.cfResourceId}`,
+            `https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/${cfResourceId}`,
             { headers },
           );
           const data = (await res.json()) as any;
@@ -512,7 +526,7 @@ resources.get(
         case "r2": {
           // R2 object count (list first page only for speed)
           const res = await fetch(
-            `https://api.cloudflare.com/client/v4/accounts/${accountId}/r2/buckets/${resource.cfResourceId}/objects?per_page=1`,
+            `https://api.cloudflare.com/client/v4/accounts/${accountId}/r2/buckets/${cfResourceId}/objects?per_page=1`,
             { headers },
           );
           const data = (await res.json()) as any;
@@ -528,7 +542,7 @@ resources.get(
         case "kv": {
           // KV key count (list first page)
           const res = await fetch(
-            `https://api.cloudflare.com/client/v4/accounts/${accountId}/storage/kv/namespaces/${resource.cfResourceId}/keys?per_page=1&limit=1`,
+            `https://api.cloudflare.com/client/v4/accounts/${accountId}/storage/kv/namespaces/${cfResourceId}/keys?per_page=1&limit=1`,
             { headers },
           );
           const data = (await res.json()) as any;

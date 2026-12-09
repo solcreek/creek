@@ -51,6 +51,7 @@ export const VISITOR_CAP = 50;
  * size and because browsers rate-limit preload hints anyway.
  */
 const MAX_PRELOAD_HINTS = 20;
+const INVALID_LINK_URL_RE = /[^\x21-\x7e]|[<>,;"'\\]/;
 const CSS_LINK_RE =
   /<link\b[^>]*\brel\s*=\s*["']stylesheet["'][^>]*\bhref\s*=\s*["']([^"']+)["']/gi;
 const MODULE_SCRIPT_RE =
@@ -61,7 +62,7 @@ export function extractPreloadLinks(html: string): string[] {
 
   const pushHint = (url: string, as: string) => {
     if (hints.length >= MAX_PRELOAD_HINTS) return;
-    if (!url.startsWith("/") || url.startsWith("//")) return; // same-origin only
+    if (!url.startsWith("/") || url.startsWith("//") || INVALID_LINK_URL_RE.test(url)) return; // same-origin paths with plain URL characters only
     hints.push(`<${url}>; rel=preload; as=${as}`);
   };
 

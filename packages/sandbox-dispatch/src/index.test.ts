@@ -873,6 +873,19 @@ describe("extractPreloadLinks", () => {
     const second = extractPreloadLinks(html);
     expect(first).toEqual(second);
   });
+
+  test("skips URLs containing delimiters, whitespace, or non-ASCII characters while keeping query strings", () => {
+    const html = [
+      `<link rel="stylesheet" href="/a.css>extra">`,
+      `<link rel="stylesheet" href="/b.css;param=1">`,
+      `<link rel="stylesheet" href="/c.css, /d.css">`,
+      `<link rel="stylesheet" href="/資產.css">`,
+      `<script type="module" src="/bad path.js"></script>`,
+      `<script type="module" src="/bad\nline.js"></script>`,
+      `<link rel="stylesheet" href="/assets/app.css?v=1">`,
+    ].join("\n");
+    expect(extractPreloadLinks(html)).toEqual(["</assets/app.css?v=1>; rel=preload; as=style"]);
+  });
 });
 
 describe("Link header on dispatched HTML responses", () => {

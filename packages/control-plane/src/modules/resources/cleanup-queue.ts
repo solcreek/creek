@@ -1,4 +1,5 @@
 import type { Env } from "../../types.js";
+import { isSafeCfResourceId } from "./cloudflare.js";
 
 /**
  * Tears down Cloudflare resources queued in `resource_cleanup_queue`: D1, R2
@@ -182,6 +183,8 @@ function acceptedNames(expected: string): string[] {
  * Cloudflare no longer has it. Other row types are not checked.
  */
 async function isCreekProvisioned(env: Env, row: QueueRow): Promise<boolean | "gone"> {
+  if (!isSafeCfResourceId(row.cfResourceId)) return false;
+  const cfResourceId = encodeURIComponent(row.cfResourceId);
   const account = `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}`;
   let url: string;
   let nameField: "name" | "title" | "queue_name";
@@ -190,15 +193,15 @@ async function isCreekProvisioned(env: Env, row: QueueRow): Promise<boolean | "g
       // The bucket's ID is its name.
       return acceptedNames(row.cfResourceName).includes(row.cfResourceId);
     case "d1":
-      url = `${account}/d1/database/${row.cfResourceId}`;
+      url = `${account}/d1/database/${cfResourceId}`;
       nameField = "name";
       break;
     case "kv":
-      url = `${account}/storage/kv/namespaces/${row.cfResourceId}`;
+      url = `${account}/storage/kv/namespaces/${cfResourceId}`;
       nameField = "title";
       break;
     case "queue":
-      url = `${account}/queues/${row.cfResourceId}`;
+      url = `${account}/queues/${cfResourceId}`;
       nameField = "queue_name";
       break;
     default:
@@ -223,21 +226,23 @@ async function isCreekProvisioned(env: Env, row: QueueRow): Promise<boolean | "g
 
 /** The Cloudflare API URL that deletes a queued resource, or null when there is none. */
 function cleanupUrl(env: Env, row: QueueRow): string | null {
+  if (!isSafeCfResourceId(row.cfResourceId)) return null;
+  const cfResourceId = encodeURIComponent(row.cfResourceId);
   const account = `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}`;
   switch (row.resourceType) {
     case "d1":
-      return `${account}/d1/database/${row.cfResourceId}`;
+      return `${account}/d1/database/${cfResourceId}`;
     case "r2":
       // The bucket's ID is its name, already checked against the accepted
       // names; cfResourceName may be the newer name a legacy bucket lacks.
-      return `${account}/r2/buckets/${row.cfResourceId}`;
+      return `${account}/r2/buckets/${cfResourceId}`;
     case "kv":
-      return `${account}/storage/kv/namespaces/${row.cfResourceId}`;
+      return `${account}/storage/kv/namespaces/${cfResourceId}`;
     case "queue":
-      return `${account}/queues/${row.cfResourceId}`;
+      return `${account}/queues/${cfResourceId}`;
     case "custom_hostname":
       return env.CLOUDFLARE_ZONE_ID
-        ? `https://api.cloudflare.com/client/v4/zones/${env.CLOUDFLARE_ZONE_ID}/custom_hostnames/${row.cfResourceId}`
+        ? `https://api.cloudflare.com/client/v4/zones/${env.CLOUDFLARE_ZONE_ID}/custom_hostnames/${cfResourceId}`
         : null;
     default:
       return null;

@@ -75,4 +75,14 @@ describe("buildSpaWorker", () => {
     const { workerFiles } = buildSpaWorker(undefined);
     expect(workerFiles[0].type).toBe("application/javascript+module");
   });
+
+  test("preserves dollar replacement sequences in index.html literally", async () => {
+    const html = "<html><body>price $' $` $& $$</body></html>";
+    const content = new TextEncoder().encode(html).buffer;
+    const { workerFiles } = buildSpaWorker(content);
+    const script = await workerFiles[0].text();
+
+    expect(script).toContain(JSON.stringify(html));
+    expect(script.match(/const INDEX_HTML =/g)).toHaveLength(1);
+  });
 });

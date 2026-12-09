@@ -73,6 +73,11 @@ function isRetainablePlatformTrace(event: TailEvent): boolean {
   return event.exceptions.length > 0 || event.outcome === "exception";
 }
 
+function stripUrlQuery(url: string): string {
+  const idx = url.search(/[?#]/);
+  return idx === -1 ? url : url.slice(0, idx);
+}
+
 function toPlatformEntry(event: TailEvent): PlatformLogEntry {
   return {
     v: 1,
@@ -82,7 +87,7 @@ function toPlatformEntry(event: TailEvent): PlatformLogEntry {
     ...(event.event?.request
       ? {
           request: {
-            url: event.event.request.url,
+            url: stripUrlQuery(event.event.request.url),
             method: event.event.request.method,
             ...(event.event.response ? { status: event.event.response.status } : {}),
           },
@@ -167,7 +172,7 @@ export default {
         ...(event.event?.request
           ? {
               request: {
-                url: event.event.request.url,
+                url: stripUrlQuery(event.event.request.url),
                 method: event.event.request.method,
                 ...(event.event.response ? { status: event.event.response.status } : {}),
               },

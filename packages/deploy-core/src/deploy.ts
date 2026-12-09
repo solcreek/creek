@@ -193,7 +193,7 @@ export function buildSpaWorker(indexHtmlContent: ArrayBuffer | undefined): {
     ? new TextDecoder().decode(new Uint8Array(indexHtmlContent))
     : "<html><body>Not found</body></html>";
 
-  const script = SPA_WORKER_SCRIPT.replace("__INDEX_HTML__", JSON.stringify(indexHtml));
+  const script = SPA_WORKER_SCRIPT.replace("__INDEX_HTML__", () => JSON.stringify(indexHtml));
 
   return {
     mainModule: "worker.mjs",

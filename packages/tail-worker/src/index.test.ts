@@ -312,4 +312,50 @@ describe("creek-tail handler", () => {
     expect(r2Puts).toHaveLength(1);
     expect(aePoints).toHaveLength(1);
   });
+
+  test("strips query strings and fragments from persisted request URLs", async () => {
+    await handler.tail(
+      [
+        makeTailEvent({
+          scriptName: "my-blog-acme",
+          event: {
+            request: {
+              url: "https://my-blog-acme.bycreek.com/callback?code=abc123#section",
+              method: "GET",
+              headers: {},
+            },
+            response: { status: 200 },
+          },
+        }),
+        makeTailEvent({
+          scriptName: "creek-dispatch",
+          outcome: "exception",
+          exceptions: [{ name: "Error", message: "boom", timestamp: 1700000000000 }],
+          event: {
+            request: {
+              url: "https://bycreek.com/login?next=/dashboard#top",
+              method: "GET",
+              headers: {},
+            },
+            response: { status: 500 },
+          },
+        }),
+      ],
+      env,
+    );
+
+    const tenantPut = r2Puts.find((p) => !p.key.startsWith("platform-logs/"));
+    const platformPut = r2Puts.find((p) => p.key.startsWith("platform-logs/"));
+    expect(tenantPut).toBeDefined();
+    expect(platformPut).toBeDefined();
+
+    const tenantEntry = JSON.parse(tenantPut!.body.trim());
+    expect(tenantEntry.request.url).toBe("https://my-blog-acme.bycreek.com/callback");
+
+    const platformEntry = JSON.parse(platformPut!.body.trim());
+    expect(platformEntry.request.url).toBe("https://bycreek.com/login");
+
+    const rtBody = JSON.parse(realtimePosts[0].body);
+    expect(rtBody.entry.request.url).toBe("https://my-blog-acme.bycreek.com/callback");
+  });
 });

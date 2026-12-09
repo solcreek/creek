@@ -398,4 +398,13 @@ describe("processResourceCleanupQueue", () => {
     expect(deletes).toEqual([]);
     expect(statuses()).toEqual(["cfh-1:failed"]);
   });
+
+  it("refuses to call Cloudflare when cfResourceId is malformed", async () => {
+    queue("d1", "bad/id", "creek-aaaa1111");
+
+    await processResourceCleanupQueue(testEnv.env);
+
+    expect(deletes).toEqual([]);
+    expect(statuses()).toEqual(["bad/id:failed"]);
+  });
 });
