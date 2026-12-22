@@ -13,9 +13,9 @@ Each command in the schema carries:
 
 Destructive: `deploy`, `rollback`, `init`, `env set`/`rm`, `domains rm`, `projects delete`, `db|storage|cache detach`/`delete`, `db shell`/`migrate`/`seed`, `restart`, `stop`.
 
-Non-interactive deploys need an explicit target: `--sandbox` (60-min
-preview) or `--prod` (permanent, requires sign-in). `--json` is
-auto-enabled when stdout is not a TTY; it does **not** skip the target gate.
+For Creek Cloud sign in before publishing. Use `--prod` only for an explicit production request. A CLI may still list `--sandbox` on installations where that service is disabled. If you see `sandbox_disabled`, stop. A local preview never needs a cloud deployment.
+
+`--json` is automatic for non-TTY output. It does not authorize publication.
 
 Project commands (`env`, `status`, `deployments`, `logs`, `metrics`,
 `domains`, `queue`, `rollback`, `db shell`/`db migrate`, `doctor --last`)
