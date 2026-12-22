@@ -3,12 +3,13 @@ import {
   writeFileSync,
   existsSync,
   mkdirSync,
-  openSync,
-  closeSync,
+  mkdtempSync,
+  readdirSync,
+  rmdirSync,
   renameSync,
   unlinkSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { homedir } from "node:os";
 import consola from "consola";
 import { isTTY, jsonOutput } from "./output.js";
@@ -70,30 +71,81 @@ export function readCliConfig(): CliConfig {
   }
 }
 
-/**
- * Serialize login and logout across CLI processes. The exclusive staging file
- * doubles as a lock. Readers see either the old config or the complete new one.
- * Recheck any preconditions inside the callback, before committing the write.
- */
+// Each contender publishes a non-empty directory in one rename. Its single
+// file identifies the writer and later holds the staged config. Never remove
+// a shared lock path recursively: a different writer may already own it.
+function releaseWriter(dir: string, owner: string) {
+  try {
+    unlinkSync(join(dir, owner));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  try {
+    rmdirSync(dir);
+  } catch (err) {
+    // Another contender may have replaced the now empty directory.
+    if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes((err as NodeJS.ErrnoException).code ?? ""))
+      throw err;
+  }
+}
+
+function recoverWriter(lock: string): boolean {
+  let entries;
+  try {
+    entries = readdirSync(lock);
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT";
+  }
+  if (!entries.length) {
+    // Crashed after committing the rename but before removing the directory.
+    try {
+      rmdirSync(lock);
+    } catch {
+      /* A competing writer may have acquired it. */
+    }
+    return true;
+  }
+  const [owner] = entries;
+  const match = /^writer-(\d+)-[a-zA-Z0-9_-]+$/.exec(owner);
+  if (entries.length !== 1 || !match) return false;
+  try {
+    process.kill(Number(match[1]), 0);
+    return false;
+  } catch (err) {
+    // EPERM, a reused PID or an unknown state cannot establish abandonment.
+    if ((err as NodeJS.ErrnoException).code !== "ESRCH") return false;
+    releaseWriter(lock, owner);
+    return true;
+  }
+}
+
+/** Recheck login/logout preconditions inside the lock and commit atomically. */
 export function writeCliConfig(update: CliConfig | (() => CliConfig | undefined)): boolean {
   mkdirSync(configDir(), { recursive: true, mode: 0o700 });
-  const file = configFile();
-  const lock = file + ".lock";
-  const fd = openSync(lock, "wx", 0o600);
-  let committed = false;
+  const lock = join(configDir(), "config-writer");
+  const pending = mkdtempSync(join(configDir(), `writer-${process.pid}-`));
+  const owner = basename(pending);
+  let dir = pending;
   try {
+    writeFileSync(join(pending, owner), "", { flag: "wx", mode: 0o600 });
     try {
-      const config = typeof update === "function" ? update() : update;
-      if (!config) return false;
-      writeFileSync(fd, JSON.stringify(config, null, 2));
-    } finally {
-      closeSync(fd);
+      renameSync(pending, lock);
+    } catch (err) {
+      if (!["ENOTEMPTY", "EEXIST", "EPERM"].includes((err as NodeJS.ErrnoException).code ?? ""))
+        throw err;
+      if (!recoverWriter(lock))
+        throw new Error("EEXIST: Creek config is locked by another writer", { cause: err });
+      renameSync(pending, lock);
     }
-    renameSync(lock, file);
-    committed = true;
+    dir = lock;
+    const config = typeof update === "function" ? update() : update;
+    if (!config) return false;
+    const staged = join(lock, owner);
+    writeFileSync(staged, JSON.stringify(config, null, 2), { flag: "r+" });
+    renameSync(staged, configFile());
     return true;
   } finally {
-    if (!committed) unlinkSync(lock);
+    releaseWriter(dir, owner);
   }
 }
 

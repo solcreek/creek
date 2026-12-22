@@ -24,12 +24,29 @@ export async function startAuthServer(dashboard = "https://app.creek.dev") {
       res.writeHead(410).end();
       return;
     }
-    if (url.pathname === "/ready" || post || req.method === "OPTIONS") {
-      if (req.headers.origin !== origin || (url.pathname !== "/ready" && returnedState !== state)) {
+    if (url.pathname === "/connect" && req.method === "GET") {
+      if (returnedState !== state) {
         res.writeHead(403).end();
         return;
       }
-      res.setHeader("Access-Control-Allow-Origin", origin);
+      res
+        .writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Referrer-Policy": "no-referrer",
+          "Content-Security-Policy":
+            "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
+        })
+        .end(connectionPage(origin));
+      return;
+    }
+
+    if (url.pathname === "/ready" || post || req.method === "OPTIONS") {
+      const localPost = post && req.headers.origin === `http://localhost:${port}`;
+      if (returnedState !== state || (!localPost && req.headers.origin !== origin)) {
+        res.writeHead(403).end();
+        return;
+      }
+      if (!localPost) res.setHeader("Access-Control-Allow-Origin", origin);
       if (req.method === "OPTIONS") {
         res.setHeader("Access-Control-Allow-Methods", "GET, POST");
         res.setHeader("Access-Control-Allow-Private-Network", "true");
@@ -37,7 +54,7 @@ export async function startAuthServer(dashboard = "https://app.creek.dev") {
         return;
       }
       if (url.pathname === "/ready") {
-        res.writeHead(200).end(state);
+        res.writeHead(204).end();
         return;
       }
     }
@@ -135,6 +152,28 @@ export async function startAuthServer(dashboard = "https://app.creek.dev") {
       server.close();
     },
   };
+}
+
+// WebKit can block a dashboard fetch to loopback. In a top-level local
+// tab the POST is same-origin. Only the original dashboard receives a port
+// and the API key never travels in the navigation URL.
+function connectionPage(dashboardOrigin: string) {
+  return `<!doctype html><meta charset="utf-8"><title>Creek CLI</title>
+<p>Connecting to Creek CLI. Keep this tab open.</p>
+<script>
+  const state = new URL(location.href).searchParams.get("state");
+  history.replaceState(null, "", "/connect");
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = async ({ data: key }) => {
+    port1.onmessage = null;
+    const received = await fetch("/callback?state=" + state, {
+      method: "POST", credentials: "omit", redirect: "error", body: new URLSearchParams({ key })
+    }).then(response => response.status === 204, () => false);
+    port1.postMessage(received);
+    document.querySelector("p").textContent = "Return to the dashboard and check your terminal.";
+  };
+  window.opener.postMessage(state, ${JSON.stringify(dashboardOrigin)}, [port2]);
+</script>`;
 }
 
 function escapeHtml(s: string): string {

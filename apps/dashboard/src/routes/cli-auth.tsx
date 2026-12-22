@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import { openCliTab } from "@/lib/cli-connection";
 import { authClient } from "@/lib/auth";
 import { Button } from "@solcreek/ui/components/button";
 
@@ -22,7 +23,7 @@ function expired(expiresAt: number | undefined) {
 }
 
 type KeyOutcome =
-  | { status: "review" }
+  | { status: "review" | "fallback" }
   | { status: "creating" }
   | { status: "done" }
   | { status: "error"; error: string };
@@ -37,7 +38,8 @@ function CliAuthPage() {
     !Number.isInteger(port) || port < 1 || port > 65535 || !/^[a-f0-9]{32}$/.test(state);
 
   useEffect(() => {
-    if (expiresAt === undefined || outcome.status !== "review") return;
+    if (expiresAt === undefined || (outcome.status !== "review" && outcome.status !== "fallback"))
+      return;
     const timer = setTimeout(
       () => {
         if (!startedRef.current) setOutcome({ status: "error", error: EXPIRED });
@@ -60,6 +62,8 @@ function CliAuthPage() {
 
   async function approve() {
     if (!session?.user || paramsMissing || startedRef.current) return;
+    const approvedUser = session.user.id;
+    const fallback = outcome.status === "fallback";
     startedRef.current = true;
     const fail = (error: string) => setOutcome({ status: "error", error });
     if (expired(expiresAt)) return fail(EXPIRED);
@@ -73,29 +77,49 @@ function CliAuthPage() {
       cache: "no-store",
       mode: legacy ? "no-cors" : "cors",
     } as const;
+    let tab: Awaited<ReturnType<typeof openCliTab>> | undefined;
     try {
-      // Old CLIs answer unknown paths with a 404 and no CORS headers. For
-      // those we can only confirm a listener is reachable.
-      const ready = await fetch(`${local}/ready`, {
-        ...options,
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!legacy && (!ready.ok || (await ready.text()) !== state))
-        return fail("Could not confirm this CLI request. Start sign-in again.");
+      if (fallback) {
+        if (!legacy) tab = await openCliTab(local, state);
+      } else {
+        // Released CLIs have no /ready endpoint. An opaque response only
+        // establishes reachability for those clients.
+        const ready = await fetch(legacy ? `${local}/ready` : `${local}/ready?state=${state}`, {
+          ...options,
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!legacy && ready.status !== 204)
+          return fail("Could not confirm this CLI request. Start sign-in again.");
+      }
     } catch {
-      return fail(
-        "Cannot reach the local CLI. Check browser permission for local connections and start sign-in again.",
-      );
+      if (fallback)
+        return fail("Cannot reach the local CLI. Check the terminal and start sign-in again.");
+      startedRef.current = false;
+      return setOutcome({ status: "fallback" });
     }
-    if (expired(expiresAt)) return fail(EXPIRED);
 
     let keyId: string | undefined;
+    let reason = "Could not connect to the CLI.";
     try {
+      if (expired(expiresAt)) return fail(EXPIRED);
       const result = await authClient.apiKey.create({ name: `CLI (${new Date().toISOString()})` });
       const key = result.data?.key;
       keyId = result.data?.id;
       if (!key || !keyId) throw new Error("Incomplete key response");
-      if (legacy) {
+      // The browser cookie may have changed after the user approved the
+      // displayed account. Better Auth returns the actual owner on the key.
+      if (!approvedUser || result.data?.referenceId !== approvedUser) {
+        reason = "The key owner does not match the approved account. Sign in again.";
+        throw new Error(reason);
+      }
+      if (expired(expiresAt)) throw new Error(EXPIRED);
+      if (tab) {
+        await tab.send(key);
+      } else if (legacy && fallback) {
+        // Released GET-only clients use their original top-level redirect
+        // when the browser blocks cross-origin loopback fetches.
+        window.location.assign(`${local}/callback?` + new URLSearchParams({ key, state }));
+      } else if (legacy) {
         // Legacy listeners accept only GET. Keep the dashboard open so a
         // connection failure can still trigger cleanup by key ID.
         await fetch(`${local}/callback?` + new URLSearchParams({ key, state }), {
@@ -103,7 +127,6 @@ function CliAuthPage() {
           signal: AbortSignal.timeout(5000),
         });
       } else {
-        if (expired(expiresAt)) throw new Error(EXPIRED);
         const response = await fetch(`${local}/callback?state=${state}`, {
           ...options,
           method: "POST",
@@ -116,9 +139,9 @@ function CliAuthPage() {
     } catch {
       if (!keyId) return fail(`Failed to create API key. ${CLEANUP}`);
       const deleted = await authClient.apiKey.delete({ keyId }).catch(() => null);
-      fail(
-        `Could not connect to the CLI. ${deleted?.data?.success ? "The unused key was revoked." : CLEANUP}`,
-      );
+      fail(`${reason} ${deleted?.data?.success ? "The unused key was revoked." : CLEANUP}`);
+    } finally {
+      tab?.close();
     }
   }
 
@@ -138,7 +161,7 @@ function CliAuthPage() {
           <p className="text-muted-foreground">Checking authentication...</p>
         )}
 
-        {status === "review" && (
+        {(status === "review" || status === "fallback") && (
           <div className="space-y-4">
             <h2 className="text-lg font-semibold">Connect this computer?</h2>
             <p className="text-sm break-words">
@@ -153,8 +176,20 @@ function CliAuthPage() {
               Continue only if you started this sign-in. Your browser may ask to connect to the
               local CLI. Close this tab to cancel.
             </p>
+            {status === "fallback" && (
+              <p className="text-sm">
+                Cannot reach the local CLI directly.{" "}
+                {expiresAt === undefined
+                  ? "Your CLI uses an older connection method. Only continue if your terminal is still waiting. If it fails, review API Keys and revoke the unused key."
+                  : "If your terminal is still waiting, open a local tab to finish connecting."}
+              </p>
+            )}
             <Button className="w-full" onClick={approve}>
-              Connect Creek CLI
+              {status === "fallback"
+                ? expiresAt === undefined
+                  ? "Continue with older CLI"
+                  : "Open local CLI tab"
+                : "Connect Creek CLI"}
             </Button>
           </div>
         )}

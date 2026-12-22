@@ -5,6 +5,7 @@ import { http, HttpResponse } from "msw";
 import { server } from "./mocks/server";
 import { renderDashboardApp } from "./render";
 import { Route } from "@/routes/cli-auth";
+import { openCliTab } from "@/lib/cli-connection";
 
 const Page = Route.options.component as ComponentType;
 afterEach(() => vi.restoreAllMocks());
@@ -24,7 +25,13 @@ function setup(port: number, expiresAt: number | null = Date.now() + 120_000) {
   vi.spyOn(Route, "useSearch").mockReturnValue({ port, state, expiresAt: expiresAt ?? undefined });
   const create = vi.fn();
   server.use(
-    http.get(local + "/ready", () => HttpResponse.text(state)),
+    http.get(
+      local + "/ready",
+      ({ request }) =>
+        new HttpResponse(null, {
+          status: new URL(request.url).searchParams.get("state") === state ? 204 : 403,
+        }),
+    ),
     http.post(api + "/create", () => {
       create();
       return HttpResponse.json({ error: "failed" }, { status: 400 });
@@ -71,12 +78,81 @@ it.each(["offline", "different request"])("refuses an inactive listener (%s)", a
   expect(create).not.toHaveBeenCalled();
 });
 
+it.each(["user-2", undefined])(
+  "withholds and revokes a key for an unapproved owner (%s)",
+  async (referenceId) => {
+    setup(4567);
+    const delivered = vi.fn();
+    const revoked = vi.fn();
+    server.use(
+      http.post(api + "/create", () =>
+        HttpResponse.json({ id: "switched", key: "fixture", referenceId }),
+      ),
+      http.post(local + "/callback", () => {
+        delivered();
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.post(api + "/delete", async ({ request }) => {
+        revoked(await request.json());
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Creek CLI" }));
+    expect(await screen.findByText(/does not match the approved account/)).toHaveTextContent(
+      "unused key was revoked",
+    );
+    expect(revoked).toHaveBeenCalledExactlyOnceWith({ keyId: "switched" });
+    expect(delivered).not.toHaveBeenCalled();
+  },
+);
+
+it("requires an explicit tab handoff and stops if the popup was blocked", async () => {
+  const create = setup(4567);
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  server.use(http.get(local + "/ready", () => HttpResponse.error()));
+  fireEvent.click(await screen.findByRole("button", { name: "Connect Creek CLI" }));
+  const fallback = await screen.findByRole("button", { name: "Open local CLI tab" });
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(fallback);
+  expect(await screen.findByText(/Check the terminal/)).toBeInTheDocument();
+  expect(open).toHaveBeenCalledWith(local + "/connect?state=" + state, "_blank");
+  expect(create).not.toHaveBeenCalled();
+});
+
+it("waits for the matching CLI tab and delivery receipt", async () => {
+  const tab = { close: vi.fn() } as unknown as Window;
+  vi.spyOn(window, "open").mockReturnValue(tab);
+  const pending = openCliTab(local, state);
+  const port = { postMessage: vi.fn(), close: vi.fn(), onmessage: vi.fn() };
+  const send = (origin: string, source: Window, data: string, channel: typeof port) => {
+    window.dispatchEvent(
+      Object.assign(new Event("message"), { origin, source, data, ports: [channel] }),
+    );
+  };
+  const other = { ...port, postMessage: vi.fn() };
+  send("https://other.example", tab, state, other);
+  send(local, window, state, other);
+  send(local, tab, "different", other);
+  send(local, tab, state, port);
+  const connection = await pending;
+  const receipt = connection.send("fixture");
+  expect(other.postMessage).not.toHaveBeenCalled();
+  expect(port.postMessage).toHaveBeenCalledExactlyOnceWith("fixture");
+  port.onmessage({ data: true });
+  await receipt;
+  connection.close();
+  expect(port.close).toHaveBeenCalledOnce();
+  expect(tab.close).toHaveBeenCalledOnce();
+});
+
 it("cleans up if an older GET-only CLI closes while the key is being created", async () => {
   setup(4567, null);
   const revoked = vi.fn();
   server.use(
     http.get(local + "/ready", () => new HttpResponse(null, { status: 404 })),
-    http.post(api + "/create", () => HttpResponse.json({ id: "legacy", key: "fixture" })),
+    http.post(api + "/create", () =>
+      HttpResponse.json({ id: "legacy", key: "fixture", referenceId: "user-1" }),
+    ),
     http.get(local + "/callback", () => HttpResponse.error()),
     http.post(api + "/delete", async ({ request }) => {
       revoked(await request.json());
@@ -93,7 +169,9 @@ it.each(["received", "failed", "unconfirmed"])("handles the CLI callback (%s)", 
   const delivered = vi.fn();
   const revoked = vi.fn();
   server.use(
-    http.post(api + "/create", () => HttpResponse.json({ id: "new-key", key: "fixture+key" })),
+    http.post(api + "/create", () =>
+      HttpResponse.json({ id: "new-key", key: "fixture+key", referenceId: "user-1" }),
+    ),
     http.post(local + "/callback", async ({ request }) => {
       const url = new URL(request.url);
       delivered(

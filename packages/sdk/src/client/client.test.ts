@@ -15,6 +15,19 @@ beforeEach(() => {
   mockFetch.mockReset();
 });
 
+test("browser verification and cleanup forward independent abort signals to fetch", async () => {
+  const client = new CreekClient("https://api.creek.dev", "fixture");
+  const verification = new AbortController();
+  const cleanup = new AbortController();
+  mockFetch
+    .mockResolvedValueOnce(jsonResponse(200, null))
+    .mockResolvedValueOnce(jsonResponse(200, { revoked: true, id: "id" }));
+  await client.getSession(verification.signal);
+  await client.revokeApiKeySelf(cleanup.signal);
+  expect(mockFetch.mock.calls[0][1].signal).toBe(verification.signal);
+  expect(mockFetch.mock.calls[1][1].signal).toBe(cleanup.signal);
+});
+
 function jsonResponse(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
     status,

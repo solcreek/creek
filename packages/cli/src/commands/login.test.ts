@@ -7,7 +7,7 @@ import { startAuthServer } from "../utils/auth-server.js";
 import { EventEmitter } from "node:events";
 import { spawn } from "node:child_process";
 import { CreekClient } from "@solcreek/sdk";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readCliConfig, writeCliConfig } from "../utils/config.js";
@@ -221,6 +221,46 @@ describe("creek login (non-TTY)", () => {
     expect(readCliConfig()).toEqual({ token: "later" });
   });
 
+  it("reclaims only an abandoned writer and rechecks the current config", () => {
+    writeCliConfig({ token: "committed" });
+    const lock = join(home, ".creek", "config-writer");
+    mkdirSync(lock);
+    writeFileSync(join(lock, "writer-12345-abandoned"), "partial");
+    const probe = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+      expect([pid, signal]).toEqual([12345, 0]);
+      throw Object.assign(new Error("not alive"), { code: "ESRCH" });
+    });
+    writeCliConfig(() => ({ ...readCliConfig(), apiUrl: "https://test.example" }));
+    expect(probe).toHaveBeenCalledOnce();
+    expect(readCliConfig()).toEqual({ token: "committed", apiUrl: "https://test.example" });
+    mkdirSync(lock);
+    writeFileSync(join(lock, "writer-12345-unknown"), "");
+    probe.mockImplementation(() => {
+      throw Object.assign(new Error(), { code: "EPERM" });
+    });
+    expect(() => writeCliConfig({ token: "unwanted" })).toThrow(/locked/);
+    expect(readCliConfig().token).toBe("committed");
+  });
+
+  it("uses independent deadlines when both verification and cleanup stall", async () => {
+    setup().waitForCallback.mockResolvedValue("crk_sk_live_Fixture");
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation(() => AbortSignal.abort(new Error("timed out")));
+    const stall = async (signal?: AbortSignal): Promise<never> => {
+      signal?.throwIfAborted();
+      throw new Error("missing signal");
+    };
+    const verify = vi.spyOn(CreekClient.prototype, "getSession").mockImplementation(stall);
+    const revoke = vi.mocked(CreekClient.prototype.revokeApiKeySelf).mockImplementation(stall);
+    const result = await run(loginCommand, { browser: true }, 1);
+    expect(result.cleanup).toBe("unconfirmed");
+    expect(timeout.mock.calls).toEqual([[15000], [15000]]);
+    expect(verify).toHaveBeenCalledWith(timeout.mock.results[0].value);
+    expect(revoke).toHaveBeenCalledWith(timeout.mock.results[1].value);
+    expect(readCliConfig().token).toBeUndefined();
+  });
+
   it("does not replace a sign-in saved during verification", async () => {
     const server = setup();
     server.waitForCallback.mockResolvedValue("crk_sk_live_LocalSignupExampleFixture");
@@ -245,6 +285,18 @@ describe("creek login (non-TTY)", () => {
     expect(info).toHaveBeenCalledWith(expect.stringContaining("creek login --headless"));
   });
 
+  it("warns a terminal user when a callback timeout leaves cleanup uncertain", async () => {
+    vi.spyOn(output, "resolveJsonMode").mockReturnValue(false);
+    vi.spyOn(consola, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(consola, "warn").mockImplementation(() => {});
+    setup().waitForCallback.mockRejectedValue(new Error("Login timed out after 2 minutes"));
+    await expect(loginCommand.run!({ args: { browser: true } } as never)).rejects.toMatchObject({
+      code: 1,
+    });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("https://app.creek.dev/api-keys"));
+    expect(CreekClient.prototype.revokeApiKeySelf).not.toHaveBeenCalled();
+  });
+
   it.each(["browser_open_failed", "login_timeout", "browser_login_failed"])(
     "closes the listener on %s",
     async (error) => {
@@ -259,7 +311,12 @@ describe("creek login (non-TTY)", () => {
         server.waitForCallback.mockRejectedValue(
           new Error(error === "login_timeout" ? "Login timed out after 2 minutes" : "Failed"),
         );
-      expect((await run(loginCommand, { browser: true }, 1)).error).toBe(error);
+      const result = await run(loginCommand, { browser: true }, 1);
+      expect(result.error).toBe(error);
+      if (error === "login_timeout") {
+        expect(result.cleanup).toBe("unconfirmed");
+        expect(result.message).toContain("https://app.creek.dev/api-keys");
+      }
       expect(server.close).toHaveBeenCalledOnce();
       expect(readCliConfig().token).toBeUndefined();
     },

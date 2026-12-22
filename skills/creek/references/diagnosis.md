@@ -73,7 +73,7 @@ Quick lookup when the user reports a specific error string verbatim.
 |-------|-----|
 | `not_authenticated` or `interactive_login_unsupported` | Check `creek whoami --json`. With user consent on the same desktop, use `creek login --browser --json` only when advertised. Otherwise the user runs `creek login` in a local terminal. For remote jobs use `CREEK_TOKEN` from the secret store. Recheck identity. |
 | `browser_login_unavailable` or "Invalid API key" | Stop and check the API and credential source. Never ask for a key in chat. |
-| `cleanup: "unconfirmed"` | Ask the user to review and revoke the unused CLI key on the issuing dashboard before retrying. |
+| `login_timeout` or `cleanup: "unconfirmed"` | Stop and ask the user to review API Keys on the issuing dashboard and revoke any unused CLI key before retrying. |
 | `confirmation_required` | Confirm the intended target. Use `--prod` only with explicit production approval. |
 | `sandbox_disabled` | Stop and offer a local preview. Never escalate to production. |
 | `no_project` on `env`/`status`/`deployments`/`logs`/… | Pass `--project <slug>` (`creek projects --json` lists them) or cd to a dir whose `creek.toml`, wrangler config or package.json names the project (`foundConfig` = a config without a name; the directory name is never used) |

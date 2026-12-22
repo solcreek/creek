@@ -122,6 +122,12 @@ export const loginCommand = defineCommand({
   },
 });
 
+const BROWSER_REQUEST_MS = 15_000;
+
+function cleanupWarning(apiUrl: string) {
+  return `Could not confirm cleanup. Review and revoke any unused CLI key at ${getDashboardUrl(apiUrl)}/api-keys before retrying.`;
+}
+
 interface BrowserLogin {
   apiUrl: string;
   firstLogin: boolean;
@@ -162,13 +168,15 @@ async function browserLogin(jsonMode: boolean, explicit = false) {
               : timeout
                 ? "login_timeout"
                 : "browser_login_failed",
+          ...(timeout ? { cleanup: "unconfirmed" } : {}),
           message: timeout
-            ? "Login timed out. Start sign-in again."
+            ? `Login timed out. ${cleanupWarning(apiUrl)}`
             : "Browser login failed. Run `creek login` in a local terminal.",
         },
         1,
       );
     consola.error(err instanceof Error ? err.message : "Browser login failed.");
+    if (timeout) consola.warn(cleanupWarning(apiUrl));
     consola.info("For a terminal without a browser, use `creek login --headless`.");
     process.exit(1);
   }
@@ -183,12 +191,12 @@ async function discardBrowserKey(
   error: string,
   reason: string,
 ): Promise<never> {
-  const result = client && (await revokeSelf(client));
+  const result = client && (await revokeSelf(client, AbortSignal.timeout(BROWSER_REQUEST_MS)));
   const cleanup = result?.ok ? (result.revoked ? "revoked" : "already_invalid") : "unconfirmed";
   const message =
     reason +
     (cleanup === "unconfirmed"
-      ? ` Could not confirm cleanup. Review and revoke the unused CLI key at ${getDashboardUrl(browser.apiUrl)}/api-keys before retrying.`
+      ? " " + cleanupWarning(browser.apiUrl)
       : " The unused CLI key is no longer active.");
   if (jsonMode) jsonOutput({ ok: false, error, message, cleanup }, 1);
   consola.error(message);
@@ -255,7 +263,9 @@ async function saveAndVerify(apiKey: string, jsonMode = false, browser?: Browser
 
   let session;
   try {
-    session = await client.getSession();
+    session = await client.getSession(
+      browser ? AbortSignal.timeout(BROWSER_REQUEST_MS) : undefined,
+    );
   } catch (err) {
     if (!browser) throw err;
     return discardBrowserKey(

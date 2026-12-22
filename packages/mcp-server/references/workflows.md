@@ -7,7 +7,7 @@ Build and test locally with the project's dev server or `creek dev`. Use sample 
 ## First sign-in and publication on Creek Cloud
 
 1. For a requested cloud operation, check `creek whoami --json`. If signed in, check the identity and permissions. Stop on invalid credentials or an unexpected `CREEK_TOKEN` override.
-2. For `not_authenticated` with no credential source, look for `login.command` equal to `creek login --browser --json`. On the user's desktop, explain that the CLI saves a full-access key locally. With their permission, launch that exact command once. The user signs up or signs in and approves access in their own browser. Otherwise ask the user to run `creek login` in a terminal on the same computer.
+2. For `not_authenticated` with no credential source, look for `login.command` equal to `creek login --browser --json`. On the user's desktop, explain that the CLI saves a full-access key locally. With their permission, launch that exact command once. The user signs up or signs in and approves access in their own browser. If the browser blocks the direct connection, the user can choose **Open local CLI tab** while the CLI is waiting. Stop on a timeout or unconfirmed cleanup and have the user review unused keys before retrying. Otherwise ask the user to run `creek login` in a terminal on the same computer.
 3. For remote agents and CI, configure `CREEK_TOKEN` through the runner's secret store. Never request keys or callback URLs in chat. Recheck `creek whoami --json` before resuming the original task.
 
 Only for an approved production release, check the project, target and `wouldDeploy` before publishing. Stop on `sandbox_disabled` and offer a local preview.

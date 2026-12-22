@@ -138,9 +138,9 @@ export type RevokeResult =
  * unknown — the state revoking asks for — so a success with revoked:
  * false). Everything else is unknown (mayHaveApplied).
  */
-export async function revokeSelf(client: CreekClient): Promise<RevokeResult> {
+export async function revokeSelf(client: CreekClient, signal?: AbortSignal): Promise<RevokeResult> {
   try {
-    const res = await client.revokeApiKeySelf();
+    const res = await client.revokeApiKeySelf(signal);
     return { ok: true, revoked: true, keyId: res.id };
   } catch (err) {
     if (err instanceof CreekAuthError) {
