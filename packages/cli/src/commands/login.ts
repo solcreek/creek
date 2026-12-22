@@ -1,8 +1,10 @@
 import { defineCommand } from "citty";
 import consola from "consola";
-import { execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { CreekClient } from "@solcreek/sdk";
 import {
+  DEFAULT_API_URL,
+  sameApiUrl,
   writeCliConfig,
   readCliConfig,
   getApiUrl,
@@ -14,25 +16,35 @@ import { startAuthServer } from "../utils/auth-server.js";
 import { globalArgs, resolveJsonMode, jsonOutput, isTTY } from "../utils/output.js";
 import {
   envOverrideWarning,
+  revokeSelf,
   diagnoseTokenFormat,
   isUnsendableTokenFormat,
 } from "../utils/api-key.js";
 
-function openBrowser(url: string): boolean {
+// Some Linux openers stay attached to the browser. Only a failed launch
+// competes with the callback. Never wait for a successful opener to exit.
+function openBrowser(url: string, onFailure: () => void) {
+  const cmd =
+    process.platform === "darwin"
+      ? "open"
+      : process.platform === "win32"
+        ? "rundll32.exe"
+        : "xdg-open";
   try {
-    const cmd =
-      process.platform === "darwin"
-        ? "open"
-        : process.platform === "win32"
-          ? "rundll32.exe"
-          : "xdg-open";
-    execFileSync(cmd, process.platform === "win32" ? ["url.dll,FileProtocolHandler", url] : [url], {
-      stdio: "ignore",
-      timeout: 10000,
+    const child = spawn(
+      cmd,
+      process.platform === "win32" ? ["url.dll,FileProtocolHandler", url] : [url],
+      {
+        stdio: "ignore",
+      },
+    );
+    child.once("error", onFailure);
+    child.once("exit", (code) => {
+      if (code !== 0) onFailure();
     });
-    return true;
+    child.unref();
   } catch {
-    return false;
+    onFailure();
   }
 }
 
@@ -110,49 +122,77 @@ export const loginCommand = defineCommand({
   },
 });
 
-/**
- * Default login: open browser → dashboard creates API key → redirect to localhost callback.
- */
+interface BrowserLogin {
+  apiUrl: string;
+  firstLogin: boolean;
+}
+
 async function browserLogin(jsonMode: boolean, explicit = false) {
+  // One issuer for the whole flow, even if the config changes while waiting.
+  const apiUrl = explicit ? DEFAULT_API_URL : getApiUrl();
+  const dashboard = getDashboardUrl(apiUrl);
   let server: Awaited<ReturnType<typeof startAuthServer>> | undefined;
   let key: string;
-  let openFailed = false;
+  const launchError = new Error("Could not open the local browser.");
   try {
-    server = await startAuthServer();
-    const authUrl = `${getDashboardUrl()}/cli-auth?port=${server.port}&state=${server.state}`;
+    server = await startAuthServer(dashboard);
+    const authUrl = `${dashboard}/cli-auth?port=${server.port}&state=${server.state}&expiresAt=${server.expiresAt}`;
     if (!jsonMode) {
       consola.info("Opening browser to authenticate...");
       consola.info(`If the browser doesn't open, visit: ${authUrl}`);
+      consola.start("Waiting for authentication...");
     }
-    if (!openBrowser(authUrl) && jsonMode) {
-      openFailed = true;
-      throw new Error("No local browser");
-    }
-    if (!jsonMode) consola.start("Waiting for authentication...");
-    key = await server.waitForCallback();
+    const launchFailed = new Promise<never>((_, reject) => {
+      openBrowser(authUrl, () => {
+        if (jsonMode) reject(launchError);
+        else consola.warn("Open the link above manually or use `creek login --headless`.");
+      });
+    });
+    key = await Promise.race([server.waitForCallback(), launchFailed]);
   } catch (err) {
     server?.close();
     const timeout = err instanceof Error && err.message.startsWith("Login timed out");
-    const message = timeout
-      ? "Login timed out. Start sign-in again."
-      : "Browser login failed. Run `creek login` in a local terminal.";
     if (jsonMode)
       jsonOutput(
         {
           ok: false,
-          error: openFailed
-            ? "browser_open_failed"
-            : timeout
-              ? "login_timeout"
-              : "browser_login_failed",
-          message,
+          error:
+            err === launchError
+              ? "browser_open_failed"
+              : timeout
+                ? "login_timeout"
+                : "browser_login_failed",
+          message: timeout
+            ? "Login timed out. Start sign-in again."
+            : "Browser login failed. Run `creek login` in a local terminal.",
         },
         1,
       );
-    consola.error(message);
+    consola.error(err instanceof Error ? err.message : "Browser login failed.");
+    consola.info("For a terminal without a browser, use `creek login --headless`.");
     process.exit(1);
   }
-  return saveAndVerify(key, jsonMode, explicit);
+  return saveAndVerify(key, jsonMode, { apiUrl, firstLogin: explicit });
+}
+
+/** The callback key is newly issued. Never revoke an existing user-supplied key. */
+async function discardBrowserKey(
+  browser: BrowserLogin,
+  client: CreekClient | undefined,
+  jsonMode: boolean,
+  error: string,
+  reason: string,
+): Promise<never> {
+  const result = client && (await revokeSelf(client));
+  const cleanup = result?.ok ? (result.revoked ? "revoked" : "already_invalid") : "unconfirmed";
+  const message =
+    reason +
+    (cleanup === "unconfirmed"
+      ? ` Could not confirm cleanup. Review and revoke the unused CLI key at ${getDashboardUrl(browser.apiUrl)}/api-keys before retrying.`
+      : " The unused CLI key is no longer active.");
+  if (jsonMode) jsonOutput({ ok: false, error, message, cleanup }, 1);
+  consola.error(message);
+  process.exit(1);
 }
 
 /**
@@ -178,9 +218,17 @@ async function headlessLogin() {
 /**
  * Validate key against API, save to config, print success.
  */
-async function saveAndVerify(apiKey: string, jsonMode = false, firstLogin = false) {
+async function saveAndVerify(apiKey: string, jsonMode = false, browser?: BrowserLogin) {
   const formatIssue = diagnoseTokenFormat(apiKey);
   if (isUnsendableTokenFormat(formatIssue)) {
+    if (browser)
+      return discardBrowserKey(
+        browser,
+        undefined,
+        jsonMode,
+        "invalid_token",
+        "Invalid callback key.",
+      );
     const message = `Invalid API key. ${formatIssue.message}`;
     if (jsonMode)
       jsonOutput(
@@ -197,21 +245,36 @@ async function saveAndVerify(apiKey: string, jsonMode = false, firstLogin = fals
     process.exit(1);
   }
   if (!jsonMode) consola.start("Verifying...");
-  // Do not send a browser callback to a different API or replace a key
-  // another process saved while the user was signing up.
-  function checkFirstLogin() {
-    if (!firstLogin || browserSignup()) return;
-    const message = "Credentials or API changed during login. Check creek whoami --json.";
-    if (jsonMode) jsonOutput({ ok: false, error: "browser_login_unavailable", message }, 1);
-    consola.error(message);
-    process.exit(1);
-  }
-  checkFirstLogin();
-  const apiUrl = getApiUrl();
+  const apiUrl = browser?.apiUrl ?? getApiUrl();
   const client = new CreekClient(apiUrl, apiKey);
-  const session = await client.getSession();
+  const canSave = () =>
+    !browser || (browser.firstLogin ? !!browserSignup() : sameApiUrl(apiUrl, getApiUrl()));
+  const changed = "Credentials or API changed during login. Check creek whoami --json.";
+  if (browser && !canSave())
+    return discardBrowserKey(browser, client, jsonMode, "browser_login_unavailable", changed);
 
+  let session;
+  try {
+    session = await client.getSession();
+  } catch (err) {
+    if (!browser) throw err;
+    return discardBrowserKey(
+      browser,
+      client,
+      jsonMode,
+      "browser_login_failed",
+      "Could not verify the CLI key.",
+    );
+  }
   if (!session?.user) {
+    if (browser)
+      return discardBrowserKey(
+        browser,
+        client,
+        jsonMode,
+        "invalid_token",
+        "The API refused the CLI key.",
+      );
     const message = formatIssue ? `Invalid API key. ${formatIssue.message}` : "Invalid API key";
     if (jsonMode)
       jsonOutput(
@@ -237,11 +300,24 @@ async function saveAndVerify(apiKey: string, jsonMode = false, firstLogin = fals
     process.exit(1);
   }
 
-  checkFirstLogin();
-  const config = readCliConfig();
-  // Bind the key to the API it was verified against: getToken() refuses
-  // to send it to any other (api_mismatch).
-  writeCliConfig({ ...config, token: apiKey, tokenApiUrl: apiUrl });
+  let saved;
+  try {
+    saved = writeCliConfig(() => {
+      if (!canSave()) return;
+      return { ...readCliConfig(), token: apiKey, tokenApiUrl: apiUrl };
+    });
+  } catch (err) {
+    if (!browser) throw err;
+    return discardBrowserKey(
+      browser,
+      client,
+      jsonMode,
+      "browser_login_failed",
+      "Could not save the CLI key. Check the local config and any running login.",
+    );
+  }
+  if (browser && !saved)
+    return discardBrowserKey(browser, client, jsonMode, "browser_login_unavailable", changed);
 
   // CREEK_TOKEN wins over the key just saved; say so instead of letting
   // every later command silently use another key.

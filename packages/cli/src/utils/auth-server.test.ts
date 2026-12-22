@@ -34,6 +34,29 @@ describe.skipIf(!process.env.TEST_NETWORK)("auth-server loopback", () => {
     }
   });
 
+  test("confirms readiness for the dashboard and acknowledges a POST only for its own request", async () => {
+    const { startAuthServer } = await import("./auth-server.js");
+    const { port, state, expiresAt, waitForCallback, close } = await startAuthServer();
+    const url = `http://localhost:${port}`;
+    const headers = { Origin: "https://app.creek.dev" };
+    try {
+      expect(expiresAt).toBeGreaterThan(Date.now());
+      expect(
+        (await fetch(url + "/ready", { headers: { Origin: "https://other.example" } })).status,
+      ).toBe(403);
+      const ready = await fetch(url + "/ready", { headers });
+      expect(ready.headers.get("access-control-allow-origin")).toBe(headers.Origin);
+      expect(await ready.text()).toBe(state);
+      const opts = { method: "POST", headers, body: new URLSearchParams({ key: "local+fixture" }) };
+      expect((await fetch(url + "/callback?state=wrong", opts)).status).toBe(403);
+      const result = await fetch(url + "/callback?state=" + state, opts);
+      expect(result.status).toBe(204);
+      expect(await waitForCallback()).toBe("local+fixture");
+    } finally {
+      close();
+    }
+  });
+
   test("rejects callback with mismatched state", async () => {
     const { startAuthServer } = await import("./auth-server.js");
     const { port, waitForCallback, close } = await startAuthServer();

@@ -1,9 +1,9 @@
-import { DEFAULT_API_URL, getApiUrl, getTokenSource } from "./config.js";
+import { DEFAULT_API_URL, getApiUrl, getTokenSource, sameApiUrl } from "./config.js";
 
 // Only advertise the local onboarding flow when it could actually save
 // the active credential. In particular, CREEK_TOKEN="" shadows a saved key.
 export function browserSignup() {
-  if (getTokenSource().source !== null || getApiUrl() !== DEFAULT_API_URL) return;
+  if (getTokenSource().source !== null || !sameApiUrl(getApiUrl(), DEFAULT_API_URL)) return;
   return {
     command: "creek login --browser --json",
     description:

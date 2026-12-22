@@ -1,4 +1,13 @@
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import {
+  readFileSync,
+  writeFileSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  closeSync,
+  renameSync,
+  unlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import consola from "consola";
@@ -61,12 +70,31 @@ export function readCliConfig(): CliConfig {
   }
 }
 
-export function writeCliConfig(config: CliConfig): void {
-  const dir = configDir();
-  if (!existsSync(dir)) {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
+/**
+ * Serialize login and logout across CLI processes. The exclusive staging file
+ * doubles as a lock. Readers see either the old config or the complete new one.
+ * Recheck any preconditions inside the callback, before committing the write.
+ */
+export function writeCliConfig(update: CliConfig | (() => CliConfig | undefined)): boolean {
+  mkdirSync(configDir(), { recursive: true, mode: 0o700 });
+  const file = configFile();
+  const lock = file + ".lock";
+  const fd = openSync(lock, "wx", 0o600);
+  let committed = false;
+  try {
+    try {
+      const config = typeof update === "function" ? update() : update;
+      if (!config) return false;
+      writeFileSync(fd, JSON.stringify(config, null, 2));
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(lock, file);
+    committed = true;
+    return true;
+  } finally {
+    if (!committed) unlinkSync(lock);
   }
-  writeFileSync(configFile(), JSON.stringify(config, null, 2), { mode: 0o600 });
 }
 
 /**
@@ -76,12 +104,12 @@ export function writeCliConfig(config: CliConfig): void {
  * Returns whether a key was removed.
  */
 export function clearCliToken(expected?: string): boolean {
-  const config = readCliConfig();
-  if (config.token === undefined) return false;
-  if (expected !== undefined && config.token !== expected) return false;
-  const { token: _token, tokenApiUrl: _url, ...rest } = config;
-  writeCliConfig(rest);
-  return true;
+  return writeCliConfig(() => {
+    const config = readCliConfig();
+    if (config.token === undefined || (expected !== undefined && config.token !== expected)) return;
+    const { token: _token, tokenApiUrl: _url, ...rest } = config;
+    return rest;
+  });
 }
 
 /** Where the API key in use comes from. */
@@ -232,8 +260,8 @@ export function getApiUrl(): string {
  *   https://api.creek.dev → https://app.creek.dev
  *   http://localhost:8787 → http://localhost:3000
  */
-export function getDashboardUrl(): string {
-  return getApiUrl().replace("api.", "app.").replace(":8787", ":3000");
+export function getDashboardUrl(apiUrl = getApiUrl()): string {
+  return apiUrl.replace("api.", "app.").replace(":8787", ":3000").replace(/\/+$/, "");
 }
 
 export function getSandboxApiUrl(): string {

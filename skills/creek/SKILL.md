@@ -22,8 +22,8 @@ Do not scrape human `--help`. `destructive: true` means running the command may 
 Build and preview locally until the user asks to publish. A request for a preview never authorizes a production release.
 
 1. Check `creek whoami --json`. Only `not_authenticated` with no existing credentials is a first sign-in. Stop on invalid credentials or a `CREEK_TOKEN` override.
-2. If the CLI advertises `login.command` as `creek login --browser --json` and you share the user's desktop, explain that connecting saves a CLI key locally. With their agreement, run that exact command once. The user signs up or signs in and approves in their browser. Do not operate the form or ask for credentials in chat.
-3. Older CLI or browser unavailable? The user runs `creek login` in a terminal on the same machine. In remote jobs, use the runner's secret store for `CREEK_TOKEN`. On timeout, stop and offer a fresh attempt.
+2. If the CLI advertises `login.command` as `creek login --browser --json` and you share the user's desktop, explain that connecting saves a key locally with the user’s full team permissions, including production deployment, deletion and any platform admin access. With their agreement, run that exact command once. The user signs up or signs in and approves in their browser. Do not operate the form or ask for credentials in chat.
+3. Older CLI or browser unavailable? The user runs `creek login` in a terminal on the same machine. In remote jobs, use the runner's secret store for `CREEK_TOKEN`. On timeout, stop. If cleanup is unconfirmed, have the user review and revoke the unused CLI key in the dashboard before retrying.
 4. Recheck `creek whoami --json`, then resume the original request with its original scope. Check project and permissions before a write.
 
 For an explicit production request:

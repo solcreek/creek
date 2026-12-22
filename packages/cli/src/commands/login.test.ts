@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import consola from "consola";
+import * as output from "../utils/output.js";
 import { loginCommand } from "./login.js";
 import { whoamiCommand } from "./whoami.js";
 import { startAuthServer } from "../utils/auth-server.js";
-import { execFileSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { spawn } from "node:child_process";
 import { CreekClient } from "@solcreek/sdk";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +15,7 @@ import { readCliConfig, writeCliConfig } from "../utils/config.js";
 vi.mock("../utils/auth-server.js", () => ({ startAuthServer: vi.fn() }));
 vi.mock("node:child_process", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:child_process")>()),
-  execFileSync: vi.fn(),
+  spawn: vi.fn(),
 }));
 
 class ExitSignal extends Error {
@@ -28,9 +31,17 @@ describe("creek login (non-TTY)", () => {
     stdout = "";
     home = mkdtempSync(join(tmpdir(), "creek-login-test-"));
     vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
     vi.stubEnv("CREEK_API_URL", undefined);
     vi.stubEnv("CREEK_TOKEN", undefined);
     vi.clearAllMocks();
+    vi.mocked(spawn).mockImplementation(
+      () => Object.assign(new EventEmitter(), { unref: vi.fn() }) as never,
+    );
+    vi.spyOn(CreekClient.prototype, "revokeApiKeySelf").mockResolvedValue({
+      revoked: true,
+      id: "fresh",
+    });
     vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
       throw new ExitSignal(code ?? 0);
     }) as never);
@@ -93,9 +104,10 @@ describe("creek login (non-TTY)", () => {
   const setup = () => {
     const server = {
       port: 4123,
+      expiresAt: Date.now() + 120000,
       state: "local-state",
       close: vi.fn(),
-      waitForCallback: vi.fn<() => Promise<string>>(),
+      waitForCallback: vi.fn(() => new Promise<string>(() => {})),
     };
     vi.mocked(startAuthServer).mockResolvedValueOnce(server);
     return server;
@@ -116,7 +128,8 @@ describe("creek login (non-TTY)", () => {
     } as never);
     const result = await run(loginCommand, { browser: true }, 0);
     expect(result).toMatchObject({ ok: true, saved: true, tokenSource: "config" });
-    expect(execFileSync).toHaveBeenCalledOnce();
+    expect(spawn).toHaveBeenCalledOnce();
+    expect(CreekClient.prototype.revokeApiKeySelf).not.toHaveBeenCalled();
     expect(readCliConfig()).toMatchObject({ token: key, tokenApiUrl: "https://api.creek.dev" });
     expect(stdout).not.toContain(key);
     expect(stdout).not.toContain(server.state);
@@ -135,6 +148,79 @@ describe("creek login (non-TTY)", () => {
     expect((await run(loginCommand, { browser: true }, 1)).error).toBe("browser_login_unavailable");
     expect(startAuthServer).not.toHaveBeenCalled();
   });
+  it("pins the issuer for equivalent Cloud URLs while the opener stays attached", async () => {
+    vi.stubEnv("CREEK_API_URL", "https://api.creek.dev:443/");
+    expect((await run(whoamiCommand, {}, 1)).login.command).toBe("creek login --browser --json");
+    const server = setup();
+    server.waitForCallback.mockResolvedValue("crk_sk_live_Fixture");
+    const session = vi.spyOn(CreekClient.prototype, "getSession").mockResolvedValue({
+      user: { name: "User", email: "a@example.test" },
+    } as never);
+    await run(loginCommand, { browser: true }, 0);
+    expect(vi.mocked(spawn).mock.calls[0][1]).toContain(
+      `https://app.creek.dev/cli-auth?port=4123&state=local-state&expiresAt=${server.expiresAt}`,
+    );
+    expect(session.mock.contexts[0]).toMatchObject({ baseUrl: "https://api.creek.dev" });
+    expect(readCliConfig().tokenApiUrl).toBe("https://api.creek.dev");
+  });
+
+  it("keeps the Cloud dashboard and revocation target pinned if the API changes during startup", async () => {
+    const server = setup();
+    server.waitForCallback.mockResolvedValue("crk_sk_live_Fixture");
+    vi.mocked(startAuthServer)
+      .mockReset()
+      .mockImplementationOnce(async () => {
+        writeCliConfig({ apiUrl: "https://other.example.test" });
+        return server;
+      });
+    const verify = vi.spyOn(CreekClient.prototype, "getSession").mockResolvedValue(null);
+    const result = await run(loginCommand, { browser: true }, 1);
+    expect(result).toMatchObject({ error: "browser_login_unavailable", cleanup: "revoked" });
+    expect(vi.mocked(spawn).mock.calls[0][1]).toContainEqual(
+      expect.stringMatching(/^https:\/\/app\.creek\.dev\/cli-auth\?/),
+    );
+    expect(verify).not.toHaveBeenCalled();
+    expect(vi.mocked(CreekClient.prototype.revokeApiKeySelf).mock.contexts[0]).toMatchObject({
+      baseUrl: "https://api.creek.dev",
+      token: "crk_sk_live_Fixture",
+    });
+    expect(readCliConfig()).toEqual({ apiUrl: "https://other.example.test" });
+  });
+
+  it("reports unconfirmed cleanup without disclosing callback data on a network failure", async () => {
+    const server = setup();
+    const key = "crk_sk_live_Fixture";
+    server.waitForCallback.mockResolvedValue(key);
+    vi.spyOn(CreekClient.prototype, "getSession").mockRejectedValue(new Error(key));
+    vi.mocked(CreekClient.prototype.revokeApiKeySelf).mockRejectedValue(new Error(key));
+    const result = await run(loginCommand, { browser: true }, 1);
+    expect(result).toMatchObject({ error: "browser_login_failed", cleanup: "unconfirmed" });
+    expect(result.message).toContain("https://app.creek.dev/api-keys");
+    expect(stdout).not.toContain(key);
+    expect(readCliConfig().token).toBeUndefined();
+  });
+
+  it("revokes a refused callback key without revoking user-supplied tokens", async () => {
+    setup().waitForCallback.mockResolvedValue("crk_sk_live_Fixture");
+    vi.spyOn(CreekClient.prototype, "getSession").mockResolvedValue(null);
+    expect((await run(loginCommand, { browser: true }, 1)).cleanup).toBe("revoked");
+    await run(loginCommand, { token: "crk_sk_live_Existing" }, 1);
+    expect(CreekClient.prototype.revokeApiKeySelf).toHaveBeenCalledOnce();
+  });
+
+  it("serializes competing writers and preserves the committed config if the update fails", () => {
+    writeCliConfig({ token: "initial" });
+    expect(() =>
+      writeCliConfig(() => {
+        writeCliConfig({ token: "competing" });
+        return { token: "unused" };
+      }),
+    ).toThrow(/EEXIST/);
+    expect(readCliConfig()).toEqual({ token: "initial" });
+    writeCliConfig({ token: "later" });
+    expect(readCliConfig()).toEqual({ token: "later" });
+  });
+
   it("does not replace a sign-in saved during verification", async () => {
     const server = setup();
     server.waitForCallback.mockResolvedValue("crk_sk_live_LocalSignupExampleFixture");
@@ -143,16 +229,31 @@ describe("creek login (non-TTY)", () => {
       return { user: { name: "User", email: "a@example.test" } } as never;
     });
     expect((await run(loginCommand, { browser: true }, 1)).error).toBe("browser_login_unavailable");
+    expect(CreekClient.prototype.revokeApiKeySelf).toHaveBeenCalledOnce();
     expect(readCliConfig().token).toBe("concurrent-login");
     expect(stdout).not.toContain("concurrent-login");
   });
+  it("reports listener diagnostics and the headless fallback in a terminal", async () => {
+    vi.spyOn(output, "resolveJsonMode").mockReturnValue(false);
+    const error = vi.spyOn(consola, "error").mockImplementation(() => {});
+    const info = vi.spyOn(consola, "info").mockImplementation(() => {});
+    vi.mocked(startAuthServer).mockRejectedValueOnce(new Error("Local listener unavailable"));
+    await expect(loginCommand.run!({ args: { browser: true } } as never)).rejects.toMatchObject({
+      code: 1,
+    });
+    expect(error).toHaveBeenCalledWith("Local listener unavailable");
+    expect(info).toHaveBeenCalledWith(expect.stringContaining("creek login --headless"));
+  });
+
   it.each(["browser_open_failed", "login_timeout", "browser_login_failed"])(
     "closes the listener on %s",
     async (error) => {
       const server = setup();
       if (error === "browser_open_failed")
-        vi.mocked(execFileSync).mockImplementationOnce(() => {
-          throw new Error("no display");
+        vi.mocked(spawn).mockImplementationOnce(() => {
+          const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
+          queueMicrotask(() => child.emit("error", new Error("no display")));
+          return child as never;
         });
       else
         server.waitForCallback.mockRejectedValue(

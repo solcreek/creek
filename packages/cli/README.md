@@ -70,11 +70,11 @@ Every command supports these flags:
 
 ## For AI Agents
 
-Read `creek whoami --json`. If it exits 1 with `not_authenticated` and advertises `login.command` as `creek login --browser --json`, a local agent can ask permission to start that command. The user completes signup or login and approves access in their own browser. The agent waits for a single JSON result. The CLI saves the verified key on that computer. Never paste passwords or keys into chat.
+Read `creek whoami --json`. If it exits 1 with `not_authenticated` and advertises `login.command` as `creek login --browser --json`, a local agent can ask permission to start that command. The user completes signup or login and approves access in their own browser. The agent waits for a single JSON result. The CLI saves the verified key on that computer with your full team permissions and any platform admin access. Never paste passwords or keys into chat.
 
 - Recheck `creek whoami --json` and resume the original task. Publishing requires a separate request for production.
 - A bare non-interactive `creek login` still fails immediately with `interactive_login_unsupported`. For older versions, run interactive `creek login` in your terminal.
-- For `browser_open_failed` or `login_timeout`, start a fresh attempt from a local terminal. The callback expires after two minutes.
+- For `browser_open_failed` or `login_timeout`, start a fresh attempt from a local terminal. The callback expires after two minutes. Allow the dashboard to reach the local CLI when prompted. If an error reports `cleanup: "unconfirmed"`, review API Keys on the issuing dashboard and revoke the unused CLI key before retrying.
 - For CI or remote sessions, use the protected environment's `CREEK_TOKEN`. It overrides local authentication even when empty.
 
 ### MCP Server
