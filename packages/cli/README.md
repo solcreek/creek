@@ -73,10 +73,11 @@ Every command supports these flags:
 Read `creek whoami --json`. If it exits 1 with `not_authenticated` and advertises `login.command` as `creek login --browser --json`, a local agent can ask permission to start that command. The user completes signup or login and approves access in their own browser. The agent waits for a single JSON result. The CLI saves the verified key on that computer with your full team permissions and any platform admin access. Never paste passwords or keys into chat.
 
 - If the dashboard cannot confirm delivery, check the CLI result and compare `key.name` in `creek whoami --json` with the displayed key name. Revoke only a confirmed unused key.
-- On `cli_config_unreadable`, stop and check the permissions and JSON in `~/.creek/config.json` locally. Never paste the file in chat.
+- On `cli_config_unreadable`, stop. Check locally that `~/.creek/config.json` is a readable regular file with valid JSON. The CLI refuses symlinks so login and logout cannot replace the link and leave the managed key behind. Never paste the file in chat. When the config is unreadable, using `CREEK_TOKEN` for API requests also requires an explicit `CREEK_API_URL`.
 - Recheck `creek whoami --json` and resume the original task. Publishing requires a separate request for production.
 - A bare non-interactive `creek login` still fails immediately with `interactive_login_unsupported`. For older versions, run interactive `creek login` in your terminal.
-- The callback expires after two minutes. If the browser blocks the direct connection, choose **Open local CLI tab** while the terminal is waiting. With an older CLI, **Continue with older CLI** uses the original browser redirect.
+- The callback expires after two minutes. If the browser blocks the direct connection, choose **Open local CLI tab** while the terminal is waiting.
+- If the browser shows **Continue with older CLI**, prefer updating the CLI and restarting sign-in. Only the user should approve that fallback. It sends the key in a URL and cannot verify the local listener.
 - Verification and cleanup each have a separate 15-second deadline. On `login_timeout` or `cleanup: "unconfirmed"`, check API Keys on the issuing dashboard and revoke any unused CLI key before retrying. For `browser_open_failed`, start a fresh attempt from a local terminal.
 - For CI or remote sessions, use the protected environment's `CREEK_TOKEN`. It overrides local authentication even when empty.
 

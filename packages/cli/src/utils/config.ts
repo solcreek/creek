@@ -61,32 +61,35 @@ export function getConfigDir(): string {
   return configDir();
 }
 
+const CONFIG_ERROR =
+  "Cannot read ~/.creek/config.json. Check that it is a regular file (no symlinks) with readable permissions and valid JSON. Keep its contents private.";
+
+// Return false only for a missing file. Atomic rename would replace a
+// symlink itself and leave the managed key behind.
+// Apply the same policy when loading and just before committing a write.
+function checkConfigFile(file: string): boolean {
+  const entry = lstatSync(file, { throwIfNoEntry: false });
+  if (!entry) return false;
+  if (!entry.isFile()) throw new Error(CONFIG_ERROR);
+  return true;
+}
+
 // Only a missing file means an empty config. Never expose parser diagnostics
 // to an agent: they may include the stored credential.
 function loadCliConfig(): CliConfig | null {
   const file = configFile();
   try {
+    if (!checkConfigFile(file)) return {};
     const value = JSON.parse(readFileSync(file, "utf8"));
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     for (const field of ["token", "tokenApiUrl", "apiUrl"]) {
       if (field in value && typeof value[field] !== "string") return null;
     }
     return value;
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-      // A dangling link is an existing config too.
-      try {
-        if (!lstatSync(file, { throwIfNoEntry: false })) return {};
-      } catch {
-        return null;
-      }
-    }
+  } catch {
     return null;
   }
 }
-
-const CONFIG_ERROR =
-  "Cannot read ~/.creek/config.json. Check its permissions and JSON format before signing in. Keep its contents private.";
 
 export function exitUnreadableConfig(jsonMode: boolean): never {
   if (jsonMode)
@@ -176,7 +179,9 @@ export function writeCliConfig(update: CliConfig | (() => CliConfig | undefined)
     if (!config) return false;
     const staged = join(lock, owner);
     writeFileSync(staged, JSON.stringify(config, null, 2), { flag: "r+" });
-    renameSync(staged, configFile());
+    const file = configFile();
+    checkConfigFile(file);
+    renameSync(staged, file);
     return true;
   } finally {
     releaseWriter(dir, owner);
@@ -240,7 +245,7 @@ export function getTokenInfo(config = loadCliConfig()): TokenInfo {
     savedToken: stored,
     savedApiUrl,
     savedKeyUnbound: Boolean(stored) && !config?.tokenApiUrl,
-    savedKeyApiMismatch: savedApiUrl !== undefined && !sameApiUrl(savedApiUrl, apiUrlFor(config)),
+    savedKeyApiMismatch: savedApiUrl !== undefined && !isCurrentApiUrl(savedApiUrl, config),
   };
   const env = process.env.CREEK_TOKEN;
   if (env !== undefined) {
@@ -272,7 +277,7 @@ export function canStartBrowserLogin(config = loadCliConfig()): boolean {
   return (
     config !== null &&
     getTokenInfo(config).source === null &&
-    sameApiUrl(apiUrlFor(config), DEFAULT_API_URL)
+    isCurrentApiUrl(DEFAULT_API_URL, config)
   );
 }
 
@@ -348,12 +353,24 @@ export function isSignedIn(): boolean {
   return Boolean(loadCliConfig()?.token);
 }
 
-function apiUrlFor(config: CliConfig | null): string {
-  return process.env.CREEK_API_URL ?? config?.apiUrl ?? DEFAULT_API_URL;
+function apiUrlFor(config: CliConfig): string {
+  return process.env.CREEK_API_URL ?? config.apiUrl ?? DEFAULT_API_URL;
+}
+
+// A browser login must still be able to discard a newly issued key if the
+// config becomes unreadable while the user is away from the terminal.
+export function isCurrentApiUrl(apiUrl: string, config = loadCliConfig()): boolean {
+  return config !== null && sameApiUrl(apiUrlFor(config), apiUrl);
 }
 
 export function getApiUrl(): string {
-  return apiUrlFor(loadCliConfig());
+  // An unreadable config may select another server. Never guess the
+  // destination for CREEK_TOKEN when that selection is unknown.
+  const override = process.env.CREEK_API_URL;
+  if (override?.trim()) return override;
+  const config = loadCliConfig();
+  if (!config) exitUnreadableConfig(process.argv.includes("--json") || !isTTY);
+  return apiUrlFor(config);
 }
 
 /**

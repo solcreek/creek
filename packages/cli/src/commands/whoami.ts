@@ -25,7 +25,8 @@ export const whoamiCommand = defineCommand({
   async run({ args }) {
     const jsonMode = resolveJsonMode(args);
     const info = getTokenInfo();
-    if (info.configUnreadable && !info.token) exitUnreadableConfig(jsonMode);
+    if (info.configUnreadable && (!info.token || !process.env.CREEK_API_URL?.trim()))
+      exitUnreadableConfig(jsonMode);
     const token = info.token;
     const warning = envOverrideWarning(info);
 

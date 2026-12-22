@@ -7,7 +7,15 @@ import { startAuthServer } from "../utils/auth-server.js";
 import { EventEmitter } from "node:events";
 import { spawn } from "node:child_process";
 import { CreekClient } from "@solcreek/sdk";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readCliConfig, writeCliConfig } from "../utils/config.js";
@@ -250,6 +258,19 @@ describe("creek login (non-TTY)", () => {
     expect((await run(loginCommand, { browser: true }, 1)).cleanup).toBe("revoked");
     await run(loginCommand, { token: "crk_sk_live_Existing" }, 1);
     expect(CreekClient.prototype.revokeApiKeySelf).toHaveBeenCalledOnce();
+  });
+
+  it("preserves a dangling symlink even if it appears during a locked update", async () => {
+    const path = join(home, ".creek", "config.json");
+    expect(() =>
+      writeCliConfig(() => {
+        symlinkSync(join(home, "managed.json"), path);
+        return { token: "fixture" };
+      }),
+    ).toThrow(/config.json/);
+    expect((await run(loginCommand, { browser: true }, 1)).error).toBe("cli_config_unreadable");
+    expect(startAuthServer).not.toHaveBeenCalled();
+    expect(lstatSync(path).isSymbolicLink()).toBe(true);
   });
 
   it("serializes competing writers and preserves the committed config if the update fails", () => {

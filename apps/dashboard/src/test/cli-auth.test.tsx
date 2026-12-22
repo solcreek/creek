@@ -145,23 +145,36 @@ it("waits for the matching CLI tab and delivery receipt", async () => {
   expect(tab.close).toHaveBeenCalledOnce();
 });
 
-it("leaves the key intact when a legacy callback receipt is lost", async () => {
-  setup(4567, null);
-  const revoked = vi.fn();
+it("requires explicit older CLI consent before issuing a key without expiresAt", async () => {
+  const create = setup(4567, null);
+  const ready = vi.fn();
   server.use(
-    http.get(local + "/ready", () => new HttpResponse(null, { status: 404 })),
-    http.post(api + "/create", () =>
-      HttpResponse.json({ id: "legacy", key: "fixture", referenceId: "user-1" }),
-    ),
-    http.get(local + "/callback", () => HttpResponse.error()),
-    http.post(api + "/delete", async ({ request }) => {
-      revoked(await request.json());
-      return HttpResponse.json({ success: true });
+    http.get(local + "/ready", () => {
+      ready();
+      return new HttpResponse(null, { status: 404 });
     }),
   );
   fireEvent.click(await screen.findByRole("button", { name: "Connect Creek CLI" }));
-  expect(await screen.findByText(/could not confirm delivery/i)).toBeInTheDocument();
-  expect(revoked).not.toHaveBeenCalled();
+  const confirm = await screen.findByRole("button", { name: "Continue with older CLI" });
+  expect(screen.getByText(/cannot verify/i)).toHaveTextContent(/key in the URL/i);
+  expect(ready).not.toHaveBeenCalled();
+  expect(create).not.toHaveBeenCalled();
+  fireEvent.click(confirm);
+  expect(await screen.findByText(/Failed to create API key/)).toBeInTheDocument();
+  expect(create).toHaveBeenCalledOnce();
+  expect(ready).not.toHaveBeenCalled();
+});
+
+it("resets the older CLI confirmation when the login request changes", async () => {
+  const search = vi.spyOn(Route, "useSearch");
+  search.mockReturnValue({ port: 4567, state, expiresAt: undefined });
+  const page = render(<Page />);
+  fireEvent.click(await screen.findByRole("button", { name: "Connect Creek CLI" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("localhost:4567");
+  search.mockReturnValue({ port: 6789, state, expiresAt: undefined });
+  page.rerender(<Page />);
+  expect(await screen.findByRole("button", { name: "Connect Creek CLI" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Continue with older CLI" })).not.toBeInTheDocument();
 });
 
 it.each(["received", "lost response", "unexpected status"])(

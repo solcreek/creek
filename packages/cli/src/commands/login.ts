@@ -6,7 +6,7 @@ import {
   DEFAULT_API_URL,
   canStartBrowserLogin,
   exitUnreadableConfig,
-  sameApiUrl,
+  isCurrentApiUrl,
   writeCliConfig,
   readCliConfig,
   getApiUrl,
@@ -260,7 +260,7 @@ async function saveAndVerify(apiKey: string, jsonMode = false, browser?: Browser
   const client = new CreekClient(apiUrl, apiKey);
   const canSave = (config?: ReturnType<typeof readCliConfig>) =>
     !browser ||
-    (browser.firstLogin ? canStartBrowserLogin(config) : sameApiUrl(apiUrl, getApiUrl()));
+    (browser.firstLogin ? canStartBrowserLogin(config) : isCurrentApiUrl(apiUrl, config));
   const changed = "Credentials or API changed during login. Check creek whoami --json.";
   if (browser && !canSave())
     return discardBrowserKey(browser, client, jsonMode, "browser_login_unavailable", changed);

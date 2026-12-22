@@ -30,7 +30,12 @@ type KeyOutcome =
   | { status: "error"; error: string };
 
 function CliAuthPage() {
-  const { port, state, expiresAt } = Route.useSearch();
+  const request = Route.useSearch();
+  const { port, state, expiresAt } = request;
+  return <CliAuthRequest key={[port, state, expiresAt].join(":")} {...request} />;
+}
+
+function CliAuthRequest({ port, state, expiresAt }: ReturnType<typeof Route.useSearch>) {
   const { data: session, isPending } = authClient.useSession();
   const [outcome, setOutcome] = useState<KeyOutcome>({ status: "review" });
   // Create the key at most once, even if the session object is refreshed.
@@ -65,31 +70,31 @@ function CliAuthPage() {
     if (!session?.user || paramsMissing || startedRef.current) return;
     const approvedUser = session.user.id;
     const fallback = outcome.status === "fallback";
+    const legacy = expiresAt === undefined;
+    // Released CLIs cannot prove readiness. Never mint a key for them
+    // until the user has reviewed the separate older-CLI warning.
+    if (legacy && !fallback) return setOutcome({ status: "fallback" });
     startedRef.current = true;
     const fail = (error: string) => setOutcome({ status: "error", error });
     if (expired(expiresAt)) return fail(EXPIRED);
     setOutcome({ status: "creating" });
     const local = `http://localhost:${port}`;
-    const legacy = expiresAt === undefined;
     const options = {
       credentials: "omit",
-      // Fetch only permits "follow" for opaque legacy responses.
-      redirect: legacy ? "follow" : "error",
+      redirect: "error",
       cache: "no-store",
-      mode: legacy ? "no-cors" : "cors",
+      mode: "cors",
     } as const;
     let tab: Awaited<ReturnType<typeof openCliTab>> | undefined;
     try {
       if (fallback) {
         if (!legacy) tab = await openCliTab(local, state);
       } else {
-        // Released CLIs have no /ready endpoint. An opaque response only
-        // establishes reachability for those clients.
-        const ready = await fetch(legacy ? `${local}/ready` : `${local}/ready?state=${state}`, {
+        const ready = await fetch(`${local}/ready?state=${state}`, {
           ...options,
           signal: AbortSignal.timeout(5000),
         });
-        if (!legacy && ready.status !== 204)
+        if (ready.status !== 204)
           return fail("Could not confirm this CLI request. Start sign-in again.");
       }
     } catch {
@@ -121,16 +126,9 @@ function CliAuthPage() {
       handoffStarted = true;
       if (tab) {
         await tab.send(key);
-      } else if (legacy && fallback) {
-        // Released GET-only clients use their original top-level redirect
-        // when the browser blocks cross-origin loopback fetches.
-        window.location.assign(`${local}/callback?` + new URLSearchParams({ key, state }));
       } else if (legacy) {
-        // Legacy listeners accept only GET and return an opaque response.
-        await fetch(`${local}/callback?` + new URLSearchParams({ key, state }), {
-          ...options,
-          signal: AbortSignal.timeout(5000),
-        });
+        // The user explicitly approved the GET-only redirect above.
+        window.location.assign(`${local}/callback?` + new URLSearchParams({ key, state }));
       } else {
         const response = await fetch(`${local}/callback?state=${state}`, {
           ...options,
@@ -183,14 +181,24 @@ function CliAuthPage() {
               local CLI. Close this tab to cancel.
             </p>
             {status === "fallback" && (
-              <p className="text-sm">
-                Cannot reach the local CLI directly.{" "}
-                {expiresAt === undefined
-                  ? "Your CLI uses an older connection method. Only continue if your terminal is still waiting. If it fails, review API Keys and revoke the unused key."
-                  : "If your terminal is still waiting, open a local tab to finish connecting."}
+              <p role="alert" className="text-sm">
+                {expiresAt === undefined ? (
+                  <>
+                    We cannot verify that the older CLI is listening on localhost:{port}. Continuing
+                    sends your full-access key in the URL, which may be logged. Update the CLI and
+                    restart sign-in for a safer connection. Only continue if your own terminal is
+                    still waiting for this sign-in. If it fails, review API Keys and revoke any
+                    unused CLI key.
+                  </>
+                ) : (
+                  <>
+                    Cannot reach the local CLI directly. If your terminal is still waiting, open a
+                    local tab to finish connecting.
+                  </>
+                )}
               </p>
             )}
-            <Button className="w-full" onClick={approve}>
+            <Button key={status} className="w-full" onClick={approve}>
               {status === "fallback"
                 ? expiresAt === undefined
                   ? "Continue with older CLI"
