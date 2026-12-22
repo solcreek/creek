@@ -14,6 +14,7 @@ export const Route = createFileRoute("/cli-auth")({
 const MISSING_PARAMS_ERROR = "Missing port or state parameter. Please run `creek login` again.";
 
 type KeyOutcome =
+  | { status: "review" }
   | { status: "creating" }
   | { status: "redirecting" }
   | { status: "done" }
@@ -22,23 +23,27 @@ type KeyOutcome =
 function CliAuthPage() {
   const { port, state } = Route.useSearch();
   const { data: session, isPending } = authClient.useSession();
-  const [outcome, setOutcome] = useState<KeyOutcome>({ status: "creating" });
+  const [outcome, setOutcome] = useState<KeyOutcome>({ status: "review" });
   // Create the key at most once, even if the session object is refreshed.
   const startedRef = useRef(false);
-  const paramsMissing = !port || !state;
+  const paramsMissing = !Number.isInteger(port) || port < 1 || port > 65535 || !state;
 
   useEffect(() => {
-    if (isPending) return;
+    if (isPending || paramsMissing) return;
 
     if (!session?.user) {
       // Not logged in — the login page will handle it
       // Redirect to login with a return URL back here
-      window.location.href = `/login?redirect=${encodeURIComponent(`/cli-auth?port=${port}&state=${state}`)}`;
+      const query = new URLSearchParams({ port: String(port), state });
+      window.location.href = `/login?redirect=${encodeURIComponent(`/cli-auth?${query}`)}`;
       return;
     }
+  }, [session, isPending, port, state, paramsMissing]);
 
-    if (paramsMissing || startedRef.current) return;
+  function approve() {
+    if (!session?.user || paramsMissing || startedRef.current) return;
     startedRef.current = true;
+    setOutcome({ status: "creating" });
 
     // User is authenticated — create API key and redirect to CLI
     authClient.apiKey
@@ -64,10 +69,13 @@ function CliAuthPage() {
           error: err instanceof Error ? err.message : "Failed to create API key",
         });
       });
-  }, [session, isPending, port, state, paramsMissing]);
+  }
 
-  const status =
-    isPending || !session?.user ? "checking" : paramsMissing ? "error" : outcome.status;
+  const status = paramsMissing
+    ? "error"
+    : isPending || !session?.user
+      ? "checking"
+      : outcome.status;
   const error = paramsMissing
     ? MISSING_PARAMS_ERROR
     : outcome.status === "error"
@@ -83,15 +91,34 @@ function CliAuthPage() {
           <p className="text-muted-foreground">Checking authentication...</p>
         )}
 
+        {status === "review" && (
+          <div className="space-y-4">
+            <h2 className="text-lg font-semibold">Connect this computer?</h2>
+            <p className="text-sm break-words">
+              Signed in as <strong>{session?.user.email}</strong>
+            </p>
+            <p className="text-sm text-muted-foreground">
+              Creek will save an API key on this computer. The CLI and local agents using it can
+              manage projects and data across your teams.
+            </p>
+            <p className="text-sm">
+              Continue only if you started this sign-in. You can close this tab to cancel.
+            </p>
+            <Button className="w-full" onClick={approve}>
+              Connect Creek CLI
+            </Button>
+          </div>
+        )}
+
         {status === "creating" && <p className="text-muted-foreground">Creating API key...</p>}
 
         {status === "redirecting" && <p className="text-muted-foreground">Redirecting to CLI...</p>}
 
         {status === "done" && (
           <div className="space-y-2">
-            <p className="text-success-foreground">Authenticated!</p>
+            <p className="text-success-foreground">Check your terminal or agent</p>
             <p className="text-sm text-muted-foreground">
-              You can close this window and return to the terminal.
+              If the connection timed out, start sign-in again.
             </p>
           </div>
         )}

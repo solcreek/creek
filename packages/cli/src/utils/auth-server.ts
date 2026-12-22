@@ -54,7 +54,12 @@ export async function startAuthServer(): Promise<{
       }
 
       res.writeHead(200, { "Content-Type": "text/html" });
-      res.end(htmlPage("Authenticated!", "You can close this window and return to the terminal."));
+      res.end(
+        htmlPage(
+          "Return to your terminal or agent",
+          "Creek CLI will verify the connection. You can close this tab.",
+        ),
+      );
 
       resolveCallback(key);
       setTimeout(() => server.close(), 500);

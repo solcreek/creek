@@ -9,6 +9,7 @@ import {
   getDashboardUrl,
   getTokenInfo,
 } from "../utils/config.js";
+import { browserSignup } from "../utils/browser-signup.js";
 import { startAuthServer } from "../utils/auth-server.js";
 import { globalArgs, resolveJsonMode, jsonOutput, isTTY } from "../utils/output.js";
 import {
@@ -17,13 +18,21 @@ import {
   isUnsendableTokenFormat,
 } from "../utils/api-key.js";
 
-function openBrowser(url: string): void {
+function openBrowser(url: string): boolean {
   try {
     const cmd =
-      process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
-    execFileSync(cmd, [url], { stdio: "ignore" });
+      process.platform === "darwin"
+        ? "open"
+        : process.platform === "win32"
+          ? "rundll32.exe"
+          : "xdg-open";
+    execFileSync(cmd, process.platform === "win32" ? ["url.dll,FileProtocolHandler", url] : [url], {
+      stdio: "ignore",
+      timeout: 10000,
+    });
+    return true;
   } catch {
-    // Browser open failed — user will need to copy the URL manually
+    return false;
   }
 }
 
@@ -38,6 +47,12 @@ export const loginCommand = defineCommand({
       description: "API key (for CI/CD, skips interactive prompt)",
       required: false,
     },
+    browser: {
+      type: "boolean",
+      description:
+        "Open the local browser for first-time Creek Cloud signup or login, even without a TTY. Requires user approval.",
+      default: false,
+    },
     headless: {
       type: "boolean",
       description: "Use headless mode (paste API key manually, for SSH/remote)",
@@ -48,6 +63,17 @@ export const loginCommand = defineCommand({
   async run({ args }) {
     const jsonMode = resolveJsonMode(args);
 
+    if (args.browser) {
+      if (args.token !== undefined || args.headless || !browserSignup()) {
+        const message =
+          "Use --browser alone for first sign-in to Creek Cloud. Check existing credentials and CREEK_TOKEN with creek whoami --json first.";
+        if (jsonMode) jsonOutput({ ok: false, error: "browser_login_unavailable", message }, 1);
+        consola.error(message);
+        process.exit(1);
+      }
+      return browserLogin(jsonMode, true);
+    }
+
     // Mode 1: --token (CI/CD / agents)
     if (args.token) {
       return await saveAndVerify(args.token, jsonMode);
@@ -56,15 +82,20 @@ export const loginCommand = defineCommand({
     // Browser and --headless both block on a human. Non-TTY (agents, CI)
     // would hang on the localhost callback or a prompt — fail immediately.
     if (!isTTY) {
+      const login = browserSignup();
       const message =
-        "Non-interactive login requires --token <KEY>. Browser and --headless prompts hang in agents/CI.";
+        "Run `creek login` in your terminal to sign up or sign in. For CI, configure CREEK_TOKEN in the secret store. Never paste a key into chat.";
       if (jsonMode)
-        jsonOutput({ ok: false, error: "interactive_login_unsupported", message }, 1, [
+        jsonOutput(
           {
-            command: "creek login --token <KEY> --json",
-            description: "Authenticate with an API key",
+            ok: false,
+            error: "interactive_login_unsupported",
+            message,
+            ...(login ? { login } : {}),
           },
-        ]);
+          1,
+          login ? [login] : undefined,
+        );
       consola.error(message);
       process.exit(1);
     }
@@ -75,34 +106,53 @@ export const loginCommand = defineCommand({
     }
 
     // Mode 3: Default — localhost redirect (best UX)
-    return await browserLogin();
+    return await browserLogin(jsonMode);
   },
 });
 
 /**
  * Default login: open browser → dashboard creates API key → redirect to localhost callback.
  */
-async function browserLogin() {
-  const { port, state, waitForCallback, close } = await startAuthServer();
-  const dashboardUrl = getDashboardUrl();
-  const authUrl = `${dashboardUrl}/cli-auth?port=${port}&state=${state}`;
-
-  consola.info("Opening browser to authenticate...");
-  consola.info(`If the browser doesn't open, visit: ${authUrl}`);
-  consola.info("");
-
-  openBrowser(authUrl);
-  consola.start("Waiting for authentication...");
-
+async function browserLogin(jsonMode: boolean, explicit = false) {
+  let server: Awaited<ReturnType<typeof startAuthServer>> | undefined;
+  let key: string;
+  let openFailed = false;
   try {
-    const key = await waitForCallback();
-    await saveAndVerify(key);
+    server = await startAuthServer();
+    const authUrl = `${getDashboardUrl()}/cli-auth?port=${server.port}&state=${server.state}`;
+    if (!jsonMode) {
+      consola.info("Opening browser to authenticate...");
+      consola.info(`If the browser doesn't open, visit: ${authUrl}`);
+    }
+    if (!openBrowser(authUrl) && jsonMode) {
+      openFailed = true;
+      throw new Error("No local browser");
+    }
+    if (!jsonMode) consola.start("Waiting for authentication...");
+    key = await server.waitForCallback();
   } catch (err) {
-    close();
-    consola.error(err instanceof Error ? err.message : "Authentication failed");
-    consola.info("Try `creek login --headless` if browser login isn't working.");
+    server?.close();
+    const timeout = err instanceof Error && err.message.startsWith("Login timed out");
+    const message = timeout
+      ? "Login timed out. Start sign-in again."
+      : "Browser login failed. Run `creek login` in a local terminal.";
+    if (jsonMode)
+      jsonOutput(
+        {
+          ok: false,
+          error: openFailed
+            ? "browser_open_failed"
+            : timeout
+              ? "login_timeout"
+              : "browser_login_failed",
+          message,
+        },
+        1,
+      );
+    consola.error(message);
     process.exit(1);
   }
+  return saveAndVerify(key, jsonMode, explicit);
 }
 
 /**
@@ -128,7 +178,7 @@ async function headlessLogin() {
 /**
  * Validate key against API, save to config, print success.
  */
-async function saveAndVerify(apiKey: string, jsonMode = false) {
+async function saveAndVerify(apiKey: string, jsonMode = false, firstLogin = false) {
   const formatIssue = diagnoseTokenFormat(apiKey);
   if (isUnsendableTokenFormat(formatIssue)) {
     const message = `Invalid API key. ${formatIssue.message}`;
@@ -147,8 +197,16 @@ async function saveAndVerify(apiKey: string, jsonMode = false) {
     process.exit(1);
   }
   if (!jsonMode) consola.start("Verifying...");
-  // One URL for both: the key is bound to exactly the API that verified it,
-  // even if the configured API changes while getSession() is pending.
+  // Do not send a browser callback to a different API or replace a key
+  // another process saved while the user was signing up.
+  function checkFirstLogin() {
+    if (!firstLogin || browserSignup()) return;
+    const message = "Credentials or API changed during login. Check creek whoami --json.";
+    if (jsonMode) jsonOutput({ ok: false, error: "browser_login_unavailable", message }, 1);
+    consola.error(message);
+    process.exit(1);
+  }
+  checkFirstLogin();
   const apiUrl = getApiUrl();
   const client = new CreekClient(apiUrl, apiKey);
   const session = await client.getSession();
@@ -179,6 +237,7 @@ async function saveAndVerify(apiKey: string, jsonMode = false) {
     process.exit(1);
   }
 
+  checkFirstLogin();
   const config = readCliConfig();
   // Bind the key to the API it was verified against: getToken() refuses
   // to send it to any other (api_mismatch).
@@ -204,8 +263,6 @@ async function saveAndVerify(apiKey: string, jsonMode = false) {
         ...(warning
           ? [{ command: "unset CREEK_TOKEN", description: "Use the key this login saved" }]
           : []),
-        { command: "creek projects", description: "List your projects" },
-        { command: "creek deploy --sandbox --json", description: "Deploy a 60-minute preview" },
         { command: "creek whoami --json", description: "Show the user and the API key in use" },
       ],
     );

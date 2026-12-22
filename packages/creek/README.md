@@ -8,7 +8,7 @@ Deploy full-stack apps to the edge. Database, realtime sync, and AI — all buil
 ## Install
 
 ```bash
-npx creek deploy
+npx creek dev
 ```
 
 Or install globally:
@@ -17,13 +17,14 @@ Or install globally:
 npm install -g creek
 ```
 
-## Deploy
+## Publish on Creek Cloud
+
+Work locally with `creek dev`. Run `creek login` to create an account or sign in and connect this computer. For local coding agents, `creek whoami --json` advertises `login.command` when `creek login --browser --json` is available. Only the user should complete browser signup and approve access. Never share passwords or keys in chat.
 
 ```bash
-creek deploy                        # Auto-detect framework, build, deploy
-creek deploy --template landing     # Clone + build + deploy a Vite + React starter
-creek deploy ./dist                 # Deploy a pre-built directory
-creek dev                           # Local development server
+creek whoami --json
+creek deploy --prod --dry-run --json
+creek deploy --prod --json          # Only for an approved production release
 ```
 
 ## Server Runtime

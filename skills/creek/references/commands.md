@@ -32,7 +32,8 @@ you meant to target.
 
 | Task | Command |
 |------|---------|
-| Authenticate (CI / agent) | `creek login --token <KEY> --json` |
+| First local sign-in with a human at the browser | `creek login --browser --json` when advertised by `whoami`. Recheck identity after approval. |
+| Authenticate (CI) | `creek login --token <KEY> --json` |
 | Authenticate (human) | `creek login` |
 | Check auth | `creek whoami --json` |
 | Show the API key in use | `creek keys self --json` |

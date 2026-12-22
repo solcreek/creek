@@ -16,6 +16,7 @@ export const Route = createFileRoute("/login")({
 function LoginPage() {
   const navigate = useNavigate();
   const { redirect: redirectTo } = Route.useSearch();
+  const fromCli = typeof redirectTo === "string" && redirectTo.startsWith("/cli-auth?");
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -98,7 +99,13 @@ function LoginPage() {
     <div className="flex min-h-screen items-center justify-center">
       <div className="w-full max-w-sm space-y-6 p-6">
         <div className="text-center">
-          <h1 className="text-2xl font-bold">Creek</h1>
+          <h1 className="text-2xl font-bold">{fromCli ? "Connect Creek CLI" : "Creek"}</h1>
+          {fromCli && (
+            <p className="mt-2 text-sm text-muted-foreground">
+              Sign in or create an account here. Next, you can review access for this computer. Keep
+              your password and keys out of chat.
+            </p>
+          )}
           <p className="text-muted-foreground mt-1">
             {mode === "signin" ? "Sign in to your account" : "Create your account"}
           </p>

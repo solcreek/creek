@@ -1,5 +1,6 @@
 import { defineCommand } from "citty";
 import consola from "consola";
+import { browserSignup } from "../utils/browser-signup.js";
 import { CreekClient } from "@solcreek/sdk";
 import { exitApiMismatch, getTokenInfo, getApiUrl } from "../utils/config.js";
 import { globalArgs, resolveJsonMode, jsonOutput, AUTH_BREADCRUMBS } from "../utils/output.js";
@@ -28,19 +29,24 @@ export const whoamiCommand = defineCommand({
     const warning = envOverrideWarning(info);
 
     if (!token) {
-      const message = "Not authenticated. Run `creek login` first.";
+      const login = browserSignup();
+      const message =
+        info.source === "env:CREEK_TOKEN"
+          ? "CREEK_TOKEN is empty. Check the environment before signing in."
+          : "Run `creek login` to create an account or sign in.";
       if (jsonMode)
         jsonOutput(
           {
             ok: false,
             authenticated: false,
             error: "not_authenticated",
+            ...(login ? { login } : {}),
             message,
             tokenSource: info.source,
             ...(warning ? { warning } : {}),
           },
           1,
-          AUTH_BREADCRUMBS,
+          login ? [login] : AUTH_BREADCRUMBS,
         );
       if (warning) consola.warn(warning);
       consola.error(message);
@@ -176,7 +182,10 @@ export const whoamiCommand = defineCommand({
               ]
             : []),
           { command: "creek projects", description: "List your projects" },
-          { command: "creek deploy --sandbox --json", description: "Deploy a 60-minute preview" },
+          {
+            command: "creek doctor --auth --prod --json",
+            description: "Check production access without deploying",
+          },
         ],
       );
     }
