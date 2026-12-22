@@ -1,5 +1,15 @@
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import {
+  readFileSync,
+  writeFileSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmdirSync,
+  renameSync,
+  unlinkSync,
+} from "node:fs";
+import { basename, join } from "node:path";
 import { homedir } from "node:os";
 import consola from "consola";
 import { isTTY, jsonOutput } from "./output.js";
@@ -51,22 +61,147 @@ export function getConfigDir(): string {
   return configDir();
 }
 
-export function readCliConfig(): CliConfig {
+const CONFIG_ERROR =
+  "Cannot read ~/.creek/config.json. Check that it is a regular file (no symlinks) with readable permissions and valid JSON. Keep its contents private.";
+
+// Return false only for a missing file. Atomic rename would replace a
+// symlink itself and leave the managed key behind.
+// Apply the same policy when loading and just before committing a write.
+function checkConfigFile(file: string): boolean {
+  const entry = lstatSync(file, { throwIfNoEntry: false });
+  if (!entry) return false;
+  if (!entry.isFile()) throw new Error(CONFIG_ERROR);
+  return true;
+}
+
+// Only a missing file means an empty config. Never expose parser diagnostics
+// to an agent: they may include the stored credential.
+function loadCliConfig(): CliConfig | null {
   const file = configFile();
-  if (!existsSync(file)) return {};
   try {
-    return JSON.parse(readFileSync(file, "utf-8"));
+    if (!checkConfigFile(file)) return {};
+    const value = JSON.parse(readFileSync(file, "utf8"));
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    for (const field of ["token", "tokenApiUrl", "apiUrl"]) {
+      if (field in value && typeof value[field] !== "string") return null;
+    }
+    return value;
   } catch {
-    return {};
+    return null;
   }
 }
 
-export function writeCliConfig(config: CliConfig): void {
-  const dir = configDir();
-  if (!existsSync(dir)) {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
+export function exitUnreadableConfig(jsonMode: boolean): never {
+  if (jsonMode)
+    jsonOutput(
+      { ok: false, authenticated: false, error: "cli_config_unreadable", message: CONFIG_ERROR },
+      1,
+    );
+  consola.error(CONFIG_ERROR);
+  process.exit(1);
+}
+
+// Commands that need the config must stop before choosing a destination
+// or suggesting a login. Writers throw instead so they can release the lock.
+function configForCommand(): CliConfig {
+  const config = loadCliConfig();
+  if (config === null) exitUnreadableConfig(process.argv.includes("--json") || !isTTY);
+  return config;
+}
+
+/** Writers must preserve an existing config they cannot read. */
+export function readCliConfig(): CliConfig {
+  const config = loadCliConfig();
+  if (!config) throw new Error(CONFIG_ERROR);
+  return config;
+}
+
+// Each contender publishes a non-empty directory in one rename. Its single
+// file identifies the writer and later holds the staged config. Never remove
+// a shared lock path recursively: a different writer may already own it.
+function releaseWriter(dir: string, owner: string) {
+  try {
+    unlinkSync(join(dir, owner));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
   }
-  writeFileSync(configFile(), JSON.stringify(config, null, 2), { mode: 0o600 });
+  try {
+    rmdirSync(dir);
+  } catch (err) {
+    // Another contender may have replaced the now empty directory.
+    if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes((err as NodeJS.ErrnoException).code ?? ""))
+      throw err;
+  }
+}
+
+function recoverWriter(lock: string): boolean {
+  let entries;
+  try {
+    entries = readdirSync(lock);
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT";
+  }
+  if (!entries.length) {
+    // Crashed after committing the rename but before removing the directory.
+    try {
+      rmdirSync(lock);
+    } catch {
+      /* A competing writer may have acquired it. */
+    }
+    return true;
+  }
+  const [owner] = entries;
+  const match = /^writer-(\d+)-[a-zA-Z0-9_-]+$/.exec(owner);
+  if (entries.length !== 1 || !match) return false;
+  try {
+    process.kill(Number(match[1]), 0);
+    return false;
+  } catch (err) {
+    // EPERM, a reused PID or an unknown state cannot establish abandonment.
+    if ((err as NodeJS.ErrnoException).code !== "ESRCH") return false;
+    releaseWriter(lock, owner);
+    return true;
+  }
+}
+
+/** Recheck login/logout preconditions inside the lock and commit atomically. */
+export function writeCliConfig(update: CliConfig | (() => CliConfig | undefined)): boolean {
+  mkdirSync(configDir(), { recursive: true, mode: 0o700 });
+  const lock = join(configDir(), "config-writer");
+  const pending = mkdtempSync(join(configDir(), `writer-${process.pid}-`));
+  const owner = basename(pending);
+  let dir = pending;
+  let committed = false;
+  try {
+    writeFileSync(join(pending, owner), "", { flag: "wx", mode: 0o600 });
+    try {
+      renameSync(pending, lock);
+    } catch (err) {
+      if (!["ENOTEMPTY", "EEXIST", "EPERM"].includes((err as NodeJS.ErrnoException).code ?? ""))
+        throw err;
+      if (!recoverWriter(lock))
+        throw new Error("EEXIST: Creek config is locked by another writer", { cause: err });
+      renameSync(pending, lock);
+    }
+    dir = lock;
+    const config = typeof update === "function" ? update() : update;
+    if (!config) return false;
+    const staged = join(lock, owner);
+    writeFileSync(staged, JSON.stringify(config, null, 2), { flag: "r+" });
+    const file = configFile();
+    checkConfigFile(file);
+    renameSync(staged, file);
+    committed = true;
+    return true;
+  } finally {
+    try {
+      releaseWriter(dir, owner);
+    } catch (err) {
+      // A successful rename leaves an empty lock the next writer can reclaim.
+      // Reporting a failed save here would revoke the key now on disk.
+      if (!committed) throw err;
+    }
+  }
 }
 
 /**
@@ -76,18 +211,20 @@ export function writeCliConfig(config: CliConfig): void {
  * Returns whether a key was removed.
  */
 export function clearCliToken(expected?: string): boolean {
-  const config = readCliConfig();
-  if (config.token === undefined) return false;
-  if (expected !== undefined && config.token !== expected) return false;
-  const { token: _token, tokenApiUrl: _url, ...rest } = config;
-  writeCliConfig(rest);
-  return true;
+  return writeCliConfig(() => {
+    const config = readCliConfig();
+    if (config.token === undefined || (expected !== undefined && config.token !== expected)) return;
+    const { token: _token, tokenApiUrl: _url, ...rest } = config;
+    return rest;
+  });
 }
 
 /** Where the API key in use comes from. */
 export type TokenSource = "env:CREEK_TOKEN" | "config";
 
 export interface TokenInfo {
+  /** Do not offer sign-in or overwrite a config that could not be read. */
+  configUnreadable?: boolean;
   /** The key every command sends; "" or undefined means not authenticated. */
   token: string | undefined;
   source: TokenSource | null;
@@ -116,15 +253,15 @@ export interface TokenInfo {
  * The key in use and where it came from. Same precedence as getToken():
  * CREEK_TOKEN, when set at all (even empty), wins over the stored key.
  */
-export function getTokenInfo(): TokenInfo {
-  const config = readCliConfig();
-  const stored = config.token || undefined;
-  const savedApiUrl = stored ? config.tokenApiUrl : undefined;
+export function getTokenInfo(config = loadCliConfig()): TokenInfo {
+  const stored = config?.token || undefined;
+  const savedApiUrl = stored ? config?.tokenApiUrl : undefined;
   const saved = {
+    ...(config === null ? { configUnreadable: true } : {}),
     savedToken: stored,
     savedApiUrl,
-    savedKeyUnbound: Boolean(stored) && !config.tokenApiUrl,
-    savedKeyApiMismatch: savedApiUrl !== undefined && !sameApiUrl(savedApiUrl, getApiUrl()),
+    savedKeyUnbound: Boolean(stored) && !config?.tokenApiUrl,
+    savedKeyApiMismatch: savedApiUrl !== undefined && !isCurrentApiUrl(savedApiUrl, config),
   };
   const env = process.env.CREEK_TOKEN;
   if (env !== undefined) {
@@ -151,6 +288,15 @@ export function getTokenSource(): {
   return { source, shadowsConfigToken };
 }
 
+/** Check the credential and API against the same snapshot, including under the writer lock. */
+export function canStartBrowserLogin(config = loadCliConfig()): boolean {
+  return (
+    config !== null &&
+    getTokenInfo(config).source === null &&
+    isCurrentApiUrl(DEFAULT_API_URL, config)
+  );
+}
+
 /**
  * The key every command sends — the one place a command gets it.
  * CREEK_TOKEN, when set (even empty), wins. A key saved by `creek login`
@@ -162,7 +308,7 @@ export function getTokenSource(): {
 export function getToken(): string | undefined {
   const env = process.env.CREEK_TOKEN;
   if (env !== undefined) return env;
-  const info = getTokenInfo();
+  const info = getTokenInfo(configForCommand());
   if (info.savedKeyApiMismatch) {
     // No args here: JSON when asked for, or when stdout is not a terminal
     // (resolveJsonMode's rule).
@@ -219,12 +365,27 @@ export function exitApiMismatch(
  */
 export function isSignedIn(): boolean {
   const env = process.env.CREEK_TOKEN;
-  if (env !== undefined) return env !== "";
-  return Boolean(readCliConfig().token);
+  if (env && process.env.CREEK_API_URL?.trim()) return true;
+  const config = configForCommand();
+  return Boolean(env ?? config.token);
+}
+
+function apiUrlFor(config: CliConfig): string {
+  return process.env.CREEK_API_URL ?? config.apiUrl ?? DEFAULT_API_URL;
+}
+
+// A browser login must still be able to discard a newly issued key if the
+// config becomes unreadable while the user is away from the terminal.
+export function isCurrentApiUrl(apiUrl: string, config = loadCliConfig()): boolean {
+  return config !== null && sameApiUrl(apiUrlFor(config), apiUrl);
 }
 
 export function getApiUrl(): string {
-  return process.env.CREEK_API_URL ?? readCliConfig().apiUrl ?? DEFAULT_API_URL;
+  // An unreadable config may select another server. Never guess the
+  // destination for CREEK_TOKEN when that selection is unknown.
+  const override = process.env.CREEK_API_URL;
+  if (override?.trim()) return override;
+  return apiUrlFor(configForCommand());
 }
 
 /**
@@ -232,8 +393,8 @@ export function getApiUrl(): string {
  *   https://api.creek.dev → https://app.creek.dev
  *   http://localhost:8787 → http://localhost:3000
  */
-export function getDashboardUrl(): string {
-  return getApiUrl().replace("api.", "app.").replace(":8787", ":3000");
+export function getDashboardUrl(apiUrl = getApiUrl()): string {
+  return apiUrl.replace("api.", "app.").replace(":8787", ":3000").replace(/\/+$/, "");
 }
 
 export function getSandboxApiUrl(): string {

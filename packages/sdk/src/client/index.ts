@@ -77,9 +77,11 @@ export class CreekClient {
    * owner left). Non-JSON 403 responses (e.g. Cloudflare WAF/proxy block), 5xx,
    * and network errors throw: they say nothing about the key itself.
    */
-  async getSession(): Promise<{ user: { id: string; name: string; email: string } } | null> {
+  async getSession(
+    signal?: AbortSignal,
+  ): Promise<{ user: { id: string; name: string; email: string } } | null> {
     try {
-      return await this.request("GET", "/api/auth/get-session");
+      return await this.request("GET", "/api/auth/get-session", undefined, signal);
     } catch (err) {
       if (err instanceof CreekAuthError) return null;
       if (err instanceof CreekApiError && err.status === 403 && err.details.nonJson !== true) {
@@ -108,8 +110,8 @@ export class CreekClient {
    * Revoke the key this client authenticates with. Every later request with
    * it gets 401, including a second revoke (CreekAuthError).
    */
-  async revokeApiKeySelf(): Promise<{ revoked: true; id: string }> {
-    return this.request("DELETE", "/api-keys/self");
+  async revokeApiKeySelf(signal?: AbortSignal): Promise<{ revoked: true; id: string }> {
+    return this.request("DELETE", "/api-keys/self", undefined, signal);
   }
 
   // --- Projects ---

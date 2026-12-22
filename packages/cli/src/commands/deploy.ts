@@ -513,6 +513,7 @@ async function dryRunPlan(
   args: Record<string, unknown>,
   jsonMode: boolean,
   destination: Exclude<DeployDestination, { kind: "refused" }>,
+  authenticated: boolean,
   localSubpath?: string,
 ): Promise<void> {
   const target = {
@@ -563,9 +564,6 @@ async function dryRunPlan(
   } catch (err) {
     if (!(err instanceof ConfigNotFoundError)) throw err;
   }
-
-  // A plan sends nothing: whether a key is present is enough.
-  const authenticated = isSignedIn();
 
   // If no config, check build-output fallback
   let buildOutputFallback: string | null = null;
@@ -1129,9 +1127,10 @@ export const deployCommand = defineCommand({
     // a --sandbox that would end in production, and a directory upload of a
     // creekd project.
     const inspected = inspectDeployPath(args);
+    const authenticated = isSignedIn();
     const destination = deployDestination({
       ...inspected,
-      authenticated: isSignedIn(),
+      authenticated,
       prod: args.prod === true,
       sandbox: args.sandbox === true,
       yes: args.yes === true,
@@ -1150,7 +1149,7 @@ export const deployCommand = defineCommand({
     // resolution + plan output. Safe to call from an AI agent that wants
     // to understand what `creek deploy` would do before running it.
     if (args["dry-run"]) {
-      return await dryRunPlan(targetCwd, args, jsonMode, destination, localSubpath);
+      return await dryRunPlan(targetCwd, args, jsonMode, destination, authenticated, localSubpath);
     }
 
     // A production deploy sends the saved key: check it now, before ToS,

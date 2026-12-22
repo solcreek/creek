@@ -1,13 +1,12 @@
 # creek
 
-Deploy to the edge in seconds. No account required.
+Build locally and sign in to publish on Creek Cloud.
 
 [![npm](https://img.shields.io/npm/v/creek?color=blue)](https://www.npmjs.com/package/creek)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green)](https://github.com/solcreek/creek/blob/main/LICENSE)
 
 ```bash
-npx creek deploy --template landing
-# Live in 8.3s -> https://a1b2c3d4.creeksandbox.com
+npx creek dev
 ```
 
 Creek is the CLI for the [Creek deployment platform](https://creek.dev) -- an open-source, Cloudflare-native alternative to Vercel. Built on [Workers for Platforms](https://developers.cloudflare.com/cloudflare-for-platforms/workers-for-platforms/).
@@ -23,39 +22,18 @@ npm install -g creek
 Or use directly with `npx`:
 
 ```bash
-npx creek deploy
+npx creek whoami --json
 ```
 
 ## Quick Start
 
-### Start from a template (no account needed)
+From your app directory, run `creek dev`. When ready to publish, run `creek login` and sign up or sign in using the browser on the same computer. Review the account and authorize CLI access.
 
 ```bash
-creek deploy --template landing
-```
-
-Clones a ready-made Vite + React landing page, builds it, and deploys it to a 60-minute sandbox URL — all in one command. The code is yours to edit.
-
-### Deploy your project
-
-```bash
-cd my-vite-app
-creek deploy
-```
-
-Creek auto-detects your framework, runs the build, and deploys to a sandbox preview (60 min).
-
-### Deploy a directory
-
-```bash
-creek deploy ./dist
-```
-
-### Deploy from a repo URL
-
-```bash
-creek deploy https://github.com/user/repo
-creek deploy https://github.com/user/repo/tree/main/packages/app
+creek whoami --json
+creek deploy --prod --dry-run --json
+# Check the project and wouldDeploy before publishing.
+creek deploy --prod --json
 ```
 
 ## Commands
@@ -72,9 +50,10 @@ creek deploy https://github.com/user/repo/tree/main/packages/app
 | `creek logs --outcome exception` | Filter by tail outcome (or `--deployment`, `--branch`, `--level`, `--search`) |
 | `creek status` | Show current project status |
 | `creek login` | Authenticate with Creek |
+| `creek login --browser --json` | Start a first local sign-in with human approval from an agent |
 | `creek login --token <key>` | Authenticate in CI/CD (non-interactive) |
 | `creek init` | Create `creek.toml` configuration |
-| `creek claim <id>` | Convert sandbox preview to permanent project |
+| `creek claim <id>` | Reserve a project name without copying data |
 | `creek env set <key> <val>` | Set an environment variable |
 | `creek env ls` | List environment variables |
 | `creek env rm <key>` | Remove an environment variable |
@@ -91,58 +70,20 @@ Every command supports these flags:
 
 ## For AI Agents
 
-Creek is designed for programmatic use. No CAPTCHAs, no interactive prompts in CI.
+Read `creek whoami --json`. If it exits 1 with `not_authenticated` and advertises `login.command` as `creek login --browser --json`, a local agent can ask permission to start that command. The user completes signup or login and approves access in their own browser. The agent waits for a single JSON result. The CLI saves the verified key on that computer with your full team permissions and any platform admin access. Never paste passwords or keys into chat.
 
-### Structured output
-
-```bash
-creek deploy ./dist --sandbox --json
-```
-
-```json
-{
-  "ok": true,
-  "sandboxId": "a1b2c3d4",
-  "url": "https://a1b2c3d4.creeksandbox.com",
-  "deployDurationMs": 9234,
-  "expiresAt": "2026-03-27T16:00:00.000Z",
-  "assetCount": 12,
-  "mode": "sandbox"
-}
-```
-
-### Non-TTY auto-detection
-
-When running in pipes, CI/CD, or agent environments (no TTY), the CLI automatically:
-- Outputs JSON instead of human-readable text
-- Skips all confirmation prompts
-- Uses exit codes for success (0) and failure (1)
-
-```bash
-# Non-TTY must pass an explicit target. --json is auto-enabled; it does
-# not skip the gate. --yes skips ToS but --sandbox/--prod is clearer:
-creek deploy ./dist --sandbox --json
-creek deploy ./dist --prod --json
-```
+- If the dashboard cannot confirm delivery, check the CLI result and compare `key.name` in `creek whoami --json` with the displayed key name. Revoke only a confirmed unused key.
+- On `cli_config_unreadable`, stop. Check locally that `~/.creek/config.json` is a readable regular file with valid JSON. The CLI refuses symlinks so login and logout cannot replace the link and leave the managed key behind. Never paste the file in chat. When the config is unreadable, using `CREEK_TOKEN` for API requests also requires an explicit `CREEK_API_URL`.
+- Recheck `creek whoami --json` and resume the original task. Publishing requires a separate request for production.
+- A bare non-interactive `creek login` still fails immediately with `interactive_login_unsupported`. For older versions, run interactive `creek login` in your terminal.
+- The callback expires after two minutes. If the browser blocks the direct connection, choose **Open local CLI tab** while the terminal is waiting.
+- If the browser shows **Continue with older CLI**, prefer updating the CLI and restarting sign-in. Only the user should approve that fallback. It sends the key in a URL and cannot verify the local listener.
+- Verification and cleanup each have a separate 15-second deadline. On `login_timeout` or `cleanup: "unconfirmed"`, check API Keys on the issuing dashboard and revoke any unused CLI key before retrying. For `browser_open_failed`, start a fresh attempt from a local terminal.
+- For CI or remote sessions, use the protected environment's `CREEK_TOKEN`. It overrides local authentication even when empty.
 
 ### MCP Server
 
 Creek provides a remote MCP server at `mcp.creek.dev` for AI agent integration. See the [MCP documentation](https://creek.dev/docs/mcp) for details.
-
-### HTTP API
-
-Deploy without installing the CLI:
-
-```bash
-curl -X POST https://sandbox-api.creek.dev/api/sandbox/deploy \
-  -H "Content-Type: application/json" \
-  -d '{
-    "assets": { "index.html": "<base64>" },
-    "source": "my-agent"
-  }'
-```
-
-No API key required for sandbox deploys. See the [API documentation](https://creek.dev/docs/api) for details.
 
 ## Supported Frameworks
 
@@ -158,20 +99,9 @@ Creek auto-detects and configures the build for:
 - React Router
 - Any static site
 
-## Deploy Modes
+## Deployment targets
 
-| Mode | Trigger | Auth Required | TTL |
-|------|---------|:-------------:|-----|
-| **Template** | `--template <name>` | No | 60 min |
-| **Sandbox** | Signed out, or `--sandbox` | No | 60 min |
-| **Production** | Signed in (`creek login`) | Yes | Permanent |
-
-The target is decided by **sign-in state**, not by whether `creek.toml` exists
-(pass `--sandbox` to force a preview even when signed in). A full-stack app
-(Worker + D1/R2/KV) still deploys to the sandbox when you're signed out — its
-resources are provisioned ephemerally and reset on each deploy (and expire with
-the 60-minute sandbox). Sign in (`creek login`) for a persistent production
-database. `creek deploy --dry-run` prints which target a run will use.
+Use `--prod` for a requested production deployment after signing in. Some clients and installations also support temporary sandbox targets. Never infer availability from a flag or a dry run. If the service reports `sandbox_disabled`, stop and keep the preview local. A preview request never grants permission to publish production.
 
 ## Configuration
 

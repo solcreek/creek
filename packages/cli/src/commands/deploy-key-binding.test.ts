@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -63,6 +63,7 @@ beforeEach(() => {
 
 afterEach(() => {
   process.chdir(prevCwd);
+  vi.unstubAllEnvs();
   process.env.HOME = prevHome;
   delete process.env.CREEK_API_URL;
   rmSync(home, { recursive: true, force: true });
@@ -83,6 +84,52 @@ async function deploy(args: Record<string, unknown>): Promise<number | null> {
   }
 }
 const json = () => JSON.parse(stdout.slice(stdout.indexOf("{")));
+
+describe("creek deploy with an unreadable CLI config", () => {
+  it("uses a complete environment override to plan without the local config", async () => {
+    writeFileSync(join(home, ".creek", "config.json"), "{");
+    vi.stubEnv("CREEK_TOKEN", "crk_sk_live_Fixture");
+    expect(await deploy({ prod: true, "dry-run": true })).toBe(0);
+    expect(json()).toMatchObject({ authenticated: true, target: { type: "production" } });
+    expect(stdout).not.toContain("crk_sk_live_Fixture");
+  });
+
+  it.each(["", "crk_sk_live_Fixture"])(
+    "refuses an incomplete environment override (%#)",
+    async (token) => {
+      writeFileSync(join(home, ".creek", "config.json"), "{");
+      vi.stubEnv("CREEK_API_URL", undefined);
+      vi.stubEnv("CREEK_TOKEN", token);
+      expect(await deploy({ yes: true })).toBe(1);
+      expect(json().error).toBe("cli_config_unreadable");
+      for (const spy of Object.values(handlers)) expect(spy).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["symlink", { yes: true }],
+    ["symlink", { "dry-run": true }],
+    ["malformed", { yes: true }],
+    ["malformed", { prod: true }],
+  ] as const)("stops before planning or publishing (%s, %j)", async (kind, args) => {
+    const { ensureTosAccepted } = await import("../utils/tos.js");
+    vi.mocked(ensureTosAccepted).mockClear();
+    const path = join(home, ".creek", "config.json");
+    if (kind === "symlink") {
+      const managed = join(home, "managed.json");
+      renameSync(path, managed);
+      symlinkSync(managed, path);
+    } else {
+      writeFileSync(path, '{"token":"private-fixture",');
+    }
+
+    expect(await deploy(args)).toBe(1);
+    expect(json()).toMatchObject({ ok: false, error: "cli_config_unreadable" });
+    expect(stdout).not.toContain("private-fixture");
+    expect(ensureTosAccepted).not.toHaveBeenCalled();
+    for (const spy of Object.values(handlers)) expect(spy).not.toHaveBeenCalled();
+  });
+});
 
 describe("creek deploy with a saved key bound to another API", () => {
   it("--sandbox deploys (the key is never sent)", async () => {

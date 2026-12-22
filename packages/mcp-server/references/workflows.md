@@ -1,25 +1,21 @@
 # Creek CLI — Common Workflows
 
-Non-interactive environments (agents, CI, pipes) **must** pass `--sandbox` or `--prod` (`--yes` also passes, but then the target follows sign-in state). `--json` alone is not enough; the CLI returns `confirmation_required`.
+## First local preview
 
-## First deploy (no account)
+Build and test locally with the project's dev server or `creek dev`. Use sample data for unreviewed code. An optional `creek init --json` writes `creek.toml` only. Add an `index.html` or a real app before planning a release. A preview request never authorizes publishing.
 
-```bash
-creek init --json                      # optional; writes creek.toml only
-# Add index.html or a real app (package.json). creek.toml alone will not deploy.
-creek deploy --dry-run --json          # read wouldDeploy + nextStep
-creek deploy --sandbox --json          # 60-min preview
-creek verify <url> --json              # confirm the URL is live
-```
+## First sign-in and publication on Creek Cloud
 
-`creek init` does not create a deployable site. Dry-run reports `wouldDeploy: false` until there is an `index.html` or `package.json`.
+1. For a requested cloud operation, check `creek whoami --json`. If signed in, check the identity and permissions. Stop on invalid credentials or an unexpected `CREEK_TOKEN` override.
+2. For `not_authenticated` with no credential source, look for `login.command` equal to `creek login --browser --json`. On the user's desktop, explain that the CLI saves a full-access key locally. With their permission, launch that exact command once. The user signs up or signs in and approves access in their own browser. If the browser blocks the direct connection, the user can choose **Open local CLI tab** while the CLI is waiting. Stop on a timeout or unconfirmed cleanup and have the user review unused keys before retrying. Otherwise ask the user to run `creek login` in a terminal on the same computer.
+3. For remote agents and CI, configure `CREEK_TOKEN` through the runner's secret store. Never request keys or callback URLs in chat. Recheck `creek whoami --json` before resuming the original task.
 
-## First deploy (signed in, production)
+Only for an approved production release, check the project, target and `wouldDeploy` before publishing. Stop on `sandbox_disabled` and offer a local preview.
 
 ```bash
-creek login --token <KEY> --json       # or CREEK_TOKEN; do not use browser login in agents
-creek deploy --dry-run --json
+creek deploy --prod --dry-run --json
 creek deploy --prod --json
+creek verify <url> --json
 ```
 
 ## Update & rollback

@@ -1,65 +1,23 @@
 # Creek CLI — Deployment Modes
 
-Four ways to invoke `creek deploy`. Pick based on where the build runs
-and whether the result persists.
+## Local previews
 
-Non-interactive (agent/CI) invocations **must** pass `--sandbox` or
-`--prod`. `--json` is auto-enabled without a TTY; it does not skip
-the target gate. `--yes` skips ToS/prompts and also unblocks the
-gate, but prefer an explicit target so the destination is obvious.
+Start with `creek dev` or the project's dev server and synthetic data. Creek Cloud requires sign-in to publish. Some CLI versions still list `--sandbox` for installations that support temporary environments. On `sandbox_disabled` stop and stay local. Never switch a preview request to production.
 
-## Authenticated (permanent)
+## Authenticated production
 
-Requires `creek login` (or `CREEK_TOKEN` / `creek login --token`).
-Deploys persist under the user's account. Builds locally, uploads
-the bundle, deploys to Workers for Platforms.
+Follow the [sign-in workflow](workflows.md) and verify the account and project. A local agent may start `creek login --browser --json` only when advertised by `creek whoami --json` and approved by the user. The user completes the browser steps. For remote agents and CI, provide `CREEK_TOKEN` via a protected secret store.
+
+With explicit production approval, check the plan and deploy to the same target. Never rely on `--yes` or sign-in state to select it.
 
 ```bash
+creek deploy --prod --dry-run --json
 creek deploy --prod --json
 ```
 
-## Sandbox (60-min preview)
+## Project previews and production data
 
-No auth required. Temporary preview with claimable URL.
-
-```bash
-creek deploy --sandbox --json
-creek verify <url> --json      # confirm it is live
-creek claim <SANDBOX_ID>       # convert to permanent project (requires login)
-```
-
-## Preview vs sandbox: what the deployed code can reach
-
-A **branch (preview) deploy of a project** — a push to a non-production
-branch, or any project deploy whose branch is not the production branch —
-runs with the project's resources, **including the production database**,
-and with every environment variable set for `all` or `preview` deploys.
-It does not replace the production site, but its code can read and write
-production data. Keep secrets away from previews with
-`creek env set <KEY> <VALUE> --target production`.
-
-A **sandbox** deploy is not part of any project: no secrets, no project
-resources.
-
-So: to try out code you did not write or have not reviewed (an agent's
-first draft, a third-party template), use `--sandbox`, not a branch deploy.
-
-Unsigned-in TTY sessions still default to sandbox; unsigned-in
-non-TTY sessions do **not** — they refuse without `--sandbox`.
-
-Sandbox env vars are restricted — user-set secrets are not injected.
-Code that depends on an LLM API key or similar should gate on the
-env var being present and fall back gracefully, then deploy to
-production for full env access.
-
-## CI/CD
-
-```bash
-CREEK_TOKEN=ck_... creek deploy --prod --json
-```
-
-`--json` output is auto-enabled in non-TTY. `--prod` (or `--sandbox`)
-is still required.
+Branch and pull request previews run with project resources, **including the production database**, and variables targeted at `all` or `preview`. They can change production data. Review the code and get approval before publishing a branch preview. Restrict production secrets to the production target in the dashboard. Keep unreviewed code local.
 
 ## Remote build via GitHub connection
 

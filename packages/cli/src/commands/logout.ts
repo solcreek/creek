@@ -4,6 +4,8 @@ import { CreekClient } from "@solcreek/sdk";
 import {
   clearCliToken,
   exitApiMismatch,
+  exitUnreadableConfig,
+  type TokenInfo,
   getApiUrl,
   getDashboardUrl,
   getTokenInfo,
@@ -66,13 +68,14 @@ export const logoutCommand = defineCommand({
   },
   async run({ args }) {
     const jsonMode = resolveJsonMode(args);
-    if (args.revoke) return revokeAndLogout(jsonMode);
-    return plainLogout(jsonMode);
+    const info = getTokenInfo();
+    if (info.configUnreadable) exitUnreadableConfig(jsonMode);
+    if (args.revoke) return revokeAndLogout(jsonMode, info);
+    return plainLogout(jsonMode, info);
   },
 });
 
-function plainLogout(jsonMode: boolean): void {
-  const info = getTokenInfo();
+function plainLogout(jsonMode: boolean, info: TokenInfo): void {
   const envKeySet = Boolean(process.env.CREEK_TOKEN);
   const savedToken = info.savedToken;
   if (savedToken && info.savedKeyApiMismatch) exitApiMismatch(jsonMode, info, "forget it");
@@ -137,8 +140,7 @@ function plainLogout(jsonMode: boolean): void {
   if (warning) consola.warn(warning);
 }
 
-async function revokeAndLogout(jsonMode: boolean): Promise<void> {
-  const info = getTokenInfo();
+async function revokeAndLogout(jsonMode: boolean, info: TokenInfo): Promise<void> {
   const env = process.env.CREEK_TOKEN;
   const saved = info.savedToken;
 

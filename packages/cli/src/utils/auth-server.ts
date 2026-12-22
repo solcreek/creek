@@ -1,29 +1,12 @@
 import { createServer, type Server } from "node:http";
 import { randomBytes } from "node:crypto";
 
-export interface AuthCallbackResult {
-  key: string;
-  state: string;
-}
-
-/**
- * Start a temporary local HTTP server to receive the OAuth-style callback
- * from the dashboard after CLI auth.
- *
- * Flow:
- * 1. Server starts on a random available port
- * 2. CLI opens browser to dashboard /cli-auth?port=X&state=Y
- * 3. Dashboard creates API key, redirects to http://localhost:X/callback?key=...&state=...
- * 4. This server receives the callback, validates state, resolves the promise
- * 5. Server auto-closes
- */
-export async function startAuthServer(): Promise<{
-  port: number;
-  state: string;
-  waitForCallback: () => Promise<string>;
-  close: () => void;
-}> {
+// The dashboard checks the listener before minting a key, then posts it
+// in the body. Keep GET callbacks for older dashboards during rollout.
+export async function startAuthServer(dashboard = "https://app.creek.dev") {
+  const origin = new URL(dashboard).origin;
   const state = randomBytes(16).toString("hex");
+  let finished = false;
   let resolveCallback: (key: string) => void;
   let rejectCallback: (err: Error) => void;
 
@@ -33,12 +16,50 @@ export async function startAuthServer(): Promise<{
   });
 
   const server: Server = createServer((req, res) => {
-    const url = new URL(req.url ?? "/", `http://localhost`);
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const returnedState = url.searchParams.get("state");
+    const post = req.method === "POST";
+    res.setHeader("Cache-Control", "no-store");
+    if (finished) {
+      res.writeHead(410).end();
+      return;
+    }
+    if (url.pathname === "/connect" && req.method === "GET") {
+      if (returnedState !== state) {
+        res.writeHead(403).end();
+        return;
+      }
+      res
+        .writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Referrer-Policy": "no-referrer",
+          "Content-Security-Policy":
+            "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
+        })
+        .end(connectionPage(origin));
+      return;
+    }
+
+    if (url.pathname === "/ready" || post || req.method === "OPTIONS") {
+      const localPost = post && req.headers.origin === `http://localhost:${port}`;
+      if (returnedState !== state || (!localPost && req.headers.origin !== origin)) {
+        res.writeHead(403).end();
+        return;
+      }
+      if (!localPost) res.setHeader("Access-Control-Allow-Origin", origin);
+      if (req.method === "OPTIONS") {
+        res.setHeader("Access-Control-Allow-Methods", "GET, POST");
+        res.setHeader("Access-Control-Allow-Private-Network", "true");
+        res.writeHead(204).end();
+        return;
+      }
+      if (url.pathname === "/ready") {
+        res.writeHead(204).end();
+        return;
+      }
+    }
 
     if (url.pathname === "/callback") {
-      const key = url.searchParams.get("key");
-      const returnedState = url.searchParams.get("state");
-
       if (returnedState !== state) {
         res.writeHead(400, { "Content-Type": "text/html" });
         res.end(htmlPage("Authentication Failed", "Invalid state parameter. Please try again."));
@@ -46,18 +67,45 @@ export async function startAuthServer(): Promise<{
         return;
       }
 
-      if (!key) {
-        res.writeHead(400, { "Content-Type": "text/html" });
-        res.end(htmlPage("Authentication Failed", "No API key received. Please try again."));
-        rejectCallback(new Error("No API key in callback"));
-        return;
+      const accept = (key: string | null) => {
+        if (finished) {
+          res.writeHead(410).end();
+          return;
+        }
+        if (!key) {
+          res.writeHead(400, { "Content-Type": "text/html" });
+          res.end(htmlPage("Authentication Failed", "No API key received. Please try again."));
+          rejectCallback(new Error("No API key in callback"));
+          return;
+        }
+        finished = true;
+        if (post) res.writeHead(204).end();
+        else
+          res
+            .writeHead(200, { "Content-Type": "text/html" })
+            .end(
+              htmlPage(
+                "Return to your terminal or agent",
+                "Creek CLI will verify the connection. You can close this tab.",
+              ),
+            );
+        resolveCallback(key);
+        server.close();
+      };
+
+      if (post) {
+        let body = "";
+        req.setEncoding("utf8");
+        req.on("data", (chunk: string) => {
+          body += chunk;
+          if (body.length > 4096) req.destroy();
+        });
+        req.on("end", () => accept(new URLSearchParams(body).get("key")));
+      } else if (req.method === "GET") {
+        accept(url.searchParams.get("key"));
+      } else {
+        res.writeHead(405).end();
       }
-
-      res.writeHead(200, { "Content-Type": "text/html" });
-      res.end(htmlPage("Authenticated!", "You can close this window and return to the terminal."));
-
-      resolveCallback(key);
-      setTimeout(() => server.close(), 500);
       return;
     }
 
@@ -86,8 +134,9 @@ export async function startAuthServer(): Promise<{
     );
   }
 
-  // Timeout after 2 minutes
+  const expiresAt = Date.now() + 120_000;
   const timeout = setTimeout(() => {
+    finished = true;
     rejectCallback(new Error("Login timed out after 2 minutes"));
     server.close();
   }, 120_000);
@@ -95,12 +144,36 @@ export async function startAuthServer(): Promise<{
   return {
     port,
     state,
+    expiresAt,
     waitForCallback: () => callbackPromise.finally(() => clearTimeout(timeout)),
     close: () => {
+      finished = true;
       clearTimeout(timeout);
       server.close();
     },
   };
+}
+
+// WebKit can block a dashboard fetch to loopback. In a top-level local
+// tab the POST is same-origin. Only the original dashboard receives a port
+// and the API key never travels in the navigation URL.
+function connectionPage(dashboardOrigin: string) {
+  return `<!doctype html><meta charset="utf-8"><title>Creek CLI</title>
+<p>Connecting to Creek CLI. Keep this tab open.</p>
+<script>
+  const state = new URL(location.href).searchParams.get("state");
+  history.replaceState(null, "", "/connect");
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = async ({ data: key }) => {
+    port1.onmessage = null;
+    const received = await fetch("/callback?state=" + state, {
+      method: "POST", credentials: "omit", redirect: "error", body: new URLSearchParams({ key })
+    }).then(response => response.status === 204, () => false);
+    port1.postMessage(received);
+    document.querySelector("p").textContent = "Return to the dashboard and check your terminal.";
+  };
+  window.opener.postMessage(state, ${JSON.stringify(dashboardOrigin)}, [port2]);
+</script>`;
 }
 
 function escapeHtml(s: string): string {

@@ -2,7 +2,16 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import consola from "consola";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CreekApiError } from "@solcreek/sdk";
@@ -294,6 +303,66 @@ describe("creek whoami — the key in use", () => {
       });
       expect(out.message).toContain(why);
       expect(out.breadcrumbs[0].command).toBe("creek keys revoke --self --json");
+    },
+  );
+});
+
+describe("unreadable CLI config", () => {
+  it("does not report a missing login when the stored key cannot be read", async () => {
+    saveConfig({ token: null });
+    expect(await run(projectsCommand, {})).toBe(1);
+    expect(json()).toMatchObject({ ok: false, error: "cli_config_unreadable" });
+  });
+
+  it.each([undefined, "", "   "])(
+    "never guesses the API for an environment key (override %j)",
+    async (override) => {
+      if (override === undefined) delete process.env.CREEK_API_URL;
+      else process.env.CREEK_API_URL = override;
+      process.env.CREEK_TOKEN = SCOPED_KEY;
+      saveConfig({ apiUrl: API, token: null });
+      const request = vi.fn();
+      server.use(
+        http.all("*", () => {
+          request();
+          return HttpResponse.json(null, { status: 401 });
+        }),
+      );
+      for (const command of [whoamiCommand, projectsCommand, sub("self")]) {
+        stdout = "";
+        expect(await run(command, {})).toBe(1);
+        expect(request).not.toHaveBeenCalled();
+        expect(json()).toMatchObject({ ok: false, error: "cli_config_unreadable" });
+        expect(stdout).not.toContain(SCOPED_KEY);
+      }
+    },
+  );
+
+  it("uses an explicitly selected API and environment key without changing an unreadable config", async () => {
+    saveConfig({ apiUrl: "https://other.test", token: null });
+    process.env.CREEK_TOKEN = SCOPED_KEY;
+    const calls = api({ [SCOPED_KEY]: SCOPED });
+    expect(await run(whoamiCommand, {})).toBe(0);
+    expect(json()).toMatchObject({ api: API, tokenSource: "env:CREEK_TOKEN" });
+    expect(calls).toHaveLength(1);
+    expect(readConfig().token).toBeNull();
+  });
+
+  it.each([false, true])(
+    "refuses to log out through a config symlink (revoke %s)",
+    async (revoke) => {
+      const target = join(home, "managed.json");
+      const original = JSON.stringify({ token: SCOPED_KEY, tokenApiUrl: API });
+      writeFileSync(target, original);
+      mkdirSync(join(home, ".creek"));
+      symlinkSync(target, configPath());
+      const calls = api({ [SCOPED_KEY]: SCOPED });
+      expect(await run(logoutCommand, { revoke })).toBe(1);
+      expect(json()).toMatchObject({ ok: false, error: "cli_config_unreadable" });
+      expect(calls).toEqual([]);
+      expect(lstatSync(configPath()).isSymbolicLink()).toBe(true);
+      expect(readFileSync(target, "utf8")).toBe(original);
+      expect(stdout).not.toContain(SCOPED_KEY);
     },
   );
 });

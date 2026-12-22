@@ -13,9 +13,11 @@ Each command in the schema carries:
 
 Destructive: `deploy`, `rollback`, `init`, `env set`/`rm`, `domains rm`, `projects delete`, `db|storage|cache detach`/`delete`, `db shell`/`migrate`/`seed`, `restart`, `stop`.
 
-Non-interactive deploys need an explicit target: `--sandbox` (60-min
-preview) or `--prod` (permanent, requires sign-in). `--json` is
-auto-enabled when stdout is not a TTY; it does **not** skip the target gate.
+For Creek Cloud sign in before publishing. Use `--prod` only for an explicit production request. A CLI may still list `--sandbox` on installations where that service is disabled. If you see `sandbox_disabled`, stop. A local preview never needs a cloud deployment.
+
+Sandbox commands and example JSON below describe CLI compatibility only. They do not establish availability on Creek Cloud.
+
+`--json` is automatic for non-TTY output. It does not authorize publication.
 
 Project commands (`env`, `status`, `deployments`, `logs`, `metrics`,
 `domains`, `queue`, `rollback`, `db shell`/`db migrate`, `doctor --last`)
@@ -32,7 +34,8 @@ you meant to target.
 
 | Task | Command |
 |------|---------|
-| Authenticate (CI / agent) | `creek login --token <KEY> --json` |
+| First local sign-in with a human at the browser | `creek login --browser --json` when advertised by `whoami`. Recheck identity after approval. |
+| Authenticate (CI) | Set `CREEK_TOKEN` through the runner’s secret store and verify with `creek whoami --json`. |
 | Authenticate (human) | `creek login` |
 | Check auth | `creek whoami --json` |
 | Show the API key in use | `creek keys self --json` |
@@ -41,7 +44,7 @@ you meant to target.
 | Revoke the key in use | `creek keys revoke --self --json` |
 | Init project | `creek init --json` |
 | Preview deploy plan | `creek deploy --dry-run --json` |
-| Deploy sandbox | `creek deploy --sandbox --json` |
+| Deploy sandbox (only where enabled) | `creek deploy --sandbox --json` |
 | Deploy production | `creek deploy --prod --json` |
 | Deploy directory | `creek deploy ./dist --sandbox --json` |
 | Deploy from GitHub URL | `creek deploy https://github.com/user/repo --sandbox --json` |
@@ -263,4 +266,4 @@ Every `creek deploy --json` result carries `deploymentId` once a deployment exis
 
 `creek status --json` (a project) reports `productionDeploymentId`, the deployment production serves.
 
-Dry-run `nextStep` is a copy-pasteable command (`creek deploy --sandbox --json` or `--prod`). Follow it; do not strip the flags.
+Review dry-run `nextStep` against the approved target and available service. A suggested command never authorizes a deployment. Preserve the explicit target flags.

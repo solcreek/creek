@@ -61,19 +61,9 @@ For an unmapped error code or a generic `build_failed`, the
 `errorStep` tells you the phase (install / build / bundle) and the
 log entries carry the actual stderr.
 
-## 5. Redeploy
+## 5. Verify the fix
 
-```bash
-creek deploy --sandbox --json     # preview
-creek deploy --prod --json        # production (requires sign-in)
-creek verify <url> --json         # after sandbox
-```
-
-If the fix was config-side, `creek doctor --json` should now be clean.
-
-A non-TTY `creek deploy --json` without `--sandbox`/`--prod` returns
-`confirmation_required` — that is not a platform outage. Re-run with
-an explicit target.
+Check the fix locally. For config changes, rerun `creek doctor --json`. A preview request stays local. Only for an explicitly authorized production release, follow the [sign-in and publication workflow](workflows.md), review the plan and verify the returned URL.
 
 ## Troubleshooting (error-string table)
 
@@ -81,17 +71,21 @@ Quick lookup when the user reports a specific error string verbatim.
 
 | Error | Fix |
 |-------|-----|
-| "Not authenticated" | `creek login --token <KEY> --json` or set `CREEK_TOKEN` (agents: never `creek login` — it returns `interactive_login_unsupported`) |
-| `interactive_login_unsupported` | Pass `--token <KEY>` |
-| `confirmation_required` | Pass `--sandbox` or `--prod` |
-| "Invalid API key" | `creek login --token <KEY>` to re-authenticate |
+| `not_authenticated` or `interactive_login_unsupported` | Check `creek whoami --json`. With user consent on the same desktop, use `creek login --browser --json` only when advertised. Otherwise the user runs `creek login` in a local terminal. For remote jobs use `CREEK_TOKEN` from the secret store. Recheck identity. |
+| `cli_config_unreadable` | Stop. Have the user check locally that `~/.creek/config.json` is a readable regular file with valid JSON. Symlinks are unsupported. Never request the contents, overwrite the file or guess the API for `CREEK_TOKEN`. |
+| Dashboard shows **Continue with older CLI** | Recommend updating the CLI and restarting sign-in. Only the user can approve this fallback. It puts the key in a URL without verifying the local listener. |
+| Dashboard cannot confirm delivery | Check the CLI result and compare `key.name` from `creek whoami --json` with the displayed name. Only revoke a confirmed unused key. |
+| `browser_login_unavailable` or "Invalid API key" | Stop and check the API and credential source. Never ask for a key in chat. |
+| `login_timeout` or `cleanup: "unconfirmed"` | Stop and ask the user to review API Keys on the issuing dashboard and revoke any unused CLI key before retrying. |
+| `confirmation_required` | Confirm the intended target. Use `--prod` only with explicit production approval. |
+| `sandbox_disabled` | Stop and offer a local preview. Never escalate to production. |
 | `no_project` on `env`/`status`/`deployments`/`logs`/… | Pass `--project <slug>` (`creek projects --json` lists them) or cd to a dir whose `creek.toml`, wrangler config or package.json names the project (`foundConfig` = a config without a name; the directory name is never used) |
 | `no_package_json` | Add `index.html` (static) or a `package.json`; `creek.toml` alone is not enough |
 | "No project found" | Deploy from a dir with package.json or index.html |
 | "No supported project found in repo" | Use `--path` for monorepos |
 | "Project has no GitHub connection" (on `--from-github`) | Connect the repo first via the dashboard Settings → GitHub Connection |
 | "Could not determine target project" (on `--from-github`) | Pass `--project <slug>` or run the command from a directory with a `creek.toml` |
-| Sandbox expired | Redeploy — sandboxes last 60 minutes |
+| Sandbox expired | Use the local source to preview again. Expired temporary data cannot be recovered. |
 | Domain stuck "pending" | Set the records from `creek domains show <host> --json` (CNAME → `cname.bycreek.com`), then `creek domains activate` |
 | Build fails | Check `[build] command` in creek.toml |
 | Webhook not firing on push | Verify the repo is connected under project Settings; GitHub App must be installed on the repo's account |

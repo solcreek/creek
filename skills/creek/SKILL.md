@@ -5,7 +5,7 @@ description: Deploy, configure, and troubleshoot Creek projects via the CLI and 
 
 # Creek
 
-Creek deploys full-stack apps to Cloudflare Workers. Prefer the CLI over raw HTTP. Non-interactive (agent/CI) deploys **must** name a target — pass `--sandbox` or `--prod` (`--yes` also gets past the gate, see below); a bare `creek deploy --json` is refused.
+Creek deploys full-stack apps to Cloudflare Workers. Prefer the CLI. For Creek Cloud, use a local preview first and require sign-in plus an explicit production request before publishing with `--prod`. Never use `--yes` alone to choose a target.
 
 ## Discover commands
 
@@ -17,23 +17,25 @@ creek env set --help --json            # nested subcommand
 
 Do not scrape human `--help`. `destructive: true` means running the command may delete or overwrite existing data or change what is live: confirm with the user first. `dryRun: true` means it accepts `--dry-run` (not every destructive command does, and some additive ones do). An arg's `enum` lists the only values it accepts. A command reachable under another name lists it in `aliases` (`env rm` has `unset`).
 
-## Default loop
+## Sign up and publish on Creek Cloud
+
+Build and preview locally until the user asks to publish. A request for a preview never authorizes a production release.
+
+1. Check `creek whoami --json`. Only `not_authenticated` with no existing credentials is a first sign-in. Stop on invalid credentials or a `CREEK_TOKEN` override.
+2. If the CLI advertises `login.command` as `creek login --browser --json` and you share the user's desktop, explain that connecting saves a key locally with the user’s full team permissions, including production deployment, deletion and any platform admin access. With their agreement, run that exact command once. The user signs up or signs in and approves in their browser. Do not operate the form or ask for credentials in chat.
+3. Older CLI or browser unavailable? The user runs `creek login` in a terminal on the same machine. In remote jobs, use the runner's secret store for `CREEK_TOKEN`. On timeout, stop. If cleanup is unconfirmed, have the user review and revoke the unused CLI key in the dashboard before retrying.
+4. Recheck `creek whoami --json`, then resume the original request with its original scope. Check project and permissions before a write.
+
+For an explicit production request:
 
 ```bash
-creek doctor --json
-creek deploy --dry-run --json          # read wouldDeploy + nextStep; do not invent a command
-# nextStep is copy-pasteable. Typical:
-creek deploy --sandbox --json          # 60-min preview, no account
+creek doctor --auth --prod --json
+creek deploy --prod --dry-run --json  # check project, target and wouldDeploy
+creek deploy --prod --json
 creek verify <url> --json --contains "unique markup from the app"
 ```
 
-Signed-in production:
-
-```bash
-creek deploy --prod --json
-```
-
-`--yes` skips prompts (ToS). It is **not** implied by `--json`. `--sandbox`, `--prod` **or** `--yes` unblocks a non-TTY deploy, but `--yes` leaves the target implicit: signed in it deploys to **production** (with a deprecation warning on stderr), signed out to a sandbox. Prefer `--sandbox` / `--prod` so the destination is explicit.
+Treat sandbox availability as deployment-specific. On `sandbox_disabled` stop. Never fall back to production or retry through another interface.
 
 `creek deploy --prod` waits up to 2 minutes for the deploy to finish. `--wait 15m` (or `900s`, `1h`, bare ms; clamped to 1s–60m) waits longer. `error: "timeout"` means the **CLI** stopped waiting, not that the deploy failed — it may still be running and go live.
 
@@ -54,15 +56,15 @@ creek deployments logs <deploymentId> --json   # why it failed
 
 ## Do not
 
-- Do not run `creek deploy` or `creek deploy --json` without `--sandbox`, `--prod` or `--yes` in a non-TTY. You will get `confirmation_required`.
+- Do not run a bare `creek deploy` in an agent or CI. Confirm the target and use its explicit flag.
 - Do not treat a deploy `timeout` as a failure and redeploy blindly. Run `creek deployments wait <deploymentId> --json` with the id from the result.
 - Do not re-run a sandbox deploy whose failure carries `sandboxId`: check `creek status <sandboxId> --json`. Re-run only when the result says `retryable: true`.
 - Do not treat dry-run `wouldDeploy: true` as a license to omit the flags in `nextStep`.
-- Do not use a branch (preview) deploy of a project to try unreviewed code: it runs with the project's production database and every env var not marked `--target production`. Use `--sandbox` (no secrets, no project resources). See `references/deployment-modes.md`.
+- Do not use a branch (preview) deploy of a project to try unreviewed code: it runs with the project's production database and every env var not marked `--target production`. Use a local preview with synthetic data. See `references/deployment-modes.md`.
 - Do not assert the entire HTML document after a sandbox deploy — Creek injects a banner script. Assert **your** markup with `--contains`.
 - Do not POST to `sandbox-api.creek.dev` yourself. Some egress IPs get Cloudflare 1010. Use the CLI or MCP.
 - Production deploy on MCP is `deploy_prod` (GitHub connection, same as `creek deploy --from-github --prod`). It returns as soon as the build is dispatched, with a `deploymentId` — pass it to `wait_for_deployment` (or `get_deployment`), and on `deployment_failed` read `get_build_log`. If `deploymentId` is `null`, find the newest row for its `commitSha` with `list_deployments`. Rollback is `rollback`. Project listing/status/env: `list_projects`, `get_status`, `env_ls`, `env_set`, `env_rm`.
-- Do not run `creek login` in a headless agent. Use `creek login --token <KEY> --json` or `CREEK_TOKEN`. Non-TTY `creek login` without `--token` returns `interactive_login_unsupported` (it used to hang on a browser callback).
+- Bare `creek login` in a non-TTY returns `interactive_login_unsupported`. Browser signup requires the same computer as the CLI.
 - `CREEK_TOKEN` wins over the key `creek login` saved. `creek whoami --json` reports `tokenSource` and the key in use (`kind`, `team`, `effectiveScopes`, `expiresAt`); check `effectiveScopes` before a write. A key cannot mint or list keys (`creek keys ls`/`create` → `session_required`; use the dashboard). `creek logout --revoke --json` revokes the active key and is safe to re-run; with `CREEK_TOKEN` and a different saved key it answers `ambiguous_credentials` with the two commands to pick from. A key saved by `creek login` is bound to that API: every command refuses to send it elsewhere (`api_mismatch`); a key saved by an older CLI is unbound (`whoami` `keyBinding: "unbound"`) until you log in again. See `references/commands.md#api-keys`.
 - Mutating commands (`rollback`, `env set`/`rm`, `domains rm`, `db delete`, `storage delete`, `cache delete`) accept `--dry-run --json`. Follow `nextStep`; do not strip flags.
 - Do not retry an `unknown_flag` error by dropping `--dry-run`. That flag was not a preview — older CLIs silently ignored it and executed the mutation. Use `--help --json` (`dryRun: true` means `--dry-run` exists).
@@ -70,7 +72,7 @@ creek deployments logs <deploymentId> --json   # why it failed
 
 ## MCP (https://mcp.creek.dev)
 
-Sandbox, no auth: `deploy` (file map → preview URL + `proof`), `deploy_demo`, `deploy_status`, `deploy_delete`.
+Where sandbox support is enabled: `deploy` (file map → preview URL + `proof`), `deploy_demo`, `deploy_status`, `deploy_delete`.
 
 Every MCP tool answers JSON: `{ ok: true, … }` or `{ ok: false, error, message, … }`. Branch on `error`. `api_unreachable` carries `retryable` — retry only when it is `true`. A sandbox failure after creation (`timeout`, `deploy_failed`, `verify_failed`) carries `sandboxId`: call `deploy_status` with it, do not deploy again.
 
