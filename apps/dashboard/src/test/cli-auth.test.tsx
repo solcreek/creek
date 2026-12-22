@@ -145,7 +145,7 @@ it("waits for the matching CLI tab and delivery receipt", async () => {
   expect(tab.close).toHaveBeenCalledOnce();
 });
 
-it("cleans up if an older GET-only CLI closes while the key is being created", async () => {
+it("leaves the key intact when a legacy callback receipt is lost", async () => {
   setup(4567, null);
   const revoked = vi.fn();
   server.use(
@@ -160,47 +160,103 @@ it("cleans up if an older GET-only CLI closes while the key is being created", a
     }),
   );
   fireEvent.click(await screen.findByRole("button", { name: "Connect Creek CLI" }));
-  expect(await screen.findByText(/unused key was revoked/)).toBeInTheDocument();
-  expect(revoked).toHaveBeenCalledExactlyOnceWith({ keyId: "legacy" });
+  expect(await screen.findByText(/could not confirm delivery/i)).toBeInTheDocument();
+  expect(revoked).not.toHaveBeenCalled();
 });
 
-it.each(["received", "failed", "unconfirmed"])("handles the CLI callback (%s)", async (outcome) => {
+it.each(["received", "lost response", "unexpected status"])(
+  "handles the CLI callback (%s)",
+  async (outcome) => {
+    setup(4567);
+    const delivered = vi.fn();
+    const revoked = vi.fn();
+    server.use(
+      http.post(api + "/create", () =>
+        HttpResponse.json({ id: "new-key", key: "fixture+key", referenceId: "user-1" }),
+      ),
+      http.post(local + "/callback", async ({ request }) => {
+        const url = new URL(request.url);
+        delivered(
+          url.searchParams.get("state"),
+          url.searchParams.has("key"),
+          new URLSearchParams(await request.text()).get("key"),
+        );
+        return outcome === "lost response"
+          ? HttpResponse.error()
+          : new HttpResponse(null, { status: outcome === "received" ? 204 : 500 });
+      }),
+      http.post(api + "/delete", async ({ request }) => {
+        revoked(await request.json());
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    const button = await screen.findByRole("button", { name: "Connect Creek CLI" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    if (outcome === "received") {
+      expect(await screen.findByText(/Check your terminal/)).toBeInTheDocument();
+    } else {
+      expect(await screen.findByText(/could not confirm delivery/i)).toHaveTextContent(
+        /creek whoami --json/,
+      );
+      expect(screen.getByRole("link", { name: "Review API Keys" })).toHaveAttribute(
+        "href",
+        "/api-keys",
+      );
+      expect(screen.getByText(/^CLI \(.*Z\)$/)).toBeInTheDocument();
+      expect(screen.queryByText(/fixture\+key/)).not.toBeInTheDocument();
+    }
+    expect(delivered).toHaveBeenCalledExactlyOnceWith(state, false, "fixture+key");
+    expect(revoked).not.toHaveBeenCalled();
+  },
+);
+
+it("leaves the key intact if the local tab cannot confirm receipt", async () => {
   setup(4567);
-  const delivered = vi.fn();
+  const tab = { close: vi.fn() } as unknown as Window;
+  vi.spyOn(window, "open").mockReturnValue(tab);
+  const revoked = vi.fn();
+  server.use(
+    http.get(local + "/ready", () => HttpResponse.error()),
+    http.post(api + "/create", () =>
+      HttpResponse.json({ id: "tab-key", key: "fixture", referenceId: "user-1" }),
+    ),
+    http.post(api + "/delete", () => {
+      revoked();
+      return HttpResponse.json({ success: true });
+    }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Connect Creek CLI" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open local CLI tab" }));
+  const port = {
+    postMessage: vi.fn(() => port.onmessage({ data: false })),
+    close: vi.fn(),
+    onmessage: vi.fn(),
+  };
+  window.dispatchEvent(
+    Object.assign(new Event("message"), { origin: local, source: tab, data: state, ports: [port] }),
+  );
+  expect(await screen.findByText(/could not confirm delivery/i)).toBeInTheDocument();
+  expect(port.postMessage).toHaveBeenCalledExactlyOnceWith("fixture");
+  expect(revoked).not.toHaveBeenCalled();
+  expect(tab.close).toHaveBeenCalledOnce();
+});
+
+it("reports unconfirmed cleanup for a rejected key before delivery", async () => {
+  setup(4567);
   const revoked = vi.fn();
   server.use(
     http.post(api + "/create", () =>
-      HttpResponse.json({ id: "new-key", key: "fixture+key", referenceId: "user-1" }),
+      HttpResponse.json({ id: "other", key: "fixture", referenceId: "other-user" }),
     ),
-    http.post(local + "/callback", async ({ request }) => {
-      const url = new URL(request.url);
-      delivered(
-        url.searchParams.get("state"),
-        url.searchParams.has("key"),
-        new URLSearchParams(await request.text()).get("key"),
-      );
-      return outcome === "received"
-        ? new HttpResponse(null, { status: 204 })
-        : HttpResponse.error();
-    }),
     http.post(api + "/delete", async ({ request }) => {
       revoked(await request.json());
-      return outcome === "unconfirmed"
-        ? HttpResponse.json({}, { status: 500 })
-        : HttpResponse.json({ success: true });
+      return HttpResponse.json({}, { status: 500 });
     }),
   );
-  const button = await screen.findByRole("button", { name: "Connect Creek CLI" });
-  fireEvent.click(button);
-  fireEvent.click(button);
-  const expected =
-    outcome === "received"
-      ? /Check your terminal/
-      : outcome === "failed"
-        ? /unused key was revoked/
-        : /revoke any unused CLI key/;
-  expect(await screen.findByText(expected)).toBeInTheDocument();
-  expect(delivered).toHaveBeenCalledExactlyOnceWith(state, false, "fixture+key");
-  if (outcome === "received") expect(revoked).not.toHaveBeenCalled();
-  else expect(revoked).toHaveBeenCalledExactlyOnceWith({ keyId: "new-key" });
+  fireEvent.click(await screen.findByRole("button", { name: "Connect Creek CLI" }));
+  expect(await screen.findByText(/does not match the approved account/)).toHaveTextContent(
+    /revoke any unused CLI key/,
+  );
+  expect(revoked).toHaveBeenCalledExactlyOnceWith({ keyId: "other" });
 });

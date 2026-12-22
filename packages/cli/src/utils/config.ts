@@ -1,7 +1,7 @@
 import {
   readFileSync,
   writeFileSync,
-  existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -61,14 +61,48 @@ export function getConfigDir(): string {
   return configDir();
 }
 
-export function readCliConfig(): CliConfig {
+// Only a missing file means an empty config. Never expose parser diagnostics
+// to an agent: they may include the stored credential.
+function loadCliConfig(): CliConfig | null {
   const file = configFile();
-  if (!existsSync(file)) return {};
   try {
-    return JSON.parse(readFileSync(file, "utf-8"));
-  } catch {
-    return {};
+    const value = JSON.parse(readFileSync(file, "utf8"));
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    for (const field of ["token", "tokenApiUrl", "apiUrl"]) {
+      if (field in value && typeof value[field] !== "string") return null;
+    }
+    return value;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      // A dangling link is an existing config too.
+      try {
+        if (!lstatSync(file, { throwIfNoEntry: false })) return {};
+      } catch {
+        return null;
+      }
+    }
+    return null;
   }
+}
+
+const CONFIG_ERROR =
+  "Cannot read ~/.creek/config.json. Check its permissions and JSON format before signing in. Keep its contents private.";
+
+export function exitUnreadableConfig(jsonMode: boolean): never {
+  if (jsonMode)
+    jsonOutput(
+      { ok: false, authenticated: false, error: "cli_config_unreadable", message: CONFIG_ERROR },
+      1,
+    );
+  consola.error(CONFIG_ERROR);
+  process.exit(1);
+}
+
+/** Writers must preserve an existing config they cannot read. */
+export function readCliConfig(): CliConfig {
+  const config = loadCliConfig();
+  if (!config) throw new Error(CONFIG_ERROR);
+  return config;
 }
 
 // Each contender publishes a non-empty directory in one rename. Its single
@@ -168,6 +202,8 @@ export function clearCliToken(expected?: string): boolean {
 export type TokenSource = "env:CREEK_TOKEN" | "config";
 
 export interface TokenInfo {
+  /** Do not offer sign-in or overwrite a config that could not be read. */
+  configUnreadable?: boolean;
   /** The key every command sends; "" or undefined means not authenticated. */
   token: string | undefined;
   source: TokenSource | null;
@@ -196,15 +232,15 @@ export interface TokenInfo {
  * The key in use and where it came from. Same precedence as getToken():
  * CREEK_TOKEN, when set at all (even empty), wins over the stored key.
  */
-export function getTokenInfo(): TokenInfo {
-  const config = readCliConfig();
-  const stored = config.token || undefined;
-  const savedApiUrl = stored ? config.tokenApiUrl : undefined;
+export function getTokenInfo(config = loadCliConfig()): TokenInfo {
+  const stored = config?.token || undefined;
+  const savedApiUrl = stored ? config?.tokenApiUrl : undefined;
   const saved = {
+    ...(config === null ? { configUnreadable: true } : {}),
     savedToken: stored,
     savedApiUrl,
-    savedKeyUnbound: Boolean(stored) && !config.tokenApiUrl,
-    savedKeyApiMismatch: savedApiUrl !== undefined && !sameApiUrl(savedApiUrl, getApiUrl()),
+    savedKeyUnbound: Boolean(stored) && !config?.tokenApiUrl,
+    savedKeyApiMismatch: savedApiUrl !== undefined && !sameApiUrl(savedApiUrl, apiUrlFor(config)),
   };
   const env = process.env.CREEK_TOKEN;
   if (env !== undefined) {
@@ -229,6 +265,15 @@ export function getTokenSource(): {
 } {
   const { source, shadowsConfigToken } = getTokenInfo();
   return { source, shadowsConfigToken };
+}
+
+/** Check the credential and API against the same snapshot, including under the writer lock. */
+export function canStartBrowserLogin(config = loadCliConfig()): boolean {
+  return (
+    config !== null &&
+    getTokenInfo(config).source === null &&
+    sameApiUrl(apiUrlFor(config), DEFAULT_API_URL)
+  );
 }
 
 /**
@@ -300,11 +345,15 @@ export function exitApiMismatch(
 export function isSignedIn(): boolean {
   const env = process.env.CREEK_TOKEN;
   if (env !== undefined) return env !== "";
-  return Boolean(readCliConfig().token);
+  return Boolean(loadCliConfig()?.token);
+}
+
+function apiUrlFor(config: CliConfig | null): string {
+  return process.env.CREEK_API_URL ?? config?.apiUrl ?? DEFAULT_API_URL;
 }
 
 export function getApiUrl(): string {
-  return process.env.CREEK_API_URL ?? readCliConfig().apiUrl ?? DEFAULT_API_URL;
+  return apiUrlFor(loadCliConfig());
 }
 
 /**

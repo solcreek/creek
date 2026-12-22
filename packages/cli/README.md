@@ -72,6 +72,8 @@ Every command supports these flags:
 
 Read `creek whoami --json`. If it exits 1 with `not_authenticated` and advertises `login.command` as `creek login --browser --json`, a local agent can ask permission to start that command. The user completes signup or login and approves access in their own browser. The agent waits for a single JSON result. The CLI saves the verified key on that computer with your full team permissions and any platform admin access. Never paste passwords or keys into chat.
 
+- If the dashboard cannot confirm delivery, check the CLI result and compare `key.name` in `creek whoami --json` with the displayed key name. Revoke only a confirmed unused key.
+- On `cli_config_unreadable`, stop and check the permissions and JSON in `~/.creek/config.json` locally. Never paste the file in chat.
 - Recheck `creek whoami --json` and resume the original task. Publishing requires a separate request for production.
 - A bare non-interactive `creek login` still fails immediately with `interactive_login_unsupported`. For older versions, run interactive `creek login` in your terminal.
 - The callback expires after two minutes. If the browser blocks the direct connection, choose **Open local CLI tab** while the terminal is waiting. With an older CLI, **Continue with older CLI** uses the original browser redirect.

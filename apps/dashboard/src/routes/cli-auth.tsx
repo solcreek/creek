@@ -26,6 +26,7 @@ type KeyOutcome =
   | { status: "review" | "fallback" }
   | { status: "creating" }
   | { status: "done" }
+  | { status: "unconfirmed"; keyName: string }
   | { status: "error"; error: string };
 
 function CliAuthPage() {
@@ -99,10 +100,12 @@ function CliAuthPage() {
     }
 
     let keyId: string | undefined;
+    const keyName = `CLI (${new Date().toISOString()})`;
+    let handoffStarted = false;
     let reason = "Could not connect to the CLI.";
     try {
       if (expired(expiresAt)) return fail(EXPIRED);
-      const result = await authClient.apiKey.create({ name: `CLI (${new Date().toISOString()})` });
+      const result = await authClient.apiKey.create({ name: keyName });
       const key = result.data?.key;
       keyId = result.data?.id;
       if (!key || !keyId) throw new Error("Incomplete key response");
@@ -113,6 +116,9 @@ function CliAuthPage() {
         throw new Error(reason);
       }
       if (expired(expiresAt)) throw new Error(EXPIRED);
+      // From here the CLI may already have saved the key, even if its
+      // response is lost. Only the CLI can safely discard a delivered key.
+      handoffStarted = true;
       if (tab) {
         await tab.send(key);
       } else if (legacy && fallback) {
@@ -120,8 +126,7 @@ function CliAuthPage() {
         // when the browser blocks cross-origin loopback fetches.
         window.location.assign(`${local}/callback?` + new URLSearchParams({ key, state }));
       } else if (legacy) {
-        // Legacy listeners accept only GET. Keep the dashboard open so a
-        // connection failure can still trigger cleanup by key ID.
+        // Legacy listeners accept only GET and return an opaque response.
         await fetch(`${local}/callback?` + new URLSearchParams({ key, state }), {
           ...options,
           signal: AbortSignal.timeout(5000),
@@ -137,6 +142,7 @@ function CliAuthPage() {
       }
       setOutcome({ status: "done" });
     } catch {
+      if (handoffStarted) return setOutcome({ status: "unconfirmed", keyName });
       if (!keyId) return fail(`Failed to create API key. ${CLEANUP}`);
       const deleted = await authClient.apiKey.delete({ keyId }).catch(() => null);
       fail(`${reason} ${deleted?.data?.success ? "The unused key was revoked." : CLEANUP}`);
@@ -205,6 +211,21 @@ function CliAuthPage() {
               Confirm that the CLI verified and saved your key. If it failed, review API Keys and
               revoke any unused CLI key before retrying.
             </p>
+          </div>
+        )}
+
+        {status === "unconfirmed" && outcome.status === "unconfirmed" && (
+          <div className="space-y-3">
+            <p role="status" className="text-sm">
+              We could not confirm delivery. Check your terminal or agent and run{" "}
+              <code>creek whoami --json</code> on this computer. If <code>key.name</code> matches
+              the name below, the CLI is using this key.
+            </p>
+            <p className="break-words font-mono text-sm">{outcome.keyName}</p>
+            <p className="text-sm">Only revoke this key if you confirm it is unused.</p>
+            <a className="underline" href="/api-keys">
+              Review API Keys
+            </a>
           </div>
         )}
 

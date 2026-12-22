@@ -72,6 +72,8 @@ Quick lookup when the user reports a specific error string verbatim.
 | Error | Fix |
 |-------|-----|
 | `not_authenticated` or `interactive_login_unsupported` | Check `creek whoami --json`. With user consent on the same desktop, use `creek login --browser --json` only when advertised. Otherwise the user runs `creek login` in a local terminal. For remote jobs use `CREEK_TOKEN` from the secret store. Recheck identity. |
+| `cli_config_unreadable` | Stop. Have the user check `~/.creek/config.json` permissions and JSON locally. Never request its contents or overwrite it. |
+| Dashboard cannot confirm delivery | Check the CLI result and compare `key.name` from `creek whoami --json` with the displayed name. Only revoke a confirmed unused key. |
 | `browser_login_unavailable` or "Invalid API key" | Stop and check the API and credential source. Never ask for a key in chat. |
 | `login_timeout` or `cleanup: "unconfirmed"` | Stop and ask the user to review API Keys on the issuing dashboard and revoke any unused CLI key before retrying. |
 | `confirmation_required` | Confirm the intended target. Use `--prod` only with explicit production approval. |

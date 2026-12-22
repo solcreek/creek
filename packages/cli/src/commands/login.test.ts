@@ -7,7 +7,7 @@ import { startAuthServer } from "../utils/auth-server.js";
 import { EventEmitter } from "node:events";
 import { spawn } from "node:child_process";
 import { CreekClient } from "@solcreek/sdk";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readCliConfig, writeCliConfig } from "../utils/config.js";
@@ -148,6 +148,50 @@ describe("creek login (non-TTY)", () => {
     expect((await run(loginCommand, { browser: true }, 1)).error).toBe("browser_login_unavailable");
     expect(startAuthServer).not.toHaveBeenCalled();
   });
+  it.each(['{"token":"private-fixture",', "null", "[]", '{"token":123}', '{"apiUrl":false}'])(
+    "refuses a malformed config without disclosing or replacing it (%#)",
+    async (contents) => {
+      const path = join(home, ".creek", "config.json");
+      mkdirSync(join(home, ".creek"));
+      writeFileSync(path, contents);
+      const account = await run(whoamiCommand, {}, 1);
+      expect(account).toMatchObject({ error: "cli_config_unreadable", authenticated: false });
+      expect(account.login).toBeUndefined();
+      expect(stdout).not.toContain("private-fixture");
+      for (const args of [{}, { browser: true }]) {
+        const result = await run(loginCommand, args, 1);
+        expect(result.error).toBe("cli_config_unreadable");
+        expect(result.login).toBeUndefined();
+        expect(stdout).not.toContain("private-fixture");
+      }
+      expect(startAuthServer).not.toHaveBeenCalled();
+      expect(readFileSync(path, "utf8")).toBe(contents);
+    },
+  );
+
+  it("distinguishes an unreadable file from a missing config even with an API override", async () => {
+    mkdirSync(join(home, ".creek", "config.json"), { recursive: true });
+    vi.stubEnv("CREEK_API_URL", "https://api.creek.dev");
+    expect((await run(whoamiCommand, {}, 1)).error).toBe("cli_config_unreadable");
+    expect((await run(loginCommand, { browser: true }, 1)).error).toBe("cli_config_unreadable");
+    expect(startAuthServer).not.toHaveBeenCalled();
+  });
+
+  it("preserves a config that becomes malformed during verification and discards only the new key", async () => {
+    const path = join(home, ".creek", "config.json");
+    const original = '{"token":"private-fixture",';
+    writeCliConfig({ apiUrl: "https://api.creek.dev" });
+    setup().waitForCallback.mockResolvedValue("crk_sk_live_Fixture");
+    vi.spyOn(CreekClient.prototype, "getSession").mockImplementation(async () => {
+      writeFileSync(path, original);
+      return { user: { name: "User", email: "a@example.test" } } as never;
+    });
+    expect((await run(loginCommand, { browser: true }, 1)).cleanup).toBe("revoked");
+    expect(CreekClient.prototype.revokeApiKeySelf).toHaveBeenCalledOnce();
+    expect(readFileSync(path, "utf8")).toBe(original);
+    expect(stdout).not.toContain("private-fixture");
+  });
+
   it("pins the issuer for equivalent Cloud URLs while the opener stays attached", async () => {
     vi.stubEnv("CREEK_API_URL", "https://api.creek.dev:443/");
     expect((await run(whoamiCommand, {}, 1)).login.command).toBe("creek login --browser --json");

@@ -4,6 +4,8 @@ import { spawn } from "node:child_process";
 import { CreekClient } from "@solcreek/sdk";
 import {
   DEFAULT_API_URL,
+  canStartBrowserLogin,
+  exitUnreadableConfig,
   sameApiUrl,
   writeCliConfig,
   readCliConfig,
@@ -74,6 +76,7 @@ export const loginCommand = defineCommand({
   },
   async run({ args }) {
     const jsonMode = resolveJsonMode(args);
+    if (getTokenInfo().configUnreadable) exitUnreadableConfig(jsonMode);
 
     if (args.browser) {
       if (args.token !== undefined || args.headless || !browserSignup()) {
@@ -255,8 +258,9 @@ async function saveAndVerify(apiKey: string, jsonMode = false, browser?: Browser
   if (!jsonMode) consola.start("Verifying...");
   const apiUrl = browser?.apiUrl ?? getApiUrl();
   const client = new CreekClient(apiUrl, apiKey);
-  const canSave = () =>
-    !browser || (browser.firstLogin ? !!browserSignup() : sameApiUrl(apiUrl, getApiUrl()));
+  const canSave = (config?: ReturnType<typeof readCliConfig>) =>
+    !browser ||
+    (browser.firstLogin ? canStartBrowserLogin(config) : sameApiUrl(apiUrl, getApiUrl()));
   const changed = "Credentials or API changed during login. Check creek whoami --json.";
   if (browser && !canSave())
     return discardBrowserKey(browser, client, jsonMode, "browser_login_unavailable", changed);
@@ -313,8 +317,9 @@ async function saveAndVerify(apiKey: string, jsonMode = false, browser?: Browser
   let saved;
   try {
     saved = writeCliConfig(() => {
-      if (!canSave()) return;
-      return { ...readCliConfig(), token: apiKey, tokenApiUrl: apiUrl };
+      const config = readCliConfig();
+      if (!canSave(config)) return;
+      return { ...config, token: apiKey, tokenApiUrl: apiUrl };
     });
   } catch (err) {
     if (!browser) throw err;

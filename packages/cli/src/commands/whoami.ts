@@ -2,7 +2,7 @@ import { defineCommand } from "citty";
 import consola from "consola";
 import { browserSignup } from "../utils/browser-signup.js";
 import { CreekClient } from "@solcreek/sdk";
-import { exitApiMismatch, getTokenInfo, getApiUrl } from "../utils/config.js";
+import { exitApiMismatch, exitUnreadableConfig, getTokenInfo, getApiUrl } from "../utils/config.js";
 import { globalArgs, resolveJsonMode, jsonOutput, AUTH_BREADCRUMBS } from "../utils/output.js";
 import {
   describeTokenSource,
@@ -25,6 +25,7 @@ export const whoamiCommand = defineCommand({
   async run({ args }) {
     const jsonMode = resolveJsonMode(args);
     const info = getTokenInfo();
+    if (info.configUnreadable && !info.token) exitUnreadableConfig(jsonMode);
     const token = info.token;
     const warning = envOverrideWarning(info);
 
