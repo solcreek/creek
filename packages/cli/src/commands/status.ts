@@ -280,6 +280,7 @@ async function projectStatus(projectArgSlug: string | undefined, jsonMode: boole
         framework: project.framework,
         productionDeploymentId,
         bindings: resolved ? resolved.bindings.map((b) => b.type) : [],
+        unsupportedBindings: resolved?.unsupportedBindings ?? [],
         undeclaredBindings,
         cron: resolved?.cron ?? [],
         queue: resolved?.queue ?? false,
