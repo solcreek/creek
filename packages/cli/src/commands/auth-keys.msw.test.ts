@@ -308,6 +308,12 @@ describe("creek whoami — the key in use", () => {
 });
 
 describe("unreadable CLI config", () => {
+  it("does not report a missing login when the stored key cannot be read", async () => {
+    saveConfig({ token: null });
+    expect(await run(projectsCommand, {})).toBe(1);
+    expect(json()).toMatchObject({ ok: false, error: "cli_config_unreadable" });
+  });
+
   it.each([undefined, "", "   "])(
     "never guesses the API for an environment key (override %j)",
     async (override) => {

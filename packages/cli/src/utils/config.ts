@@ -101,6 +101,14 @@ export function exitUnreadableConfig(jsonMode: boolean): never {
   process.exit(1);
 }
 
+// Commands that need the config must stop before choosing a destination
+// or suggesting a login. Writers throw instead so they can release the lock.
+function configForCommand(): CliConfig {
+  const config = loadCliConfig();
+  if (config === null) exitUnreadableConfig(process.argv.includes("--json") || !isTTY);
+  return config;
+}
+
 /** Writers must preserve an existing config they cannot read. */
 export function readCliConfig(): CliConfig {
   const config = loadCliConfig();
@@ -163,6 +171,7 @@ export function writeCliConfig(update: CliConfig | (() => CliConfig | undefined)
   const pending = mkdtempSync(join(configDir(), `writer-${process.pid}-`));
   const owner = basename(pending);
   let dir = pending;
+  let committed = false;
   try {
     writeFileSync(join(pending, owner), "", { flag: "wx", mode: 0o600 });
     try {
@@ -182,9 +191,16 @@ export function writeCliConfig(update: CliConfig | (() => CliConfig | undefined)
     const file = configFile();
     checkConfigFile(file);
     renameSync(staged, file);
+    committed = true;
     return true;
   } finally {
-    releaseWriter(dir, owner);
+    try {
+      releaseWriter(dir, owner);
+    } catch (err) {
+      // A successful rename leaves an empty lock the next writer can reclaim.
+      // Reporting a failed save here would revoke the key now on disk.
+      if (!committed) throw err;
+    }
   }
 }
 
@@ -292,7 +308,7 @@ export function canStartBrowserLogin(config = loadCliConfig()): boolean {
 export function getToken(): string | undefined {
   const env = process.env.CREEK_TOKEN;
   if (env !== undefined) return env;
-  const info = getTokenInfo();
+  const info = getTokenInfo(configForCommand());
   if (info.savedKeyApiMismatch) {
     // No args here: JSON when asked for, or when stdout is not a terminal
     // (resolveJsonMode's rule).
@@ -349,8 +365,9 @@ export function exitApiMismatch(
  */
 export function isSignedIn(): boolean {
   const env = process.env.CREEK_TOKEN;
-  if (env !== undefined) return env !== "";
-  return Boolean(loadCliConfig()?.token);
+  if (env && process.env.CREEK_API_URL?.trim()) return true;
+  const config = configForCommand();
+  return Boolean(env ?? config.token);
 }
 
 function apiUrlFor(config: CliConfig): string {
@@ -368,9 +385,7 @@ export function getApiUrl(): string {
   // destination for CREEK_TOKEN when that selection is unknown.
   const override = process.env.CREEK_API_URL;
   if (override?.trim()) return override;
-  const config = loadCliConfig();
-  if (!config) exitUnreadableConfig(process.argv.includes("--json") || !isTTY);
-  return apiUrlFor(config);
+  return apiUrlFor(configForCommand());
 }
 
 /**

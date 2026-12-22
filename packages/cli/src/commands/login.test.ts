@@ -12,6 +12,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -21,6 +23,10 @@ import { join } from "node:path";
 import { readCliConfig, writeCliConfig } from "../utils/config.js";
 
 vi.mock("../utils/auth-server.js", () => ({ startAuthServer: vi.fn() }));
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return { ...fs, rmdirSync: vi.fn(fs.rmdirSync) };
+});
 vi.mock("node:child_process", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:child_process")>()),
   spawn: vi.fn(),
@@ -271,6 +277,28 @@ describe("creek login (non-TTY)", () => {
     expect((await run(loginCommand, { browser: true }, 1)).error).toBe("cli_config_unreadable");
     expect(startAuthServer).not.toHaveBeenCalled();
     expect(lstatSync(path).isSymbolicLink()).toBe(true);
+  });
+
+  it("keeps a committed browser key when releasing the writer lock fails", async () => {
+    const key = "crk_sk_live_LocalSignupExampleFixture";
+    setup().waitForCallback.mockResolvedValue(key);
+    vi.spyOn(CreekClient.prototype, "getSession").mockResolvedValue({
+      user: { name: "User", email: "a@example.test" },
+    } as never);
+    vi.mocked(rmdirSync).mockImplementationOnce(() => {
+      throw Object.assign(new Error("cannot remove writer directory"), { code: "EACCES" });
+    });
+
+    const result = await run(loginCommand, { browser: true }, 0);
+    expect(result).toMatchObject({ ok: true, saved: true, tokenSource: "config" });
+    expect(CreekClient.prototype.revokeApiKeySelf).not.toHaveBeenCalled();
+    expect(readCliConfig()).toMatchObject({ token: key, tokenApiUrl: "https://api.creek.dev" });
+    expect(stdout).not.toContain(key);
+    const lock = join(home, ".creek", "config-writer");
+    expect(rmdirSync).toHaveBeenCalledWith(lock);
+    expect(readdirSync(lock)).toEqual([]);
+    expect(writeCliConfig({ token: "later" })).toBe(true);
+    expect(readCliConfig().token).toBe("later");
   });
 
   it("serializes competing writers and preserves the committed config if the update fails", () => {
