@@ -439,7 +439,7 @@ describe("buildAndBundle — worker with static assets", { timeout: BUILD_TIMEOU
     makeRepo({
       "creek.toml": creekToml("dist/worker.js"),
       "dist/worker.js":
-        'import { DurableObject } from "cloudflare:workers";\nimport { secret } from "./chunks/server.js";\nexport class Room extends DurableObject {}\nexport default { fetch() { return new Response(secret); } };\n',
+        'import { secret } from "./chunks/server.js";\nexport default { fetch() { return new Response(secret); } };\n',
       "dist/worker.js.map": "{}",
       "dist/chunks/server.js": 'export const secret = "server-only";\n',
       "dist/chunks/server.js.map": "{}",
@@ -450,6 +450,20 @@ describe("buildAndBundle — worker with static assets", { timeout: BUILD_TIMEOU
     const bundle = await build();
 
     expect([...bundle.manifest.assets].sort()).toEqual(["chunks/client.js", "index.html"]);
+    const worker = Buffer.from(bundle.serverFiles!["worker.js"], "base64").toString();
+    expect(worker).toContain("server-only");
+  });
+
+  test("accepts a pre-bundled worker that imports a runtime module", async () => {
+    makeRepo({
+      "creek.toml": creekToml("dist/worker.js"),
+      "dist/worker.js": `import { DurableObject } from "cloudflare:workers";\nexport class Room extends DurableObject {}\n${WORKER}`,
+      "dist/index.html": "home",
+    });
+
+    const bundle = await build();
+
+    expect(bundle.manifest.assets).toEqual(["index.html"]);
   });
 
   test("does not publish the project itself when a wrangler worker has no output dir", async () => {
