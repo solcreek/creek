@@ -51,13 +51,18 @@ function successBuild(assets: Record<string, string> = { "index.html": "PCFET0N.
   });
 }
 
-function workerBuild() {
+function workerBuild(assets: Record<string, string> = {}) {
   return async () => ({
     success: true,
     config: { framework: null, renderMode: "worker" },
     bundle: {
-      manifest: { assets: [], hasWorker: true, entrypoint: "worker.js", renderMode: "worker" },
-      assets: {},
+      manifest: {
+        assets: Object.keys(assets),
+        hasWorker: true,
+        entrypoint: "worker.js",
+        renderMode: "worker",
+      },
+      assets,
       serverFiles: { "worker.js": "ZXhwb3J0IGRlZmF1bHQ=" },
     },
   });
@@ -173,6 +178,19 @@ describe("handleWebBuild — build failures", () => {
     expect(s.status).toBe("failed");
     expect(s.error).toContain("npm install failed");
     expect(s.failedStep).toBe("build");
+  });
+
+  test("a user-declared worker with static assets still requires an account", async () => {
+    const env = createEnv();
+    await handleWebBuild(
+      { buildId: "b-worker-assets", repoUrl: "..." },
+      env,
+      workerBuild({ "index.html": "aG9tZQ==" }),
+    );
+
+    const s = getStatus(env, "b-worker-assets");
+    expect(s.status).toBe("failed");
+    expect(s.error).toContain("require authenticated deployment");
   });
 
   test("build throws → KV failed", async () => {

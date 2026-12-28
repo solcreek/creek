@@ -466,6 +466,59 @@ describe("buildAndBundle — worker with static assets", { timeout: BUILD_TIMEOU
     expect(bundle.manifest.assets).toEqual(["index.html"]);
   });
 
+  test("keeps the modules of a source worker inside the output dir out of the assets", async () => {
+    makeRepo({
+      "creek.toml": creekToml("dist/_worker.ts"),
+      "dist/_worker.ts":
+        'import { secret } from "./lib/secret";\nexport default { fetch() { return new Response(secret); } };\n',
+      "dist/lib/secret.ts": 'export const secret = "server-only";\n',
+      "dist/index.html": "home",
+    });
+
+    const bundle = await build();
+
+    expect(bundle.manifest.assets).toEqual(["index.html"]);
+  });
+
+  test("a computed or missing import() neither fails the build nor hides client files", async () => {
+    makeRepo({
+      "creek.toml": creekToml("dist/worker.js"),
+      "dist/worker.js":
+        'const load = (n) => import(`./${n}.js`);\nconst optional = () => import("./missing.js");\nexport default { fetch() { return new Response(String([load, optional])); } };\n',
+      "dist/app.js": "client",
+      "dist/index.html": "home",
+    });
+
+    const bundle = await build();
+
+    expect([...bundle.manifest.assets].sort()).toEqual(["app.js", "index.html"]);
+  });
+
+  test("warns when creek.toml publishes nothing because its output is the project root", async () => {
+    makeRepo({
+      "creek.toml": '[project]\nname = "app"\n[build]\noutput = "."\nworker = "server/worker.ts"\n',
+      "server/worker.ts": WORKER,
+      "index.html": "home",
+    });
+
+    const result = await buildAndBundle({ repoUrl: tmpDir });
+
+    if ("error" in result) throw new Error(result.message);
+    expect(result.bundle.manifest.assets).toEqual([]);
+    expect(JSON.stringify(result.logs)).toContain("no static files published");
+  });
+
+  test("a static project with an empty output still ships its files", async () => {
+    makeRepo({
+      "creek.toml": '[project]\nname = "app"\n[build]\noutput = ""\n',
+      "index.html": "home",
+    });
+
+    const bundle = await build();
+
+    expect(bundle.manifest.assets).toContain("index.html");
+  });
+
   test("does not publish the project itself when a wrangler worker has no output dir", async () => {
     makeRepo({
       "wrangler.toml": 'name = "app"\nmain = "src/index.ts"\n',

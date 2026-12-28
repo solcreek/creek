@@ -122,9 +122,14 @@ export async function handleWebBuild(
 
     // Validate bundle
     const assets = buildResult.bundle?.assets;
-    if (!assets || Object.keys(assets).length === 0) {
+    // A worker the user declared, unlike a framework's (vinext), may need
+    // migrations and vars that this path doesn't forward.
+    const userWorker =
+      buildResult.bundle?.manifest?.renderMode === "worker" && !buildResult.config?.framework;
+    if (userWorker || !assets || Object.keys(assets).length === 0) {
       const hasWorker =
-        buildResult.bundle?.serverFiles && Object.keys(buildResult.bundle.serverFiles).length > 0;
+        userWorker ||
+        (buildResult.bundle?.serverFiles && Object.keys(buildResult.bundle.serverFiles).length > 0);
       await updateKV(env, buildId, {
         status: "failed",
         error: hasWorker

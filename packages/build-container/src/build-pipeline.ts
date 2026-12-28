@@ -14,6 +14,7 @@ import {
   readdirSync,
   rmSync,
   mkdirSync,
+  statSync,
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
@@ -414,10 +415,19 @@ export async function buildAndBundle(req: BuildRequest): Promise<BuildResult | B
       assetsDir = plannedAssets.dir;
       // A wrangler worker without a framework resolves its output to ".": the
       // project itself, whose source must not be published.
-      if (assetsDir && !relative(workDir, join(workDir, assetsDir))) assetsDir = null;
-      if (assetsDir) {
+      if (assetsDir !== null && !relative(workDir, join(workDir, assetsDir))) {
+        assetsDir = null;
+        if (resolved.source === "creek.toml") {
+          log(
+            "bundle",
+            "warn",
+            "no static files published: [build].output is the project root; point it at the directory with the client files",
+          );
+        }
+      }
+      if (assetsDir !== null) {
         if (plannedAssets.excludeFile) workerPaths = [plannedAssets.excludeFile];
-        if (worker.strategy === "upload-asis") {
+        if (plannedAssets.excludeFile || worker.strategy === "upload-asis") {
           try {
             workerPaths.push(
               ...workerModulesInside(
@@ -438,7 +448,7 @@ export async function buildAndBundle(req: BuildRequest): Promise<BuildResult | B
       }
     }
 
-    if (assetsDir) {
+    if (assetsDir !== null) {
       const outputDir = join(workDir, assetsDir);
       if (existsSync(outputDir)) {
         const collected = collectAssetsBase64(outputDir);
@@ -455,6 +465,9 @@ export async function buildAndBundle(req: BuildRequest): Promise<BuildResult | B
           const hidden = new Set(workerPaths.flatMap((p) => [p, `${p}.map`]));
           for (const p of hidden) delete assets[p];
           fileList = fileList.filter((p) => !hidden.has(p));
+        }
+        if (isWorker) {
+          log("bundle", "info", `publishing ${fileList.length} static file(s) from ${assetsDir}`);
         }
       }
     }
@@ -896,35 +909,64 @@ function collectAssetsBase64(
 }
 
 /**
- * The modules a pre-bundled worker reaches by relative import (its entry
- * included) that lie inside `assetsDir`, as paths relative to it. A bundler
- * that code-splits emits them beside the public files. Packages stay external,
- * so a runtime import such as `cloudflare:workers` doesn't stop the walk.
+ * The modules a worker reaches by relative import (its entry included) that lie
+ * inside `assetsDir`, as paths relative to it. A bundler that code-splits emits
+ * them beside the public files. Imports are listed, not resolved by esbuild, so
+ * a computed `import()` or an optional missing module doesn't fail the build.
  */
 function workerModulesInside(entryPath: string, assetsDir: string, workDir: string): string[] {
-  const metaPath = join(workDir, "__creek_worker_meta.json");
-  execFileSync(
-    "esbuild",
-    [
-      entryPath,
-      "--bundle",
-      "--format=esm",
-      "--platform=neutral",
-      "--packages=external",
-      ...[".wasm", ".bin", ".txt", ".html", ".sql"].map((ext) => `--loader:${ext}=empty`),
-      `--metafile=${metaPath}`,
-      `--outfile=${join(workDir, "__creek_worker_meta.mjs")}`,
-      "--log-level=error",
-    ],
-    { cwd: workDir, stdio: "pipe", timeout: 30_000 },
-  );
-  const meta = JSON.parse(readFileSync(metaPath, "utf-8")) as { inputs: Record<string, unknown> };
-  // esbuild names inputs by real path, relative to its working directory.
-  const root = realpathSync(assetsDir);
   const cwd = realpathSync(workDir);
-  return Object.keys(meta.inputs)
-    .map((input) => relative(root, resolve(cwd, input)))
-    .filter((p) => !p.startsWith(".."));
+  const metaPath = join(cwd, "__creek_worker_meta.json");
+  const seen = new Set<string>();
+  let batch = [realpathSync(entryPath)];
+  while (batch.length > 0) {
+    for (const file of batch) seen.add(file);
+    const scripts = batch.filter((file) => /\.[cm]?[jt]sx?$/.test(file));
+    if (scripts.length === 0) break;
+    execFileSync(
+      "esbuild",
+      [
+        ...scripts,
+        "--bundle",
+        "--external:*",
+        "--format=esm",
+        "--platform=neutral",
+        "--entry-names=[dir]/[name]-[hash]",
+        `--metafile=${metaPath}`,
+        `--outdir=${join(cwd, "__creek_worker_meta")}`,
+        "--log-level=error",
+      ],
+      { cwd, stdio: "pipe", timeout: 30_000 },
+    );
+    const meta = JSON.parse(readFileSync(metaPath, "utf-8")) as {
+      inputs: Record<string, { imports: { path: string }[] }>;
+    };
+    const next = new Set<string>();
+    for (const [input, { imports }] of Object.entries(meta.inputs)) {
+      for (const { path } of imports) {
+        if (!/^\.\.?\//.test(path) || path.includes("*")) continue;
+        const target = resolveModule(resolve(cwd, dirname(input), path));
+        if (target && !seen.has(target)) next.add(target);
+      }
+    }
+    batch = [...next];
+  }
+  const root = realpathSync(assetsDir);
+  return [...seen].map((file) => relative(root, file)).filter((p) => !p.startsWith(".."));
+}
+
+/** The file a relative import names, trying the extensions bundlers accept. */
+function resolveModule(path: string): string | null {
+  const extensions = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".json"];
+  const candidates = [
+    path,
+    path.replace(/\.([cm]?)jsx?$/, ".$1ts"),
+    path.replace(/\.jsx?$/, ".tsx"),
+    ...extensions.map((ext) => path + ext),
+    ...extensions.map((ext) => join(path, `index${ext}`)),
+  ];
+  const found = candidates.find((c) => existsSync(c) && statSync(c).isFile());
+  return found ? realpathSync(found) : null;
 }
 
 /**
