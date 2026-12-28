@@ -1,8 +1,9 @@
 import { describe, test, expect, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import {
   buildAndBundle,
   buildSteps,
@@ -359,6 +360,186 @@ describe("buildAndBundle — [release] migrations (#57)", { timeout: BUILD_TIMEO
     if ("error" in result) throw new Error(result.message);
     expect(result.bundle.releaseMigrations).toBeUndefined();
     expect(result.bundle.migrations).toBeUndefined();
+  });
+});
+
+describe("buildAndBundle — worker with static assets", { timeout: BUILD_TIMEOUT_MS }, () => {
+  // The build container installs esbuild globally; here it is a devDependency.
+  const originalPath = process.env.PATH;
+  beforeEach(() => {
+    const bin = fileURLToPath(new URL("../node_modules/.bin", import.meta.url));
+    process.env.PATH = `${bin}${delimiter}${originalPath}`;
+  });
+  afterEach(() => {
+    process.env.PATH = originalPath;
+  });
+
+  // A dependency-free project in a local git repo, so clone, install and build
+  // run without network. The build output is committed; the build leaves it as is.
+  function makeRepo(files: Record<string, string>) {
+    const all = {
+      "package.json": JSON.stringify({
+        name: "app",
+        private: true,
+        scripts: { build: 'node -e ""' },
+      }),
+      ...files,
+    };
+    for (const [path, content] of Object.entries(all)) {
+      mkdirSync(join(tmpDir, path, ".."), { recursive: true });
+      writeFileSync(join(tmpDir, path), content);
+    }
+    const git = (...args: string[]) =>
+      execFileSync("git", args, {
+        cwd: tmpDir,
+        stdio: "pipe",
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "t",
+          GIT_AUTHOR_EMAIL: "t@example.com",
+          GIT_COMMITTER_NAME: "t",
+          GIT_COMMITTER_EMAIL: "t@example.com",
+        },
+      });
+    git("init", "-q", "-b", "main");
+    git("add", "-Af");
+    git("commit", "-qm", "init");
+  }
+
+  const creekToml = (worker: string) =>
+    `[project]\nname = "app"\n[build]\noutput = "dist"\nworker = "${worker}"\n`;
+  const WORKER = 'export default { fetch() { return new Response("api"); } };\n';
+
+  async function build() {
+    const result = await buildAndBundle({ repoUrl: tmpDir });
+    if ("error" in result) throw new Error(result.message);
+    expect(Object.keys(result.bundle.assets).sort()).toEqual(
+      [...result.bundle.manifest.assets].sort(),
+    );
+    return result.bundle;
+  }
+
+  test("ships the build output of a worker that lives outside it", async () => {
+    makeRepo({
+      "creek.toml": creekToml("server/worker.ts"),
+      "server/worker.ts": WORKER,
+      "dist/index.html": "home",
+      "dist/assets/app.js": "client",
+    });
+
+    const bundle = await build();
+
+    expect(bundle.manifest.renderMode).toBe("worker");
+    expect([...bundle.manifest.assets].sort()).toEqual(["assets/app.js", "index.html"]);
+    expect(Buffer.from(bundle.assets["index.html"], "base64").toString()).toBe("home");
+    expect(Object.keys(bundle.serverFiles ?? {})).toEqual(["worker.js"]);
+  });
+
+  test("keeps a pre-bundled worker, its chunks and source maps out of the assets", async () => {
+    makeRepo({
+      "creek.toml": creekToml("dist/worker.js"),
+      "dist/worker.js":
+        'import { secret } from "./chunks/server.js";\nexport default { fetch() { return new Response(secret); } };\n',
+      "dist/worker.js.map": "{}",
+      "dist/chunks/server.js": 'export const secret = "server-only";\n',
+      "dist/chunks/server.js.map": "{}",
+      "dist/chunks/client.js": "client",
+      "dist/index.html": "home",
+    });
+
+    const bundle = await build();
+
+    expect([...bundle.manifest.assets].sort()).toEqual(["chunks/client.js", "index.html"]);
+    const worker = Buffer.from(bundle.serverFiles!["worker.js"], "base64").toString();
+    expect(worker).toContain("server-only");
+  });
+
+  test("accepts a pre-bundled worker that imports a runtime module", async () => {
+    makeRepo({
+      "creek.toml": creekToml("dist/worker.js"),
+      "dist/worker.js": `import { DurableObject } from "cloudflare:workers";\nexport class Room extends DurableObject {}\n${WORKER}`,
+      "dist/index.html": "home",
+    });
+
+    const bundle = await build();
+
+    expect(bundle.manifest.assets).toEqual(["index.html"]);
+  });
+
+  test("keeps the modules of a source worker inside the output dir out of the assets", async () => {
+    makeRepo({
+      "creek.toml": creekToml("dist/_worker.ts"),
+      "dist/_worker.ts":
+        'import { secret } from "./lib/secret";\nexport default { fetch() { return new Response(secret); } };\n',
+      "dist/lib/secret.ts": 'export const secret = "server-only";\n',
+      "dist/index.html": "home",
+    });
+
+    const bundle = await build();
+
+    expect(bundle.manifest.assets).toEqual(["index.html"]);
+  });
+
+  test("a computed or missing import() neither fails the build nor hides client files", async () => {
+    makeRepo({
+      "creek.toml": creekToml("dist/worker.js"),
+      "dist/worker.js":
+        'const load = (n) => import(`./${n}.js`);\nconst optional = () => import("./missing.js");\nexport default { fetch() { return new Response(String([load, optional])); } };\n',
+      "dist/app.js": "client",
+      "dist/index.html": "home",
+    });
+
+    const bundle = await build();
+
+    expect([...bundle.manifest.assets].sort()).toEqual(["app.js", "index.html"]);
+  });
+
+  test("warns when creek.toml publishes nothing because its output is the project root", async () => {
+    makeRepo({
+      "creek.toml": '[project]\nname = "app"\n[build]\noutput = "."\nworker = "server/worker.ts"\n',
+      "server/worker.ts": WORKER,
+      "index.html": "home",
+    });
+
+    const result = await buildAndBundle({ repoUrl: tmpDir });
+
+    if ("error" in result) throw new Error(result.message);
+    expect(result.bundle.manifest.assets).toEqual([]);
+    expect(JSON.stringify(result.logs)).toContain("no static files published");
+  });
+
+  test("a static project with an empty output still ships its files", async () => {
+    makeRepo({
+      "creek.toml": '[project]\nname = "app"\n[build]\noutput = ""\n',
+      "index.html": "home",
+    });
+
+    const bundle = await build();
+
+    expect(bundle.manifest.assets).toContain("index.html");
+  });
+
+  test("does not publish the project itself when a wrangler worker has no output dir", async () => {
+    makeRepo({
+      "wrangler.toml": 'name = "app"\nmain = "src/index.ts"\n',
+      "src/index.ts": WORKER,
+    });
+
+    const bundle = await build();
+
+    expect(bundle.manifest.assets).toEqual([]);
+    expect(Object.keys(bundle.serverFiles ?? {})).toEqual(["worker.js"]);
+  });
+
+  test("fails when the declared worker does not exist", async () => {
+    makeRepo({ "creek.toml": creekToml("server/worker.ts"), "dist/index.html": "home" });
+
+    const result = await buildAndBundle({ repoUrl: tmpDir });
+
+    expect(result).toMatchObject({
+      error: "nothing_to_deploy",
+      message: "worker entry not found: server/worker.ts",
+    });
   });
 });
 
