@@ -1064,3 +1064,28 @@ describe("sandbox abuse controls (IP blocklist, request cap, visitor cap)", () =
     expect(dispatcher.limitsSeen).toHaveLength(1);
   });
 });
+
+describe("local configuration paths", () => {
+  const sandboxId = "abc12345";
+  const { env, dispatcher } = createEnv({
+    d1Rows: {
+      [sandboxId]: {
+        id: sandboxId,
+        status: "active",
+        expiresAt: Date.now() + 60_000,
+        previewHost: `${sandboxId}.creeksandbox.com`,
+        deployDurationMs: 1,
+        ipHash: null,
+      } as MockSandboxRow,
+    },
+    scriptHandlers: { [`${sandboxId}-sandbox`]: async () => new Response("from the app") },
+  });
+
+  test("are not dispatched, while other paths are", async () => {
+    const get = (path: string) =>
+      worker.fetch(new Request(`https://${sandboxId}.creeksandbox.com${path}`), env);
+    expect((await get("/.dev.vars")).status).toBe(404);
+    expect(dispatcher.limitsSeen).toHaveLength(0);
+    expect((await get("/other")).status).toBe(200);
+  });
+});

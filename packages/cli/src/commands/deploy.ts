@@ -37,7 +37,7 @@ import {
   type TokenFormatIssue,
 } from "../utils/api-key.js";
 import { MIGRATION_DIRS, collectMigrations } from "./migrate.js";
-import { collectAssets } from "../utils/bundle.js";
+import { collectAssets, skippedSummary } from "../utils/bundle.js";
 import { runDatabasePreflight, makePreflightIO, readProjectDeps } from "../utils/db-preflight.js";
 import { detectMigrationDrift, driftWarning } from "../utils/migration-drift.js";
 import { findUndeclaredBindings, formatBindingDrift } from "../utils/binding-drift.js";
@@ -2118,7 +2118,9 @@ async function deployDirectory(
   skipBuild = false,
 ) {
   if (!jsonMode) section("Upload");
-  const { assets, fileList } = collectAssets(dir);
+  const { assets, fileList, skipped } = collectAssets(dir);
+  const skippedLine = skippedSummary(skipped);
+  if (skippedLine) consola.warn(`  ${skippedLine}`);
 
   if (fileList.length === 0) {
     if (jsonMode)

@@ -52,6 +52,18 @@ describe("localTarget.deploy", () => {
     return object ? await object.text() : null;
   }
 
+  test("does not store local configuration", async () => {
+    await localTarget.deploy(
+      t.env,
+      "site",
+      "team",
+      "d1",
+      input({ "index.html": "home", ".env.staging": "A=1" }),
+    );
+    expect(await stored("p/d1/index.html")).toBe("home");
+    expect(await stored("p/d1/.env.staging")).toBeNull();
+  });
+
   test("keeps each client asset under the deployment's prefix", async () => {
     await localTarget.deploy(
       t.env,

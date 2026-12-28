@@ -2,7 +2,7 @@ import { describe, test, expect, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { collectAssets } from "./bundle.js";
+import { collectAssets, skippedSummary } from "./bundle.js";
 
 let tmpDir: string;
 
@@ -86,5 +86,75 @@ describe("collectAssets", () => {
     expect(result.fileList).not.toContain("wrangler.toml");
     expect(result.fileList).not.toContain("wrangler.json");
     expect(result.fileList).not.toContain("wrangler.jsonc");
+  });
+});
+
+describe("collectAssets — files that are not site content", () => {
+  function write(...paths: string[]) {
+    for (const path of paths) {
+      mkdirSync(join(tmpDir, path, ".."), { recursive: true });
+      writeFileSync(join(tmpDir, path), "x");
+    }
+  }
+
+  test("leaves out local configuration at any depth, and reports it", () => {
+    write("index.html", ".env", ".env.staging", ".dev.vars", ".wrangler/state/db.sqlite");
+    write("sub/.dev.vars.production", ".well-known/security.txt");
+
+    const result = collectAssets(tmpDir);
+    expect(result.fileList.sort()).toEqual([".well-known/security.txt", "index.html"]);
+    expect(Object.keys(result.assets).sort()).toEqual([".well-known/security.txt", "index.html"]);
+    expect(result.skipped.sort()).toEqual([
+      ".dev.vars",
+      ".env",
+      ".env.staging",
+      ".wrangler/",
+      "sub/.dev.vars.production",
+    ]);
+  });
+
+  test("a project root's .gitignore excludes files, but not the web assets a page loads", () => {
+    write(
+      "package.json",
+      "index.html",
+      "local.json",
+      "data.json",
+      "build/app.js",
+      "build/stats.json",
+    );
+    writeFileSync(join(tmpDir, ".gitignore"), "local.json\nbuild/\n");
+
+    const result = collectAssets(tmpDir);
+    expect(result.fileList.sort()).toEqual([
+      "build/app.js",
+      "data.json",
+      "index.html",
+      "package.json",
+    ]);
+    expect(result.skipped.sort()).toEqual(["build/stats.json", "local.json"]);
+  });
+
+  test("a generated directory that git-ignores itself uploads whole", () => {
+    write("package.json", "data.json", ".env.staging");
+    writeFileSync(join(tmpDir, ".gitignore"), "*\n!.gitignore\n");
+
+    expect(collectAssets(tmpDir).fileList.sort()).toEqual(["data.json", "package.json"]);
+  });
+
+  test("a build output dir uploads whole, whatever .gitignore was copied into it", () => {
+    write("index.html", "data/feed.json", "sitemap.xml", ".env.staging");
+    writeFileSync(join(tmpDir, ".gitignore"), "data/\nsitemap.xml\n");
+
+    const result = collectAssets(tmpDir);
+    expect(result.fileList.sort()).toEqual(["data/feed.json", "index.html", "sitemap.xml"]);
+    expect(result.skipped).toEqual([".env.staging"]);
+  });
+});
+
+describe("skippedSummary", () => {
+  test("names the files, and counts the ones past the eighth", () => {
+    expect(skippedSummary([])).toBeNull();
+    expect(skippedSummary(["a", "b"])).toMatch(/: a, b$/);
+    expect(skippedSummary([..."abcdefghij"])).toMatch(/g, h, and 2 more$/);
   });
 });

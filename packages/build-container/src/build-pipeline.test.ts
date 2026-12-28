@@ -435,6 +435,18 @@ describe("buildAndBundle — worker with static assets", { timeout: BUILD_TIMEOU
     expect(Object.keys(bundle.serverFiles ?? {})).toEqual(["worker.js"]);
   });
 
+  test("leaves local configuration in the output dir out of the assets", async () => {
+    makeRepo({
+      "creek.toml": creekToml("server/worker.ts"),
+      "server/worker.ts": WORKER,
+      "dist/index.html": "home",
+      "dist/.env.staging": "A=1",
+      "dist/sub/.dev.vars": "A=1",
+    });
+
+    expect((await build()).manifest.assets).toEqual(["index.html"]);
+  });
+
   test("keeps a pre-bundled worker, its chunks and source maps out of the assets", async () => {
     makeRepo({
       "creek.toml": creekToml("dist/worker.js"),
