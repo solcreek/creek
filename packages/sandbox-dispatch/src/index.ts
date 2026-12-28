@@ -163,6 +163,7 @@ export function narrowSetCookieDomains(headers: Headers): void {
 
 import { generateQrSvg } from "./qr.js";
 import { inferContentType } from "@solcreek/deploy-core/content-type";
+import { isLocalConfigRequest } from "@solcreek/deploy-core/local-config";
 
 // --- Banner HTML ---
 
@@ -297,6 +298,8 @@ export default {
     const url = new URL(request.url);
     const hostname = url.hostname;
     const domain = env.SANDBOX_DOMAIN;
+
+    if (isLocalConfigRequest(url.pathname)) return new Response("Not Found", { status: 404 });
 
     // Extract sandbox ID from hostname: {sandboxId}.creeksandbox.com
     const suffix = `.${domain}`;

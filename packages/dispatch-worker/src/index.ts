@@ -9,6 +9,7 @@ import {
 import { runCronTick } from "./cron.js";
 import { deliverQueueBatch } from "./queue.js";
 import { inferContentType } from "@solcreek/deploy-core/content-type";
+import { isLocalConfigRequest } from "@solcreek/deploy-core/local-config";
 import {
   ACCESS_JWT_HEADER,
   ACCESS_STRIPPED_HEADERS,
@@ -687,6 +688,8 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const hostname = url.hostname;
+
+    if (isLocalConfigRequest(url.pathname)) return new Response("Not Found", { status: 404 });
 
     // NOTE: No dispatch-level edge cache.
     // WfP Static Assets has its own CDN cache layer.

@@ -8,6 +8,7 @@ export {
 } from "./assets.js";
 export { extractAssetMetafiles, ASSET_METAFILES } from "./asset-metafiles.js";
 export type { AssetMetafiles } from "./asset-metafiles.js";
+export { isLocalConfigPath, isLocalConfigRequest } from "./local-config.js";
 export {
   shortDeployId,
   sanitizeBranch,

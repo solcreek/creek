@@ -186,3 +186,17 @@ describe("_headers is never served as an asset", () => {
     expect(config()._headers).toBeUndefined();
   });
 });
+
+describe("deployWithAssets — local configuration", () => {
+  it("stays out of the upload manifest", async () => {
+    await deployWithAssets(
+      env,
+      "p",
+      "t",
+      "12345678-aaaa",
+      input({ clientAssets: { "/index.html": enc("<html>"), ".dev.vars": enc("A=1") } }),
+    );
+    expect(manifests.length).toBeGreaterThan(0);
+    for (const manifest of manifests) expect(Object.keys(manifest)).toEqual(["/index.html"]);
+  });
+});

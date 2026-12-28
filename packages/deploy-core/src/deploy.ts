@@ -7,6 +7,7 @@ import {
   encodeScriptName,
 } from "./assets.js";
 import { extractAssetMetafiles } from "./asset-metafiles.js";
+import { isLocalConfigPath } from "./local-config.js";
 import { SPA_WORKER_SCRIPT } from "./spa-worker.js";
 import { workerAssetsOptions } from "./worker-assets.js";
 import { selectMainModule } from "./main-module.js";
@@ -234,7 +235,7 @@ export async function deployWithAssets(
   const hashToPath: Record<string, string> = {};
 
   for (const [filePath, content] of Object.entries(input.clientAssets)) {
-    if (metafiles.isMetafile(filePath)) continue;
+    if (metafiles.isMetafile(filePath) || isLocalConfigPath(filePath)) continue;
     const hash = await hashAsset(content, input.teamId);
     const key = filePath.startsWith("/") ? filePath : `/${filePath}`;
     manifest[key] = { hash, size: content.byteLength };

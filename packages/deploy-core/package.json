@@ -6,6 +6,7 @@
     ".": "./src/index.ts",
     "./content-type": "./src/content-type.ts",
     "./cron": "./src/cron.ts",
+    "./local-config": "./src/local-config.ts",
     "./creek-entry": "./src/creek-entry.ts"
   },
   "scripts": {

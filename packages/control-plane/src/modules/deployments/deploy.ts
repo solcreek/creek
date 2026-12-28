@@ -10,6 +10,7 @@ import {
   deployScriptWithAssets,
   encodeScriptName,
   extractAssetMetafiles,
+  isLocalConfigPath,
   selectMainModule,
   workerAssetsOptions,
 } from "@solcreek/deploy-core";
@@ -242,7 +243,7 @@ export async function deployWithAssets(
   const hashToPath: Record<string, string> = {};
 
   for (const [filePath, content] of Object.entries(input.clientAssets)) {
-    if (metafiles.isMetafile(filePath)) continue;
+    if (metafiles.isMetafile(filePath) || isLocalConfigPath(filePath)) continue;
     const hash = await hashAsset(content, input.teamId);
     const key = filePath.startsWith("/") ? filePath : `/${filePath}`;
     manifest[key] = { hash, size: content.byteLength };

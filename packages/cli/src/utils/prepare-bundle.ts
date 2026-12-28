@@ -51,7 +51,7 @@ import {
   type ResolvedConfig,
   type VinextBuild,
 } from "@solcreek/sdk";
-import { collectAssets } from "./bundle.js";
+import { collectAssets, skippedSummary } from "./bundle.js";
 import { bundleSSRServer } from "./ssr-bundle.js";
 import { bundleWorker } from "./worker-bundle.js";
 import {
@@ -330,6 +330,8 @@ export async function prepareDeployBundle(
     const collected = collectAssets(clientAssetsDir);
     clientAssets = collected.assets;
     fileList = collected.fileList;
+    const skippedLine = skippedSummary(collected.skipped);
+    if (skippedLine) consola.warn(`  ${skippedLine}`);
   }
 
   // 7. Bundle server / worker. Five strategies, dispatched by either

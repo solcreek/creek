@@ -447,3 +447,16 @@ describe("dispatch-worker — Content-Type inference does NOT clobber user value
     expect(res.headers.get("Content-Type")).toBeNull();
   });
 });
+
+describe("dispatch-worker — local configuration paths", () => {
+  test.each(["/.dev.vars", "/%2Eenv.staging"])("%s is not dispatched", async (pathname) => {
+    const res = await dispatchProduction({ pathname, body: "from the app" });
+    expect(res.status).toBe(404);
+    expect(await res.text()).not.toContain("from the app");
+  });
+
+  test("the app still answers deeper paths of the same name", async () => {
+    const res = await dispatchProduction({ pathname: "/repo/blob/.env.example", body: "app" });
+    expect(await res.text()).toBe("app");
+  });
+});

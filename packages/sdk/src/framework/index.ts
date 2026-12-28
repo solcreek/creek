@@ -223,7 +223,13 @@ export {
 } from "./server-files.js";
 
 // `.assetsignore` (Wrangler's asset exclusion file)
-export { parseAssetsIgnore, applyAssetsIgnore, ASSETS_IGNORE_FILE } from "./assets-ignore.js";
+export {
+  parseAssetsIgnore,
+  applyAssetsIgnore,
+  ASSETS_IGNORE_FILE,
+  isLocalConfigPath,
+  parseProjectGitignore,
+} from "./assets-ignore.js";
 
 // vinext Cloudflare Build Output
 export {

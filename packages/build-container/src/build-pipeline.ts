@@ -33,6 +33,7 @@ import {
   collectVinextServerFiles,
   vinextBuildScript,
   applyAssetsIgnore,
+  isLocalConfigPath,
   ASSETS_IGNORE_FILE,
   resolveDeployHint,
   planDeploy,
@@ -882,7 +883,7 @@ export function detectPM(cwd: string, stopAt: string): string {
 }
 
 const IGNORE_DIRS = new Set(["node_modules", ".git", ".svn", ".next", ".nuxt", ".output"]);
-const IGNORE_FILES = new Set([".DS_Store", ".env", ".env.local", ".env.production"]);
+const IGNORE_FILES = new Set([".DS_Store"]);
 
 function collectAssetsBase64(
   dir: string,
@@ -893,7 +894,7 @@ function collectAssetsBase64(
   const fileList: string[] = [];
 
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (IGNORE_DIRS.has(entry.name)) continue;
+    if (IGNORE_DIRS.has(entry.name) || isLocalConfigPath(entry.name)) continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       const sub = collectAssetsBase64(full, b);

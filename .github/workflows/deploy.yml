@@ -57,9 +57,11 @@ jobs:
             sandbox-dispatch:
               - 'packages/sandbox-dispatch/**'
               - 'packages/deploy-core/src/content-type.ts'
+              - 'packages/deploy-core/src/local-config.ts'
             dispatch-worker:
               - 'packages/dispatch-worker/**'
               - 'packages/deploy-core/src/content-type.ts'
+              - 'packages/deploy-core/src/local-config.ts'
             realtime-worker:
               - 'packages/realtime-worker/**'
             deploy-api:

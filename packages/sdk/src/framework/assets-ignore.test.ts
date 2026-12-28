@@ -2,7 +2,7 @@ import { describe, test, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyAssetsIgnore, parseAssetsIgnore } from "./assets-ignore.js";
+import { applyAssetsIgnore, parseAssetsIgnore, parseProjectGitignore } from "./assets-ignore.js";
 
 const vinextIgnore = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), "__fixtures__/vinext-cf-output/assetsignore.txt"),
@@ -100,5 +100,21 @@ describe("applyAssetsIgnore", () => {
     const assets = { ".vite/manifest.json": "b" };
     const fileList = [".vite/manifest.json"];
     expect(applyAssetsIgnore(null, assets, fileList)).toEqual({ assets, fileList });
+  });
+});
+
+describe("parseProjectGitignore", () => {
+  test("leaves out ignored files but keeps ignored web assets", () => {
+    const ignored = parseProjectGitignore("build/\nnotes.json\nsitemap.xml\nrobots.txt\n");
+    expect(ignored("notes.json")).toBe(true);
+    expect(ignored("build/report.txt")).toBe(true);
+    expect(ignored("build/app.js")).toBe(false);
+    expect(ignored("sitemap.xml")).toBe(false);
+    expect(ignored("robots.txt")).toBe(false);
+    expect(ignored("index.html")).toBe(false);
+  });
+
+  test("does not apply to a wholly generated directory", () => {
+    expect(parseProjectGitignore("*\n!.gitignore\n")("data.json")).toBe(false);
   });
 });

@@ -66,10 +66,10 @@ beforeEach(() => {
 });
 afterEach(() => testEnv.cleanup());
 
-async function stageBundle() {
+async function stageBundle(extraAssets: Record<string, string> = {}) {
   const bundle = {
     manifest: { assets: ["index.html"], hasWorker: false, entrypoint: null, renderMode: "spa" },
-    assets: { "index.html": btoa("<html>hi</html>") },
+    assets: { "index.html": btoa("<html>hi</html>"), ...extraAssets },
   };
   await testEnv.env.ASSETS.put("bundles/dep-1.json", JSON.stringify(bundle));
 }
@@ -186,6 +186,31 @@ describe("runDeployJob (integration via MSW)", () => {
     expect(
       lines.some((l) => l.level === "warn" && l.msg.includes("manifest could not be stored")),
     ).toBe(true);
+  });
+
+  it("leaves local configuration out of the upload manifest", async () => {
+    const manifests: string[][] = [];
+    server.use(
+      http.post(`${NS}/assets-upload-session`, async ({ request }) => {
+        const { manifest } = (await request.json()) as { manifest: Record<string, unknown> };
+        manifests.push(Object.keys(manifest));
+        return HttpResponse.json({
+          success: true,
+          result: { jwt: "session-jwt", buckets: [] },
+          errors: [],
+        });
+      }),
+      http.put(NS, () =>
+        HttpResponse.json({ success: true, result: { id: "script" }, errors: [] }),
+      ),
+    );
+
+    await stageBundle({ ".dev.vars": btoa("A=1") });
+    await runDeployJob(testEnv.env, input);
+
+    expect(deploymentRow().status).toBe("active");
+    expect(manifests.length).toBeGreaterThan(0);
+    for (const manifest of manifests) expect(manifest).toEqual(["/index.html"]);
   });
 
   it("enables observability on the deployed tenant script (settings PATCH)", async () => {

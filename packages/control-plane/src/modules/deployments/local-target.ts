@@ -1,3 +1,4 @@
+import { isLocalConfigPath } from "@solcreek/deploy-core/local-config";
 import type { DeployTarget } from "./target.js";
 import { uploadAssetsToR2 } from "./deploy.js";
 
@@ -46,7 +47,9 @@ export const localTarget: DeployTarget = {
     }
     // `/index.html` and `index.html` are the same file, as on the Cloudflare target.
     const assets = Object.fromEntries(
-      Object.entries(input.clientAssets).map(([path, data]) => [path.replace(/^\/+/, ""), data]),
+      Object.entries(input.clientAssets)
+        .filter(([path]) => !isLocalConfigPath(path))
+        .map(([path, data]) => [path.replace(/^\/+/, ""), data]),
     );
     await uploadAssetsToR2(env, row.projectId, deploymentId, assets);
   },
