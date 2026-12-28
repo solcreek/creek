@@ -6,7 +6,15 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, readdirSync, rmSync, mkdirSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+  readdirSync,
+  rmSync,
+  mkdirSync,
+} from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
 import {
@@ -26,6 +34,7 @@ import {
   applyAssetsIgnore,
   ASSETS_IGNORE_FILE,
   resolveDeployHint,
+  planDeploy,
   collectMigrations,
   type DeployHint,
   type MigrationBundle,
@@ -379,12 +388,58 @@ export async function buildAndBundle(req: BuildRequest): Promise<BuildResult | B
     let assets: Record<string, string> = {};
     let fileList: string[] = [];
 
-    if (!isWorker) {
-      const outputDir = vinext
-        ? join(workDir, vinext.assetsDir)
-        : astroCF
-          ? join(workDir, astroCF.assetsDir)
-          : join(workDir, resolved.buildOutput);
+    let assetsDir: string | null = vinext
+      ? vinext.assetsDir
+      : astroCF
+        ? astroCF.assetsDir
+        : resolved.buildOutput;
+    // Worker code inside the assets dir, which must not be served as files.
+    let workerPaths: string[] = [];
+
+    if (isWorker && resolved.workerEntry) {
+      const planned = planDeploy({
+        framework,
+        workerEntry: resolved.workerEntry,
+        workerEntryExists: existsSync(join(workDir, resolved.workerEntry)),
+        buildOutput: resolved.buildOutput,
+        buildOutputExists: existsSync(join(workDir, resolved.buildOutput)),
+        astroCF: null,
+      });
+      if (!planned.ok) {
+        log("bundle", "error", planned.reason);
+        cleanup(repoDir);
+        return { error: "nothing_to_deploy", message: planned.reason, logs };
+      }
+      const { assets: plannedAssets, worker } = planned.plan;
+      assetsDir = plannedAssets.dir;
+      // A wrangler worker without a framework resolves its output to ".": the
+      // project itself, whose source must not be published.
+      if (assetsDir && !relative(workDir, join(workDir, assetsDir))) assetsDir = null;
+      if (assetsDir) {
+        if (plannedAssets.excludeFile) workerPaths = [plannedAssets.excludeFile];
+        if (worker.strategy === "upload-asis") {
+          try {
+            workerPaths.push(
+              ...workerModulesInside(
+                join(workDir, resolved.workerEntry),
+                join(workDir, assetsDir),
+                workDir,
+              ),
+            );
+          } catch (err: any) {
+            const message = `could not read the modules of worker ${resolved.workerEntry}: ${(
+              err.stderr?.toString() || String(err.message ?? err)
+            ).slice(0, 800)}`;
+            log("bundle", "error", message);
+            cleanup(repoDir);
+            return { error: "invalid_build_output", message, logs };
+          }
+        }
+      }
+    }
+
+    if (assetsDir) {
+      const outputDir = join(workDir, assetsDir);
       if (existsSync(outputDir)) {
         const collected = collectAssetsBase64(outputDir);
         // Honour the assets dir's `.assetsignore`, as Wrangler does.
@@ -396,6 +451,11 @@ export async function buildAndBundle(req: BuildRequest): Promise<BuildResult | B
         );
         assets = kept.assets;
         fileList = kept.fileList;
+        if (workerPaths.length > 0) {
+          const hidden = new Set(workerPaths.flatMap((p) => [p, `${p}.map`]));
+          for (const p of hidden) delete assets[p];
+          fileList = fileList.filter((p) => !hidden.has(p));
+        }
       }
     }
 
@@ -574,7 +634,7 @@ export async function buildAndBundle(req: BuildRequest): Promise<BuildResult | B
       build: buildResult,
       bundle: {
         manifest: {
-          assets: isWorker ? [] : fileList,
+          assets: fileList,
           hasWorker: effectiveHasWorker,
           entrypoint: effectiveEntrypoint,
           ...(mainModule ? { mainModule } : {}),
@@ -585,7 +645,7 @@ export async function buildAndBundle(req: BuildRequest): Promise<BuildResult | B
             vinext?.runWorkerFirst ?? null,
           ),
         },
-        assets: isWorker ? {} : assets,
+        assets,
         serverFiles,
         resources: resolvedConfigToResources(resolved),
         bindings: effectiveBindings,
@@ -833,6 +893,38 @@ function collectAssetsBase64(
     }
   }
   return { assets, fileList };
+}
+
+/**
+ * The modules a pre-bundled worker reaches by relative import (its entry
+ * included) that lie inside `assetsDir`, as paths relative to it. A bundler
+ * that code-splits emits them beside the public files. Packages stay external,
+ * so a runtime import such as `cloudflare:workers` doesn't stop the walk.
+ */
+function workerModulesInside(entryPath: string, assetsDir: string, workDir: string): string[] {
+  const metaPath = join(workDir, "__creek_worker_meta.json");
+  execFileSync(
+    "esbuild",
+    [
+      entryPath,
+      "--bundle",
+      "--format=esm",
+      "--platform=neutral",
+      "--packages=external",
+      ...[".wasm", ".bin", ".txt", ".html", ".sql"].map((ext) => `--loader:${ext}=empty`),
+      `--metafile=${metaPath}`,
+      `--outfile=${join(workDir, "__creek_worker_meta.mjs")}`,
+      "--log-level=error",
+    ],
+    { cwd: workDir, stdio: "pipe", timeout: 30_000 },
+  );
+  const meta = JSON.parse(readFileSync(metaPath, "utf-8")) as { inputs: Record<string, unknown> };
+  // esbuild names inputs by real path, relative to its working directory.
+  const root = realpathSync(assetsDir);
+  const cwd = realpathSync(workDir);
+  return Object.keys(meta.inputs)
+    .map((input) => relative(root, resolve(cwd, input)))
+    .filter((p) => !p.startsWith(".."));
 }
 
 /**
